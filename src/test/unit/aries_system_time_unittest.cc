@@ -822,3 +822,98 @@ TEST(AriesSystemTimeTest, Test_RealSystemC_Timer0IsrClearsEoiAndIncrementsOverfl
     EXPECT_EQ(getCycleCounter(), 249U);
     EXPECT_EQ(getCycleCounter64(), 0x00000002000000F9ULL);
 }
+
+// =============================================================================
+// Test 15 (TDD Step 1 / Audit A13): Mixed Registered + Unhandled IRQ Stress in real handle_trap()
+// =============================================================================
+namespace {
+uint32_t g_stress_uart0_hits = 0U;
+uint32_t g_stress_timer1_hits = 0U;
+void stress_uart0_isr(void) { g_stress_uart0_hits++; }
+void stress_timer1_isr(void) { g_stress_timer1_hits++; }
+} // namespace
+
+TEST(AriesSystemTimeTest, Test_HandleTrap_SimultaneousMixedValidAndUnhandledIrqs_StressIsolation) {
+    // Arrange: Arm UART0 (0), TIMER0 (7), TIMER1 (8), plus unhandled IRQ 14 in INTR_EN
+    thejas32_host_reset_all();
+    thejas32_timer_init();
+    thejas32_interrupt_register(THEJAS32_IRQ_UART0, stress_uart0_isr);
+    thejas32_interrupt_register(THEJAS32_IRQ_TIMER1, stress_timer1_isr);
+    thejas32_interrupt_enable(THEJAS32_IRQ_UART0);
+    thejas32_interrupt_enable(THEJAS32_IRQ_TIMER1);
+    thejas32_interrupt_enable(14U); // Spurious/unregistered IRQ 14
+
+    g_stress_uart0_hits = 0U;
+    g_stress_timer1_hits = 0U;
+    const uint32_t ovBefore = timer0GetOverflows();
+    thejas32_host_mie = 0x00000880U; // MEIE (bit 11) + MTIE (bit 7)
+    thejas32_host_mstatus = 0x00001880U;
+
+    // Act 1: 500 simultaneous multi-source traps mixing valid UART0/TIMER0/TIMER1 and unhandled IRQ 14
+    for (uint32_t iter = 0U; iter < 500U; iter++) {
+        THEJAS32_INTR_CTRL.INTR_STATUS = (1UL << THEJAS32_IRQ_UART0) |
+                                         (1UL << THEJAS32_IRQ_TIMER0) |
+                                         (1UL << THEJAS32_IRQ_TIMER1) |
+                                         ((iter == 0U) ? (1UL << 14U) : 0U);
+        const uint32_t ret = handle_trap(0x8000000BUL, 0x00203F00U, nullptr);
+        EXPECT_EQ(ret, 0x00203F00U);
+    }
+
+    // Assert 1: All registered ISRs ran 500x, only unhandled bit 14 cleared in INTR_EN, MPIE untouched
+    EXPECT_EQ(g_stress_uart0_hits, 500U);
+    EXPECT_EQ(g_stress_timer1_hits, 500U);
+    EXPECT_EQ(timer0GetOverflows(), ovBefore + 500U);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN & (1UL << 14U), 0U);
+    EXPECT_NE(THEJAS32_INTR_CTRL.INTR_EN & (1UL << THEJAS32_IRQ_UART0), 0U);
+    EXPECT_NE(THEJAS32_INTR_CTRL.INTR_EN & (1UL << THEJAS32_IRQ_TIMER0), 0U);
+    EXPECT_NE(THEJAS32_INTR_CTRL.INTR_EN & (1UL << THEJAS32_IRQ_TIMER1), 0U);
+    EXPECT_EQ(thejas32_host_mstatus, 0x00001880U);
+
+    // Act 2: Unexpected non-cause-11 machine timer IRQ (mcause = 0x80000007) masks bit 7 in mie CSR
+    const uint32_t retMt = handle_trap(0x80000007UL, 0x00203F00U, nullptr);
+    EXPECT_EQ(retMt, 0x00203F00U);
+    EXPECT_EQ(thejas32_host_mie & (1UL << 7U), 0U);
+    EXPECT_NE(thejas32_host_mie & (1UL << 11U), 0U);
+
+    // Act 3: Synchronous exception (mcause = 2) invokes panic counter and advances mepc + 4
+    const uint32_t panicBefore = thejas32_host_panic_count;
+    const uint32_t retExc = handle_trap(2U, 0x00202400U, nullptr);
+    EXPECT_EQ(retExc, 0x00202404U);
+    EXPECT_EQ(thejas32_host_panic_count, panicBefore + 1U);
+}
+
+// =============================================================================
+// Test 16 (TDD Step 1 / Audit A12 #1): 32-bit Carry Overflow Boundary in real millis()
+// =============================================================================
+TEST(AriesSystemTimeTest, Test_Timebase_Millis64BitCarryBoundary_SoakSweepAndNoWarp) {
+    thejas32_host_reset_all();
+
+    // Critical vector where (uint32_t)(carry * 67296U + lo_sum) wraps 2^32 while lo_sum < 2^32:
+    //   hi = 63822 -> hi * 67296 = 4,294,965,312 (0xFFFFF840).
+    //   With lo = 0xFFFE8000..0xFFFF4000, rem crosses 2^32 + 0xFFFEF840 -> carry*67296 + lo_sum >= 2^32!
+    const uint64_t baseCycles = ((uint64_t)63822U << 32) | 0xFFFE0000ULL;
+    uint32_t prevMs = 0U;
+
+    for (uint32_t step = 0U; step < 32U; step++) {
+        const uint64_t cycles = baseCycles + ((uint64_t)step * 4096ULL);
+        thejas32_host_mcycle_set(cycles);
+        const uint32_t curMs = millis();
+        const uint32_t expectedMs = (uint32_t)(cycles / 100000ULL);
+        EXPECT_EQ(curMs, expectedMs)
+            << "millis() 32-bit (carry * 67296U + lo_sum) overflow warped at hi=63822 step=" << step;
+        if (step > 0U) {
+            EXPECT_GE((int32_t)(curMs - prevMs), 0)
+                << "millis() jumped backward across carry boundary: prev=" << prevMs << " cur=" << curMs;
+        }
+        prevMs = curMs;
+    }
+
+    // Also sweep across 32-bit low-word rollover boundary (mcycleh 0 -> 1 -> 2)
+    thejas32_host_mcycle_set(0x00000000FFFFF000ULL);
+    const uint32_t preRoll = millis();
+    thejas32_host_mcycle_set(0x0000000100020000ULL);
+    const uint32_t postRoll = millis();
+    EXPECT_EQ(preRoll, (uint32_t)(0x00000000FFFFF000ULL / 100000ULL));
+    EXPECT_EQ(postRoll, (uint32_t)(0x0000000100020000ULL / 100000ULL));
+    EXPECT_GT((int32_t)(postRoll - preRoll), 0);
+}

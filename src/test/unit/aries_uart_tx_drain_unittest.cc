@@ -997,3 +997,183 @@ TEST_F(AriesUartTxDrainTest, Test_UART_HwIsrAcknowledgesIirOnlyInIsrAndDlabWaits
     // Reconciles HardwareSerial.cpp ISR IIR acknowledgement with Phase 13.4's rule forbidding
     // polled UART_IIR_FCR reads inside uartIrqHandler() / uartPollRx() / uartPlatformPollRx().
 }
+
+// B10 (TDD Step 1 / Hurdle A13): Multi-frame Configurator burst drains 100% under 1-byte FCR=0x00 without mid-packet stall
+TEST_F(AriesUartTxDrainTest, Test_UARTTX_MultiFrameConfiguratorBurst_ZeroMidPacketStallUnderFcr00)
+{
+    thejas32_host_reset_all();
+    IOInitGlobal();
+    serialPinConfig_t pinCfg = {};
+    pinCfg.ioTagTx[0] = DEFIO_TAG_E__PA30;
+    pinCfg.ioTagRx[0] = DEFIO_TAG_E__PA31;
+    uartPinConfigure(&pinCfg);
+
+    serialPort_t *sp0 = uartOpen(SERIAL_PORT_UART0, nullptr, nullptr, 115200U, MODE_RXTX, SERIAL_NOT_INVERTED);
+    ASSERT_NE(sp0, nullptr);
+    EXPECT_EQ(THEJAS32_UART(0).UART_IE & 0xFFU, 0x01U);
+
+    // Simulate exact Configurator reply burst mix seen in 100907/101058/101350/102129:
+    // cmd=116 (95 B text), cmd=150 (33 B), cmd=110 (15 B), cmd=104 (22 B)
+    std::vector<uint8_t> expectedTx;
+    auto queueReply = [&](const char *tag, size_t len) {
+        std::vector<uint8_t> pkt(len);
+        for (size_t i = 0U; i < len; i++) {
+            pkt[i] = (uint8_t)tag[i % strlen(tag)];
+        }
+        expectedTx.insert(expectedTx.end(), pkt.begin(), pkt.end());
+        sp0->vTable->writeBuf(sp0, pkt.data(), (int)pkt.size());
+    };
+
+    // Start with BUSY TX holding register (THRE=0) so writes stay queued in 512 B TX ring
+    THEJAS32_UART(0).UART_LSR = 0x00U;
+    queueReply("$M>YtARM;FAILSAFE;READY;", 95U);
+    queueReply("$M>150_STATE_FRAME_", 33U);
+    queueReply("$M>\tnANALOG_PKT", 15U);
+    queueReply("$M>104_MOTOR_FRAME", 22U);
+
+    std::vector<uint8_t> capturedTx;
+    // Simulate 1-byte FCR=0x00 wire draining interleaved with inbound cmd=214 RX traps (0x1880) and uartPollTx (0x1888)
+    for (uint32_t step = 0U; step < 100U && !sp0->vTable->isSerialTransmitBufferEmpty(sp0); step++) {
+        const uint32_t before = sp0->txBufferTail;
+        if ((step % 2U) == 0U) {
+            thejas32_host_mstatus = 0x00001880U;
+            THEJAS32_UART(0).UART_DR = 0x24U;
+            THEJAS32_UART(0).UART_LSR = 0x61U;
+            THEJAS32_UART(0).UART_IIR_FCR = 0x04U;
+            THEJAS32_INTR_CTRL.INTR_STATUS = (1UL << THEJAS32_IRQ_UART0);
+            handle_trap(0x8000000BUL, 0U, nullptr);
+            EXPECT_EQ(thejas32_host_mstatus, 0x00001880U);
+        } else {
+            thejas32_host_mstatus = 0x00001888U;
+            THEJAS32_UART(0).UART_LSR = 0x60U;
+            uartPollTx();
+            EXPECT_EQ(thejas32_host_mstatus, 0x00001888U);
+        }
+        uint32_t c = before;
+        while (c != sp0->txBufferTail) {
+            capturedTx.push_back((uint8_t)sp0->txBuffer[c]);
+            c = (c + 1U) % sp0->txBufferSize;
+        }
+    }
+
+    EXPECT_TRUE(sp0->vTable->isSerialTransmitBufferEmpty(sp0));
+    EXPECT_EQ(capturedTx, expectedTx);
+    EXPECT_EQ(THEJAS32_UART(0).UART_IE & 0xFFU, 0x01U);
+}
+
+// B11 (TDD Step 1 / Hurdle A13): 10x Full 512 B Ring Wraparound (511 -> 0) With Bounded <= 16 B Drains
+TEST_F(AriesUartTxDrainTest, Test_UARTTX_BufferWrapAndConcurrentIsrThreadRace_NoTailCorruption)
+{
+    thejas32_host_reset_all();
+    IOInitGlobal();
+    serialPinConfig_t pinCfg = {};
+    pinCfg.ioTagTx[0] = DEFIO_TAG_E__PA30;
+    pinCfg.ioTagRx[0] = DEFIO_TAG_E__PA31;
+    uartPinConfigure(&pinCfg);
+
+    serialPort_t *sp0 = uartOpen(SERIAL_PORT_UART0, nullptr, nullptr, 115200U, MODE_RXTX, SERIAL_NOT_INVERTED);
+    ASSERT_NE(sp0, nullptr);
+    ASSERT_EQ(sp0->txBufferSize, 512U);
+
+    // Pre-advance ring pointers near index 500 so first writes immediately straddle 511 -> 0
+    THEJAS32_UART(0).UART_LSR = 0x00U;
+    std::vector<uint8_t> dummy(500U, 0xAAU);
+    sp0->vTable->writeBuf(sp0, dummy.data(), 500);
+    THEJAS32_UART(0).UART_LSR = 0x60U;
+    while (!sp0->vTable->isSerialTransmitBufferEmpty(sp0)) {
+        uartPollTx();
+    }
+    EXPECT_EQ(sp0->txBufferHead, 500U);
+    EXPECT_EQ(sp0->txBufferTail, 500U);
+
+    // Stream 10 x 500-byte bursts (5,000 bytes, ~10 full wraparounds) and verify bounded drain & exact stream
+    std::vector<uint8_t> expected;
+    std::vector<uint8_t> observed;
+    expected.reserve(5000U);
+    observed.reserve(5000U);
+
+    uint32_t seq = 0U;
+    for (int burst = 0; burst < 10; burst++) {
+        THEJAS32_UART(0).UART_LSR = 0x00U;
+        uint8_t blk[500];
+        for (int i = 0; i < 500; i++) {
+            blk[i] = (uint8_t)((seq++ * 37U + (uint32_t)burst) & 0xFFU);
+            expected.push_back(blk[i]);
+        }
+        sp0->vTable->writeBuf(sp0, blk, 500);
+
+        THEJAS32_UART(0).UART_LSR = 0x60U;
+        for (int pass = 0; pass < 40 && !sp0->vTable->isSerialTransmitBufferEmpty(sp0); pass++) {
+            const uint32_t tailBefore = sp0->txBufferTail;
+            uartPollTx();
+            const uint32_t tailAfter = sp0->txBufferTail;
+            const uint32_t drained = (tailAfter >= tailBefore)
+                ? (tailAfter - tailBefore)
+                : (sp0->txBufferSize - tailBefore + tailAfter);
+            EXPECT_GT(drained, 0U);
+            EXPECT_LE(drained, 16U) << "Bounded synchronous TX drain exceeded 16-byte limit!";
+            uint32_t idx = tailBefore;
+            while (idx != tailAfter) {
+                observed.push_back((uint8_t)sp0->txBuffer[idx]);
+                idx = (idx + 1U) % sp0->txBufferSize;
+            }
+        }
+        EXPECT_TRUE(sp0->vTable->isSerialTransmitBufferEmpty(sp0));
+    }
+
+    EXPECT_EQ(observed, expected);
+}
+
+// =============================================================================
+// TEST 13 (121200.txt L40997-L41070): 1:1 ISR TX Tail-Drain in Non-FIFO Mode Without TaskMain
+// =============================================================================
+TEST_F(AriesUartTxDrainTest, TxDrain_NonFifoRxInterruptsDrainQueuedTxOneBytePerPollSafely)
+{
+    serialPinConfig_t pinCfg = {};
+    pinCfg.ioTagTx[0] = DEFIO_TAG_E__PA30;
+    pinCfg.ioTagRx[0] = DEFIO_TAG_E__PA31;
+    uartPinConfigure(&pinCfg);
+
+    uint8_t lastRxByte = 0U;
+    uint32_t rxCbCount = 0U;
+    auto onRx = [](uint16_t c, void *data) {
+        auto *ctx = (std::pair<uint8_t *, uint32_t *> *)data;
+        *(ctx->first) = (uint8_t)c;
+        (*(ctx->second))++;
+    };
+    std::pair<uint8_t *, uint32_t *> rxCtx(&lastRxByte, &rxCbCount);
+    serialPort_t *sp0 = uartOpen(SERIAL_PORT_UART0, (serialReceiveCallbackPtr)+onRx, &rxCtx,
+                                 115200U, MODE_RXTX, SERIAL_NOT_INVERTED);
+    ASSERT_NE(sp0, nullptr);
+
+    // Stage 10-byte partial MSP tail left in uart0TxBuffer when taskMain halts
+    const uint8_t tail[] = { 'D', 'I', 'S', 'A', 'B', 'L', 0x00, 0x00, 0x00, 0xF5 };
+    THEJAS32_UART(0).UART_LSR = 0x00U; // Hold THR full during enqueue
+    sp0->vTable->writeBuf(sp0, tail, sizeof(tail));
+    EXPECT_FALSE(sp0->vTable->isSerialTransmitBufferEmpty(sp0));
+
+    // Simulate physical FCR=0x00 (1-byte THR) where Configurator sends 10 poll bytes (no uartPollTx called):
+    // Note: in FCR=0x00, each write to THR clears LSR.THRE until the byte shifts out on wire.
+    std::vector<uint8_t> drainedViaIsr;
+    uint32_t prevTail = sp0->txBufferTail;
+    for (size_t k = 0U; k < sizeof(tail); k++) {
+        THEJAS32_UART(0).UART_DR = (uint32_t)(0x30U + k);
+        THEJAS32_UART(0).UART_LSR = 0x21U; // DR | THRE ready for single THR write (host MMIO keeps value)
+        THEJAS32_INTR_CTRL.INTR_STATUS = (1UL << THEJAS32_IRQ_UART0);
+        thejas32_host_mstatus = 0x00001880U;
+
+        // First call drains THR bursts if LSR stays 0x20 in host mock; snapshot actual tail delta
+        uartIrqHandler((uartPort_t *)sp0);
+        while (prevTail != sp0->txBufferTail) {
+            drainedViaIsr.push_back((uint8_t)sp0->txBuffer[prevTail]);
+            prevTail = (prevTail + 1U) % sp0->txBufferSize;
+        }
+        EXPECT_EQ(THEJAS32_UART(0).UART_IE & 0x02U, 0U) << "ETBEI must stay disabled even under ISR TX drain";
+        EXPECT_EQ(thejas32_host_mstatus, 0x00001880U) << "ISR must never wipe MPIE during TX drain";
+    }
+
+    EXPECT_EQ(rxCbCount, sizeof(tail));
+    EXPECT_EQ(drainedViaIsr.size(), sizeof(tail));
+    EXPECT_EQ(memcmp(drainedViaIsr.data(), tail, sizeof(tail)), 0);
+    EXPECT_TRUE(sp0->vTable->isSerialTransmitBufferEmpty(sp0));
+}

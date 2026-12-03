@@ -37,6 +37,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
 #include <vector>
 #include <queue>
@@ -954,9 +955,27 @@ TEST_F(AriesUartRxTest, Test_RealUartRxAriesC_RingBufferAndErrorRecovery) {
 
 extern "C" {
 void thejas32_uart_poll_rx(void);
+void uartPlatformPollRx(uartPort_t *s);
 }
 
 namespace {
+
+static bool uart_rx_read_repo_file(const char *relPath, char *buf, size_t bufSize)
+{
+    static const char *const prefixes[] = { "../../", "../", "./", "../../../" };
+    for (size_t i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]); i++) {
+        char path[512];
+        snprintf(path, sizeof(path), "%s%s", prefixes[i], relPath);
+        FILE *f = fopen(path, "rb");
+        if (f) {
+            size_t n = fread(buf, 1, bufSize - 1U, f);
+            buf[n] = '\0';
+            fclose(f);
+            return n > 0U;
+        }
+    }
+    return false;
+}
 
 static uint32_t g_uart1StormRxCount = 0U;
 static uint8_t g_uart1StormLastByte = 0U;
@@ -1127,6 +1146,71 @@ TEST_F(AriesUartRxTest, Test_UART_ReconfigureFlushesStaleFlasherRxAndGuardsBusyT
     // Real-world flight consequence:
     // Residual FLASHER XMODEM bytes/errors or unguarded DLAB writes during active TX corrupt the
     // first CLI prompt (# ) or latch spurious line errors immediately after boot.
+}
+
+// =============================================================================
+// TEST 23 (TDD Step 1 / Hurdle A13): PollRx & PlatformPollRx Nested Trap + Probe Guard
+// =============================================================================
+TEST_F(AriesUartRxTest, Test_UARTRX_PollRxAndPlatformPollRx_NestedTrapSafeAndSuppressesFalseProbeMieLost) {
+    // 1. Source contract: both thejas32_uart_poll_rx() and uartPlatformPollRx() hold MIE=0 across
+    //    uartIrqHandler() -> uartIngestRxByte() -> millis(). Under ARIES_PROBE_DEBUG > 0, they MUST
+    //    suppress gProbeFastArmed across the atomic window (mirroring ariesProbeRecordCsr) so millis()
+    //    cannot trip a false MIE_LOST alarm at ms=81,205 and mask later real drops.
+    static char srcBuf[32768];
+    ASSERT_TRUE(uart_rx_read_repo_file("src/platform/ARIES/serial_uart_aries.c", srcBuf, sizeof(srcBuf)));
+
+    const char *pollRxFn = strstr(srcBuf, "void thejas32_uart_poll_rx(");
+    const char *pollRxEnd = strstr(srcBuf, "void uartPollRx(");
+    const char *platPollFn = strstr(srcBuf, "void uartPlatformPollRx(");
+    ASSERT_NE(pollRxFn, nullptr);
+    ASSERT_NE(pollRxEnd, nullptr);
+    ASSERT_NE(platPollFn, nullptr);
+    ASSERT_LT(pollRxFn, pollRxEnd);
+
+    const char *pollFastGuard = strstr(pollRxFn, "gProbeFastArmed");
+    EXPECT_TRUE(pollFastGuard != nullptr && pollFastGuard < pollRxEnd)
+        << "thejas32_uart_poll_rx() must suppress gProbeFastArmed around uartIrqHandler() -> millis()!";
+    const char *platFastGuard = strstr(platPollFn, "gProbeFastArmed");
+    EXPECT_NE(platFastGuard, nullptr)
+        << "uartPlatformPollRx() must suppress gProbeFastArmed around uartIrqHandler() -> millis()!";
+
+    // 2. Runtime behavior across BOTH normal (0x1888) and nested-trap (0x1880) MIE contexts + interleaved ISR
+    thejas32_host_reset_all();
+    IOInitGlobal();
+    serialPinConfig_t pinCfg = {};
+    pinCfg.ioTagTx[0] = DEFIO_TAG_E__PA30;
+    pinCfg.ioTagRx[0] = DEFIO_TAG_E__PA31;
+    uartPinConfigure(&pinCfg);
+
+    serialPort_t *sp0 = uartOpen(SERIAL_PORT_UART0, nullptr, nullptr, 115200U, MODE_RXTX, SERIAL_NOT_INVERTED);
+    ASSERT_NE(sp0, nullptr);
+
+    const uint8_t frame[] = { 0x24U, 0x4DU, 0x3CU, 0x00U, 0x74U, 0x74U }; // $M<\0tt
+    for (size_t i = 0U; i < sizeof(frame); i++) {
+        THEJAS32_UART(0).UART_DR = frame[i];
+        THEJAS32_UART(0).UART_LSR = (i & 1U) ? 0x63U : 0x61U; // Alternate DR and DR|OE
+        if ((i % 3U) == 0U) {
+            thejas32_host_mstatus = 0x00001888U;
+            thejas32_uart_poll_rx();
+            EXPECT_EQ(thejas32_host_mstatus, 0x00001888U);
+            // uartPlatformPollRx() intentionally skips when ring is non-empty
+            uartPlatformPollRx((uartPort_t *)sp0);
+            EXPECT_EQ(sp0->vTable->serialTotalRxWaiting(sp0), 1U);
+        } else if ((i % 3U) == 1U) {
+            // Drain ring first so rxBufferHead == rxBufferTail triggers uartPlatformPollRx() atomic ingest
+            thejas32_host_mstatus = 0x00001880U; // Nested trap context (MIE=0, MPIE=1)
+            uartPlatformPollRx((uartPort_t *)sp0);
+            EXPECT_EQ(thejas32_host_mstatus, 0x00001880U);
+        } else {
+            thejas32_host_mstatus = 0x00001880U;
+            THEJAS32_INTR_CTRL.INTR_STATUS = (1UL << THEJAS32_IRQ_UART0);
+            handle_trap(0x8000000BUL, 0U, nullptr);
+            EXPECT_EQ(thejas32_host_mstatus, 0x00001880U);
+        }
+        EXPECT_EQ(sp0->vTable->serialTotalRxWaiting(sp0), 1U);
+        EXPECT_EQ(sp0->vTable->serialRead(sp0), frame[i]);
+    }
+    EXPECT_EQ(sp0->vTable->serialTotalRxWaiting(sp0), 0U);
 }
 
 } // namespace

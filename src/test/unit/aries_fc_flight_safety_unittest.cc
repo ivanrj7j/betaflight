@@ -17,6 +17,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
 #include <cmath>
 #include <limits.h>
@@ -156,10 +157,22 @@ extern "C" {
     void disarm(flightLogDisarmReason_e) { DISABLE_ARMING_FLAG(ARMED); }
     bool mixerIsTricopter(void) { return false; }
     float mixerTricopterMotorCorrection(int) { return 0.0f; }
+    static motorDevice_t *s_forwardMotorDev = nullptr;
+    static uint32_t s_motorWriteAllCallCount = 0U;
+
     bool motorIsEnabled(void) { return true; }
     bool motorIsMotorEnabled(unsigned) { return true; }
     uint16_t motorConvertToExternal(float v) { return (uint16_t)v; }
-    void motorWriteAll(float *) {}
+    void motorWriteAll(float *values)
+    {
+        s_motorWriteAllCallCount++;
+        if (s_forwardMotorDev && s_forwardMotorDev->vTable) {
+            for (unsigned i = 0U; i < s_forwardMotorDev->count; i++) {
+                s_forwardMotorDev->vTable->write((uint8_t)i, values[i]);
+            }
+            s_forwardMotorDev->vTable->updateComplete();
+        }
+    }
     void dynLpfGyroUpdate(float) {}
     float dynThrottle(float) { return 1.0f; }
     bool isMotorProtocolDshot(void) { return false; }
@@ -194,6 +207,8 @@ protected:
 
     void SetUp() override {
         thejas32_host_reset_all();
+        s_forwardMotorDev = nullptr;
+        s_motorWriteAllCallCount = 0U;
         IOInitGlobal();
         pgResetAll();
         memset(&gyro, 0, sizeof(gyro));
@@ -417,6 +432,261 @@ TEST_F(AriesFcFlightSafetyTest, Test_400HzTimer1PwmDeadlines_SortedAndDroppedExa
     EXPECT_EQ(THEJAS32_TIMER(1).LoadCount, 30000UL);
     handle_trap(0x8000000BUL, 0U, nullptr); // drops final pin 1 (idx 0), stops Timer 1
     EXPECT_EQ(THEJAS32_TIMER(1).Control & 0x01U, 0U);
+}
+
+static bool read_repo_file_local(const char *relPath, char *buf, size_t bufSize)
+{
+    static const char *const prefixes[] = { "../../", "../", "./", "../../../" };
+    for (size_t i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]); i++) {
+        char path[512];
+        snprintf(path, sizeof(path), "%s%s", prefixes[i], relPath);
+        FILE *f = fopen(path, "rb");
+        if (f) {
+            size_t n = fread(buf, 1, bufSize - 1U, f);
+            buf[n] = '\0';
+            fclose(f);
+            return n > 0U;
+        }
+    }
+    return false;
+}
+
+// =============================================================================
+// TEST 07 (TDD-RED): Disarmed No-Gyro Motor Test Pushes motor_disarmed -> Timer 1 PWM
+// =============================================================================
+TEST_F(AriesFcFlightSafetyTest, Test_NoGyroMotorTest_WriteDisarmedMotorsPushesValuesToTimer1Pwm)
+{
+    // Arrange: Simulate bare ARIES v3 bench session without SPI0 gyro (com9_proxy_20261202_170122.txt)
+    sensorsClear(SENSOR_GYRO | SENSOR_ACC);
+    DISABLE_ARMING_FLAG(ARMED);
+    s_forwardMotorDev = &motorDev;
+    s_motorWriteAllCallCount = 0U;
+    motor_disarmed[0] = 1030.0f; // M1 (PA1 / GPIO1 / J2_9)
+    motor_disarmed[1] = 1200.0f; // M2 (PA2 / GPIO2 / J2_7)
+    motor_disarmed[2] = 1400.0f; // M3 (PA3 / GPIO3 / J2_16)
+    motor_disarmed[3] = 1000.0f; // M4 (PA4 / GPIO4 / J2_14)
+
+    // Act: Service disarmed motor test outputs without TASK_PID
+    writeDisarmedMotors();
+
+    // Assert: motor[] reflects motor_disarmed[] (MSP_MOTOR cmd=104 reads non-zero) & Timer 1 fires
+    EXPECT_EQ(s_motorWriteAllCallCount, 1U);
+    EXPECT_FLOAT_EQ(motor[0], 1030.0f);
+    EXPECT_FLOAT_EQ(motor[1], 1200.0f);
+    EXPECT_FLOAT_EQ(motor[2], 1400.0f);
+    EXPECT_FLOAT_EQ(motor[3], 1000.0f);
+    EXPECT_NE(THEJAS32_TIMER(1).Control & 0x01U, 0U);
+    EXPECT_EQ(THEJAS32_TIMER(1).LoadCount, 100000UL); // Earliest deadline M4 = 1000 us
+
+    // Step Timer 1 IRQ 8 compare edges in strictly ascending order: 1000 -> 1030 -> 1200 -> 1400
+    THEJAS32_INTR_CTRL.INTR_STATUS = (1UL << THEJAS32_IRQ_TIMER1);
+    handle_trap(0x8000000BUL, 0U, nullptr); // Drops M4 (1000 us), next delta 30 us = 3000 cycles
+    EXPECT_EQ(THEJAS32_TIMER(1).LoadCount, 3000UL);
+    handle_trap(0x8000000BUL, 0U, nullptr); // Drops M1 (1030 us), next delta 170 us = 17000 cycles
+    EXPECT_EQ(THEJAS32_TIMER(1).LoadCount, 17000UL);
+    handle_trap(0x8000000BUL, 0U, nullptr); // Drops M2 (1200 us), next delta 200 us = 20000 cycles
+    EXPECT_EQ(THEJAS32_TIMER(1).LoadCount, 20000UL);
+    handle_trap(0x8000000BUL, 0U, nullptr); // Drops M3 (1400 us), stops Timer 1
+    EXPECT_EQ(THEJAS32_TIMER(1).Control & 0x01U, 0U);
+}
+
+// =============================================================================
+// TEST 08 (TDD-RED): 1 kHz Idle Pulses Keep Standard ESCs Armed Across Main Ticks
+// =============================================================================
+TEST_F(AriesFcFlightSafetyTest, Test_NoGyroMotorTest_Idle1000UsPulsesKeepEscArmedAcrossMainTicks)
+{
+    // Arrange: No gyro, idle motor_disarmed = 1000 us across repeated 1 kHz main loop ticks
+    sensorsClear(SENSOR_GYRO);
+    DISABLE_ARMING_FLAG(ARMED);
+    s_forwardMotorDev = &motorDev;
+    for (int i = 0; i < 4; i++) {
+        motor_disarmed[i] = 1000.0f;
+    }
+
+    uint32_t frameStarts = 0U;
+    for (int tick = 0; tick < 8; tick++) {
+        thejas32_host_mcycle_set((uint64_t)(1000U + tick * 1000U) * CYCLES_PER_US);
+        const bool wasInactive = (THEJAS32_TIMER(1).Control & 0x01U) == 0U;
+
+        // Act
+        writeDisarmedMotors();
+
+        if (wasInactive && (THEJAS32_TIMER(1).Control & 0x01U) != 0U) {
+            frameStarts++;
+            // Simulate Timer 1 completion within the 1000 us pulse window before next 1 kHz tick
+            THEJAS32_INTR_CTRL.INTR_STATUS = (1UL << THEJAS32_IRQ_TIMER1);
+            handle_trap(0x8000000BUL, 0U, nullptr);
+        }
+    }
+
+    // Assert: 400 Hz period gate over 1 kHz ticks produces clean non-overlapping frames (~3 frames in 7 ms)
+    EXPECT_GE(frameStarts, 2U);
+    EXPECT_LE(frameStarts, 4U);
+    EXPECT_FLOAT_EQ(motor[0], 1000.0f);
+}
+
+// =============================================================================
+// TEST 09 (TDD-RED): ARMED Safety Guard Blocks Disarmed Overwrite
+// =============================================================================
+TEST_F(AriesFcFlightSafetyTest, Test_NoGyroMotorTest_ArmedFlagBlocksDisarmedMotorOverwrite)
+{
+    // Arrange: Force ARMED flag; pre-seed active motor[] and high motor_disarmed[]
+    sensorsClear(SENSOR_GYRO);
+    ENABLE_ARMING_FLAG(ARMED);
+    s_forwardMotorDev = &motorDev;
+    s_motorWriteAllCallCount = 0U;
+    for (int i = 0; i < 4; i++) {
+        motor[i] = 1000.0f;
+        motor_disarmed[i] = 1850.0f;
+    }
+
+    // Act
+    writeDisarmedMotors();
+
+    // Assert: Armed state must never apply disarmed test values or invoke motorWriteAll()
+    EXPECT_EQ(s_motorWriteAllCallCount, 0U);
+    for (int i = 0; i < 4; i++) {
+        EXPECT_FLOAT_EQ(motor[i], 1000.0f);
+    }
+}
+
+// =============================================================================
+// TEST 10 (TDD-RED): mixerRuntime.motorCount Clamped to MAX_SUPPORTED_MOTORS
+// =============================================================================
+TEST_F(AriesFcFlightSafetyTest, Test_NoGyroMotorTest_ClampsMotorCountToMaxSupportedMotors)
+{
+    // Arrange: Corrupt motorCount above MAX_SUPPORTED_MOTORS boundary
+    sensorsClear(SENSOR_GYRO);
+    DISABLE_ARMING_FLAG(ARMED);
+    mixerRuntime.motorCount = 99U;
+    for (int i = 0; i < MAX_SUPPORTED_MOTORS; i++) {
+        motor_disarmed[i] = 1125.0f;
+        motor[i] = 0.0f;
+    }
+
+    // Act
+    writeDisarmedMotors();
+
+    // Assert: Bounded loop safely updates active slots without out-of-bounds memory access
+    EXPECT_EQ(s_motorWriteAllCallCount, 1U);
+    for (int i = 0; i < MAX_SUPPORTED_MOTORS; i++) {
+        EXPECT_FLOAT_EQ(motor[i], 1125.0f);
+    }
+}
+
+// =============================================================================
+// TEST 11 (TDD-RED): taskMain() in tasks.c Services Disarmed Motors Only Without Gyro
+// =============================================================================
+TEST_F(AriesFcFlightSafetyTest, Test_NoGyroMotorTest_TaskMainHooksWriteDisarmedMotorsOnlyWhenNoGyro)
+{
+    // Arrange & Act
+    static char tasksBuf[32768];
+    ASSERT_TRUE(read_repo_file_local("src/main/fc/tasks.c", tasksBuf, sizeof(tasksBuf)));
+    const char *fn = strstr(tasksBuf, "static void taskMain(");
+    const char *nextFn = fn ? strstr(fn + 20, "static void taskHandleSerial(") : nullptr;
+    ASSERT_NE(fn, nullptr);
+    ASSERT_NE(nextFn, nullptr);
+
+    // Assert: taskMain() guards writeDisarmedMotors() behind !sensors(SENSOR_GYRO)
+    const char *gyroGuard = strstr(fn, "!sensors(SENSOR_GYRO)");
+    const char *callSite = strstr(fn, "writeDisarmedMotors()");
+    EXPECT_TRUE(gyroGuard != nullptr && gyroGuard < nextFn);
+    EXPECT_TRUE(callSite != nullptr && callSite < nextFn && callSite > gyroGuard);
+}
+
+// =============================================================================
+// TEST 12 (TDD Step 1 / Hurdle A13): 2-Second (2000-Tick) 1 kHz Disarmed Staggered Soak + Non-Finite Guard
+// =============================================================================
+TEST_F(AriesFcFlightSafetyTest, Test_NoGyroMotorTest_Stress1kHzStaggeredSlidersAndNonFiniteSafety)
+{
+    // Arrange: Initialize real ARIES PWM subsystem behind motorDev and simulate no-gyro disarmed sliders
+    thejas32_host_reset_all();
+    IOInitGlobal();
+    mixerRuntime.motorCount = 4U;
+    sensorsClear(SENSOR_GYRO);
+    DISABLE_ARMING_FLAG(ARMED);
+
+    motorDevConfig_t pwmCfg = {};
+    pwmCfg.motorPwmRate = 400U;
+    pwmCfg.motorProtocol = PWM_TYPE_PWM;
+    pwmCfg.useContinuousUpdate = 1U;
+    pwmCfg.ioTags[0] = DEFIO_TAG_E__PA1;
+    pwmCfg.ioTags[1] = DEFIO_TAG_E__PA2;
+    pwmCfg.ioTags[2] = DEFIO_TAG_E__PA3;
+    pwmCfg.ioTags[3] = DEFIO_TAG_E__PA4;
+
+    motorDevice_t realDev = {};
+    ASSERT_TRUE(motorPwmDevInit(&realDev, &pwmCfg, 1000U));
+    ASSERT_TRUE(realDev.vTable->enable());
+    s_forwardMotorDev = &realDev;
+    s_motorWriteAllCallCount = 0U;
+
+    const uint32_t peerIrqs = (1UL << THEJAS32_IRQ_UART0) | (1UL << THEJAS32_IRQ_TIMER0);
+    THEJAS32_INTR_CTRL.INTR_EN = peerIrqs;
+
+    uint32_t completedFrames = 0U;
+    uint32_t skippedMidPulseUpdates = 0U;
+    uint32_t timer1ActiveElapsedUs = 0U;
+
+    // Act: Step 2000 ticks at 1 kHz (2.0 s) while ramping motor 1..4 to staggered 10:27:43 targets & NaN inject
+    for (uint32_t msTick = 0U; msTick < 2000U; msTick++) {
+        thejas32_host_mcycle_set((uint64_t)msTick * 100000ULL);
+        thejas32_host_mstatus = 0x00001888U;
+
+        if (msTick == 1500U) {
+            // Inject IEEE-754 NaN into disarmed command slot; driver clamp must prevent 2000+ us lockup
+            motor_disarmed[0] = std::numeric_limits<float>::quiet_NaN();
+            motor_disarmed[1] = 1320.0f;
+            motor_disarmed[2] = std::numeric_limits<float>::infinity();
+            motor_disarmed[3] = 1340.0f;
+        } else {
+            motor_disarmed[0] = 1000.0f + (float)((msTick * 7U) % 900U);
+            motor_disarmed[1] = 1320.0f;
+            motor_disarmed[2] = 1970.0f;
+            motor_disarmed[3] = 1340.0f;
+        }
+
+        const bool activeBefore = (THEJAS32_TIMER(1).Control & 0x01U) != 0U;
+        writeDisarmedMotors();
+
+        if (activeBefore) {
+            skippedMidPulseUpdates++;
+            // Simulate pulse finishing inside this 1 ms window so next 3 ms boundary can start cleanly
+            for (int edge = 0; edge < 4 && (THEJAS32_TIMER(1).Control & 0x01U) != 0U; edge++) {
+                THEJAS32_INTR_CTRL.INTR_STATUS = (1UL << THEJAS32_IRQ_TIMER1);
+                handle_trap(0x8000000BUL, 0U, nullptr);
+            }
+            if ((THEJAS32_TIMER(1).Control & 0x01U) == 0U) {
+                completedFrames++;
+                timer1ActiveElapsedUs = 0U;
+            }
+        } else if ((THEJAS32_TIMER(1).Control & 0x01U) != 0U) {
+            timer1ActiveElapsedUs += 1000U;
+            // If all pulses <= 1000 us (e.g. NaN clamped to 1000 us), clear on 1000 us or keep active if > 1000 us
+            bool hasOver1ms = false;
+            for (int c = 0; c < 4; c++) {
+                if (motor_disarmed[c] > 1000.0f && motor_disarmed[c] <= 2000.0f) {
+                    hasOver1ms = true;
+                }
+            }
+            if (!hasOver1ms || timer1ActiveElapsedUs >= 2000U) {
+                for (int edge = 0; edge < 4 && (THEJAS32_TIMER(1).Control & 0x01U) != 0U; edge++) {
+                    THEJAS32_INTR_CTRL.INTR_STATUS = (1UL << THEJAS32_IRQ_TIMER1);
+                    handle_trap(0x8000000BUL, 0U, nullptr);
+                }
+                completedFrames++;
+                timer1ActiveElapsedUs = 0U;
+            }
+        }
+
+        EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN & peerIrqs, peerIrqs);
+        EXPECT_EQ(thejas32_host_mstatus, 0x00001888U);
+    }
+
+    // Assert: 2000 ms @ 400 Hz gated at 1 kHz yields ~666 3 ms frames without losing peer IRQs or MIE
+    EXPECT_GE(completedFrames, 600U);
+    EXPECT_LE(completedFrames, 700U);
+    EXPECT_GT(skippedMidPulseUpdates, 0U);
 }
 
 } // namespace

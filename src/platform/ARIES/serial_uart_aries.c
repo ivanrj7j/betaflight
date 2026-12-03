@@ -325,6 +325,8 @@ void thejas32_uart_poll_rx(void)
             }
 // [HARDWARE-DEBUG-PROBE: DBG-01]
 #if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
+            uint8_t savedFast = gProbeFastArmed;
+            gProbeFastArmed = 0U;
             uint8_t prevTag = probeUartRxSrcTag;
             probeUartRxSrcTag = 'P';
 #endif
@@ -351,6 +353,9 @@ void thejas32_uart_poll_rx(void)
                 }
             }
             thejas32_atomic_exit(prev);
+#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
+            gProbeFastArmed = savedFast;
+#endif
             ariesProbeRecordCsr('P', prev); // [HARDWARE-DEBUG-PROBE: DBG-02]
         }
     }
@@ -593,6 +598,8 @@ void uartPlatformPollRx(uartPort_t *s)
             uint32_t prev = thejas32_atomic_enter();
 // [HARDWARE-DEBUG-PROBE: DBG-01]
 #if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
+            uint8_t savedFast = gProbeFastArmed;
+            gProbeFastArmed = 0U;
             if (uartGetIndex(s->USARTx) == 0) {
                 ariesProbeRecordUartPollTick('U');
             }
@@ -607,6 +614,9 @@ void uartPlatformPollRx(uartPort_t *s)
 #endif
 // [/HARDWARE-DEBUG-PROBE: DBG-01]
             thejas32_atomic_exit(prev);
+#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
+            gProbeFastArmed = savedFast;
+#endif
             ariesProbeRecordCsr('U', prev); // [HARDWARE-DEBUG-PROBE: DBG-02]
         }
     }

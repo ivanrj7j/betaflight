@@ -1089,3 +1089,96 @@ TEST_F(AriesPwmMotorTest, Test_PwmRateGate_HonorsCustomRateAndOneShotPeriodWitho
     // Deriving frame period dynamically from motorConfig->motorPwmRate supports both 50 Hz planes/servos
     // and fast OneShot125 loops without artificially throttling high-rate protocols.
 }
+
+// A8 (TDD Step 1 / Hurdle A13): Heavy staggered 4-motor slider sweep + 99/100/101-cycle boundary + concurrent INTR_EN peers
+TEST_F(AriesPwmMotorTest, Test_PWM_Staggered4MotorHeavySweep_ThresholdEdgesAndConcurrentIntrEn)
+{
+    motorDevice_t dev = initRealAriesPwm(400U, PWM_TYPE_PWM);
+    const uint32_t peerIrqs = (1UL << THEJAS32_IRQ_UART0) | (1UL << THEJAS32_IRQ_TIMER0);
+    THEJAS32_INTR_CTRL.INTR_EN = peerIrqs;
+
+    // Include exact 10:27:43 capture sliders (1770, 1320, 1970, 1340) plus tight 99/100/101-cycle clusters
+    const struct { uint16_t m[4]; uint32_t expectedIsrs; } patterns[] = {
+        { { 1770U, 1320U, 1970U, 1340U }, 4U }, // 10:27:43 failing workload (20 us smallest delta)
+        { { 1500U, 1500U, 1500U, 1500U }, 1U }, // Master slider identical values (grouped into 1 ISR)
+        { { 1000U, 1001U, 1002U, 1003U }, 4U }, // 100-cycle exact boundary (1 us = 100 cycles >= threshold)
+        { { 1950U, 1100U, 1950U, 1450U }, 3U }, // Mixed pair + two distinct deadlines
+        { { 2000U, 1800U, 1400U, 1200U }, 4U }, // Strictly descending channel order
+    };
+
+    uint64_t timeUs = 0ULL;
+    for (uint32_t frame = 0U; frame < 500U; frame++) {
+        const auto &pat = patterns[frame % (sizeof(patterns) / sizeof(patterns[0]))];
+        thejas32_host_mcycle_set(timeUs * 100ULL);
+        thejas32_host_mstatus = 0x00001888U; // Runtime MIE=1
+
+        for (uint8_t ch = 0U; ch < 4U; ch++) {
+            dev.vTable->writeInt(ch, pat.m[ch]);
+        }
+        dev.vTable->updateComplete();
+
+        EXPECT_NE(THEJAS32_TIMER(1).Control, 0U);
+        EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, peerIrqs | (1UL << THEJAS32_IRQ_TIMER1));
+        EXPECT_EQ(thejas32_host_mstatus, 0x00001888U);
+        for (uint8_t pin = 1U; pin <= 4U; pin++) {
+            EXPECT_NE(thejas32_host_gpio_data[0][pin], 0U);
+        }
+
+        // Step all scheduled falling-edge Timer 1 ISRs under simulated trap context (0x1880: MIE=0, MPIE=1)
+        uint32_t isrSteps = 0U;
+        while ((THEJAS32_TIMER(1).Control & 0x01U) != 0U && isrSteps < 8U) {
+            EXPECT_GE(THEJAS32_TIMER(1).LoadCount, 100U)
+                << "Zero or sub-microsecond Timer 1 reload scheduled at frame " << frame;
+            thejas32_host_mstatus = 0x00001880U;
+            THEJAS32_INTR_CTRL.INTR_STATUS = (1UL << THEJAS32_IRQ_TIMER1);
+            handle_trap(0x8000000BUL, 0x00203F00U, nullptr);
+            EXPECT_EQ(thejas32_host_mstatus, 0x00001880U)
+                << "Timer 1 ISR wiped MPIE inside 0x1880 trap context at frame " << frame;
+            isrSteps++;
+        }
+
+        EXPECT_EQ(isrSteps, pat.expectedIsrs) << "Unexpected ISR split count at frame " << frame;
+        EXPECT_EQ(THEJAS32_TIMER(1).Control, 0U);
+        EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, peerIrqs);
+        for (uint8_t pin = 1U; pin <= 4U; pin++) {
+            EXPECT_EQ(thejas32_host_gpio_data[0][pin], 0U);
+        }
+        timeUs += 3000ULL; // 1 kHz scheduler steps cleanly past 2500 us 400 Hz period
+    }
+}
+
+// A9 (TDD Step 1 / Hurdle A13): 1 kHz mid-pulse preemption safety + simultaneous UART0|TIMER1 trap dispatch
+namespace {
+uint32_t g_pwmTestUart0Hits = 0U;
+void pwm_test_uart0_isr(void) { g_pwmTestUart0Hits++; }
+} // namespace
+
+TEST_F(AriesPwmMotorTest, Test_PWM_ActiveFramePreemptionAndSimultaneousUart0Collision)
+{
+    motorDevice_t dev = initRealAriesPwm(400U, PWM_TYPE_PWM);
+    thejas32_interrupt_register(THEJAS32_IRQ_UART0, pwm_test_uart0_isr);
+    THEJAS32_INTR_CTRL.INTR_EN = (1UL << THEJAS32_IRQ_UART0) | (1UL << THEJAS32_IRQ_TIMER0);
+
+    thejas32_host_mcycle_set(0ULL);
+    armMidPulseAllFourMotors(&dev, 1320U, 1970U, 1770U, 1340U);
+    const uint32_t initialLoad = THEJAS32_TIMER(1).LoadCount;
+
+    // 1. Mid-pulse 1 kHz loop calls updateComplete() while Timer 1 is still active -> must NOT chop pulse!
+    thejas32_host_mcycle_set(1000ULL * 100ULL);
+    dev.vTable->writeInt(0, 1000U);
+    dev.vTable->updateComplete();
+    EXPECT_NE(THEJAS32_TIMER(1).Control, 0U);
+    EXPECT_EQ(THEJAS32_TIMER(1).LoadCount, initialLoad);
+    for (uint8_t pin = 1U; pin <= 4U; pin++) {
+        EXPECT_NE(thejas32_host_gpio_data[0][pin], 0U);
+    }
+
+    // 2. Inject simultaneous UART0 + TIMER1 pending bits in one trap -> both execute cleanly & EOI resets
+    g_pwmTestUart0Hits = 0U;
+    THEJAS32_INTR_CTRL.INTR_STATUS = (1UL << THEJAS32_IRQ_UART0) | (1UL << THEJAS32_IRQ_TIMER1);
+    handle_trap(0x8000000BUL, 0x00203F00U, nullptr);
+    EXPECT_EQ(g_pwmTestUart0Hits, 1U);
+    // Shortest deadline (motor 0 = 1320 us on PA1) fell LOW while slower pins stay HIGH
+    EXPECT_EQ(thejas32_host_gpio_data[0][1], 0U);
+    EXPECT_NE(thejas32_host_gpio_data[0][2], 0U);
+}

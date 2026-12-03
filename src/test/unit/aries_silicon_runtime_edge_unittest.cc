@@ -187,4 +187,186 @@ TEST_F(AriesSiliconRuntimeEdgeTest, Runtime07_TrapEntryPreservesX5AndBuildUsesPu
     EXPECT_EQ(strstr(mkBuf, "-march=rv32im_zicsr"), nullptr);
 }
 
+// =============================================================================
+// EDGE 08 (TDD Step 1 / Erratum 14): Async Trap Epilogue Must Repair MPIE=0
+// =============================================================================
+TEST_F(AriesSiliconRuntimeEdgeTest, Runtime08_AsyncTrapEntryRepairsClearedMpie_AndPreservesSyncExceptionPath)
+{
+    static char sBuf[16384];
+    ASSERT_TRUE(runtime_read_repo_file("src/platform/ARIES/startup.S", sBuf, sizeof(sBuf)));
+
+    const char *afterHandleTrap = strstr(sBuf, "jal handle_trap");
+    const char *restoreLabel = strstr(sBuf, "LREG x1,  1*REGBYTES(sp)");
+    ASSERT_NE(afterHandleTrap, nullptr);
+    ASSERT_NE(restoreLabel, nullptr);
+    ASSERT_LT(afterHandleTrap, restoreLabel);
+
+    // 1. Synchronous exception path must still update mepc from handle_trap() return and enforce MPP=3
+    const char *syncBranch = strstr(afterHandleTrap, "bgez s1");
+    ASSERT_TRUE(syncBranch != nullptr && syncBranch < restoreLabel);
+    const char *csrwMepc = strstr(syncBranch, "csrw mepc, a0");
+    EXPECT_TRUE(csrwMepc != nullptr && csrwMepc < restoreLabel);
+
+    // 2. Async IRQ (mcause < 0) in BOTH ARIES_PROBE_DEBUG > 0 and release paths must repair MPIE (0x80)
+    //    before bulk LREG/mret while bypassing csrw mepc, a0 (matching H5_DIV_ATOM drops=0 behavior).
+    const char *probeSkip = strstr(afterHandleTrap, ".L_probe_skip_mepc:");
+    const char *elseBlock = strstr(afterHandleTrap, "#else");
+    const char *relRestore = strstr(afterHandleTrap, ".L_rel_restore:");
+    ASSERT_NE(probeSkip, nullptr);
+    ASSERT_NE(elseBlock, nullptr);
+    ASSERT_NE(relRestore, nullptr);
+    ASSERT_LT(probeSkip, elseBlock);
+    ASSERT_LT(elseBlock, relRestore);
+
+    // Release path (#else .. .L_rel_restore) must ensure MPIE (bit 7 = 0x80) is set on async IRQs
+    const char *relCheck = strstr(elseBlock, "bgez s1");
+    ASSERT_TRUE(relCheck != nullptr && relCheck < relRestore);
+    const char *relMpie = strstr(relCheck, "0x80");
+    if (!relMpie || relMpie > restoreLabel) {
+        relMpie = strstr(relCheck, "0x1880");
+    }
+    EXPECT_TRUE(relMpie != nullptr && relMpie < restoreLabel)
+        << "Erratum 14: startup.S async IRQ release path must repair cleared mstatus.MPIE (0x80/0x1880) before mret!";
+
+    // Probe path (.L_probe_skip_mepc .. #else) must also ensure MPIE=1 when probeTrapMode bit 0 allows repair
+    const char *probeMpie = strstr(probeSkip, "0x80");
+    if (!probeMpie || probeMpie > elseBlock) {
+        probeMpie = strstr(probeSkip, "0x1880");
+    }
+    EXPECT_TRUE(probeMpie != nullptr && probeMpie < elseBlock)
+        << "Erratum 14: startup.S ARIES_PROBE_DEBUG async IRQ epilogue must repair mstatus.MPIE (0x80/0x1880)!";
+}
+
+// =============================================================================
+// EDGE 09 (TDD Step 1 / Erratum 13 + Audit A13): Atomic & Bounded INTR_EN RMW
+// =============================================================================
+TEST_F(AriesSiliconRuntimeEdgeTest, Runtime09_InterruptEnableDisable_AtomicRmw_ThreadAndTrapSafety)
+{
+    static char sysBuf[32768];
+    ASSERT_TRUE(runtime_read_repo_file("src/platform/ARIES/system.c", sysBuf, sizeof(sysBuf)));
+
+    // 1. Source contract: thejas32_interrupt_enable & _disable must wrap INTR_EN RMW in atomic critical sections
+    const char *enFn = strstr(sysBuf, "void thejas32_interrupt_enable(");
+    const char *disFn = strstr(sysBuf, "void thejas32_interrupt_disable(");
+    ASSERT_NE(enFn, nullptr);
+    ASSERT_NE(disFn, nullptr);
+    ASSERT_LT(enFn, disFn);
+    const char *disEnd = strstr(disFn, "uint32_t handle_trap(");
+    ASSERT_NE(disEnd, nullptr);
+
+    const char *enAtomic = strstr(enFn, "thejas32_atomic_enter");
+    const char *disAtomic = strstr(disFn, "thejas32_atomic_enter");
+    EXPECT_TRUE(enAtomic != nullptr && enAtomic < disFn)
+        << "thejas32_interrupt_enable() performs unguarded INTR_EN |= RMW!";
+    EXPECT_TRUE(disAtomic != nullptr && disAtomic < disEnd)
+        << "thejas32_interrupt_disable() performs unguarded INTR_EN &= RMW!";
+
+    // 2. Runtime behavior across thread mode (0x1888), nested trap mode (0x1880), all 32 IRQs, and invalid IDs
+    const uint32_t baselinePeers = (1UL << THEJAS32_IRQ_UART0) | (1UL << THEJAS32_IRQ_TIMER0);
+    THEJAS32_INTR_CTRL.INTR_EN = baselinePeers;
+    thejas32_host_mstatus = 0x00001888U;
+
+    thejas32_interrupt_enable(THEJAS32_IRQ_TIMER1);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, baselinePeers | (1UL << THEJAS32_IRQ_TIMER1));
+    EXPECT_EQ(thejas32_host_mstatus, 0x00001888U);
+
+    // Out-of-bounds IRQs (>= 32) must be safely ignored without UB shift or touching valid bits
+    thejas32_interrupt_enable(32U);
+    thejas32_interrupt_enable(255U);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, baselinePeers | (1UL << THEJAS32_IRQ_TIMER1));
+
+    // Trap context (MIE=0, MPIE=1): disabling TIMER1 inside ISR must preserve MPIE=1 & peers
+    thejas32_host_mstatus = 0x00001880U;
+    thejas32_interrupt_disable(THEJAS32_IRQ_TIMER1);
+    thejas32_interrupt_disable(63U);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, baselinePeers);
+    EXPECT_EQ(thejas32_host_mstatus, 0x00001880U);
+
+    // Sweep remaining peripheral IRQs 1..31 toggling cleanly without clobbering UART0/TIMER0
+    for (uint8_t irq = 1U; irq < 32U; irq++) {
+        if (irq == THEJAS32_IRQ_TIMER0) {
+            continue;
+        }
+        thejas32_interrupt_enable(irq);
+        EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, baselinePeers | (1UL << irq));
+        thejas32_interrupt_disable(irq);
+        EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, baselinePeers);
+    }
+}
+
+// =============================================================================
+// EDGE 10 (TDD RED / Audit A14): systemReset & Bootloader Reset Disarm Timer0 + UART_IE
+// =============================================================================
+TEST_F(AriesSiliconRuntimeEdgeTest, Runtime10_SystemResetDisarmsTimer0AndBothUartInterruptEnables)
+{
+    // Arrange: All peripheral IRQ sources actively firing before a warm soft reboot (systemReset -> _start
+    // or jump to flasher_arduino.bin 0x00200000 which crashes with "\n\rTRAP\n\r" if stale Timer/UART IRQs fire!).
+    THEJAS32_INTR_CTRL.INTR_EN = 0xFFFFFFFFUL;
+    THEJAS32_TIMER(0).Control = 0x03U;
+    THEJAS32_TIMER(1).Control = 0x03U;
+    THEJAS32_UART(0).UART_IE = 0x0FU;
+    THEJAS32_UART(1).UART_IE = 0x0FU;
+    thejas32_host_mstatus = 0x00001888U;
+
+    // Act: Soft reboot
+    systemReset();
+
+    // Assert: Peripheral generators must ALL be silenced alongside INTR_EN=0 so warm reset never inherits live IRQs
+    EXPECT_EQ(THEJAS32_TIMER(0).Control, 0U) << "systemReset() left Timer 0 armed across warm reset!";
+    EXPECT_EQ(THEJAS32_TIMER(1).Control, 0U);
+    EXPECT_EQ(THEJAS32_UART(0).UART_IE, 0U) << "systemReset() left UART0 UART_IE armed across warm reset!";
+    EXPECT_EQ(THEJAS32_UART(1).UART_IE, 0U) << "systemReset() left UART1 UART_IE armed across warm reset!";
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
+    EXPECT_EQ(thejas32_host_mstatus & 0x8U, 0U);
+
+    // Repeat for bootloader / ROM halt path
+    THEJAS32_INTR_CTRL.INTR_EN = 0xFFFFFFFFUL;
+    THEJAS32_TIMER(0).Control = 0x03U;
+    THEJAS32_TIMER(1).Control = 0x03U;
+    THEJAS32_UART(0).UART_IE = 0x0FU;
+    THEJAS32_UART(1).UART_IE = 0x0FU;
+    thejas32_host_mstatus = 0x00001888U;
+
+    systemResetToBootloader(BOOTLOADER_REQUEST_ROM);
+
+    EXPECT_EQ(THEJAS32_TIMER(0).Control, 0U);
+    EXPECT_EQ(THEJAS32_TIMER(1).Control, 0U);
+    EXPECT_EQ(THEJAS32_UART(0).UART_IE, 0U);
+    EXPECT_EQ(THEJAS32_UART(1).UART_IE, 0U);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
+    EXPECT_EQ(thejas32_host_mstatus & 0x8U, 0U);
+}
+
+// =============================================================================
+// EDGE 11 (TDD RED): Real platform.h Atomic Enter/Exit Hazard Integrity Audit
+// =============================================================================
+TEST_F(AriesSiliconRuntimeEdgeTest, Runtime11_PlatformH_AtomicEnterExitContainsFullH16FencesAndNops)
+{
+    static char hdrBuf[32768];
+    ASSERT_TRUE(runtime_read_repo_file("src/platform/ARIES/include/platform/platform.h", hdrBuf, sizeof(hdrBuf)));
+
+    const char *enterFn = strstr(hdrBuf, "thejas32_atomic_enter(void)");
+    // Advance to the #else (non-UNIT_TEST RISC-V) definition
+    ASSERT_NE(enterFn, nullptr);
+    enterFn = strstr(enterFn + 1U, "thejas32_atomic_enter(void)");
+    ASSERT_NE(enterFn, nullptr);
+    const char *exitFn = strstr(enterFn, "thejas32_atomic_exit(");
+    const char *basepriFn = exitFn ? strstr(exitFn, "__get_BASEPRI(") : nullptr;
+    ASSERT_TRUE(exitFn && basepriFn);
+
+    const char *csrc = strstr(enterFn, "csrc mstatus, 8");
+    const char *csrs = strstr(exitFn, "csrs mstatus, 8");
+    ASSERT_TRUE(csrc && csrc < exitFn && csrs && csrs < basepriFn);
+
+    const char *enterFence = strstr(csrc, "fence");
+    EXPECT_TRUE(enterFence != nullptr && enterFence < exitFn)
+        << "thejas32_atomic_enter() misses post-csrc `fence` (Erratum 15 H16_FEN_ATOM)!";
+    const char *exitPreFence = strstr(exitFn, "fence");
+    EXPECT_TRUE(exitPreFence != nullptr && exitPreFence < csrs)
+        << "thejas32_atomic_exit() misses pre-csrs `fence` (H16_FEN_ATOM)!";
+    const char *exitPostFence = strstr(csrs, "fence");
+    EXPECT_TRUE(exitPostFence != nullptr && exitPostFence < basepriFn)
+        << "thejas32_atomic_exit() misses post-nop `fence` (H16_FEN_ATOM)!";
+}
+
 } // namespace

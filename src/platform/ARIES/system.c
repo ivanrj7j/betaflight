@@ -162,7 +162,7 @@ timeMs_t millis(void)
     uint64_t rem = add + lo;
     uint32_t carry = (uint32_t)(rem >> 32);
     uint32_t lo_sum = (uint32_t)rem;
-    uint32_t q_rem = (carry * 42949U) + (uint32_t)((carry * 67296U + lo_sum) / 100000U);
+    uint32_t q_rem = (carry * 42949U) + (uint32_t)(((uint64_t)carry * 67296ULL + (uint64_t)lo_sum) / 100000ULL);
     uint32_t res = (r_hi * 42949U) + q_rem;
 #if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
     static volatile uint32_t lastMs = 0U;
@@ -317,15 +317,21 @@ void thejas32_interrupt_register(uint8_t irq_number, thejas32_irq_handler_t hand
 
 void thejas32_interrupt_enable(uint8_t irq_number)
 {
-    if (irq_number < 32) {
+    if (irq_number < 32U) {
+        uint32_t prev = thejas32_atomic_enter();
         THEJAS32_INTR_CTRL.INTR_EN |= (1UL << irq_number);
+        THEJAS32_MEMORY_FENCE();
+        thejas32_atomic_exit(prev);
     }
 }
 
 void thejas32_interrupt_disable(uint8_t irq_number)
 {
-    if (irq_number < 32) {
+    if (irq_number < 32U) {
+        uint32_t prev = thejas32_atomic_enter();
         THEJAS32_INTR_CTRL.INTR_EN &= ~(1UL << irq_number);
+        THEJAS32_MEMORY_FENCE();
+        thejas32_atomic_exit(prev);
     }
 }
 
@@ -435,18 +441,28 @@ void systemInit(void)
 #endif
 }
 
+static void thejas32_disarm_peripherals_for_reset(void)
+{
+    ariesPwmEmergencyStop();
+    __disable_irq();
+
+    THEJAS32_TIMER(0).Control = 0U;
+    (void)THEJAS32_TIMER(0).EOI;
+    THEJAS32_UART(0).UART_IE = 0U;
+    THEJAS32_UART(1).UART_IE = 0U;
+
+    // Disable all peripheral interrupt lines in THEJAS32 interrupt controller
+    // so no stale interrupt fires across soft reboot or flasher re-entry.
+    THEJAS32_INTR_CTRL.INTR_EN = 0U;
+    THEJAS32_MEMORY_FENCE();
+}
+
 /*
  * Vector-jump soft reboot (Solves 05_EVAL_SYSTEM_C.md Score 3.0/10 while(1) hang)
  */
 void systemReset(void)
 {
-    ariesPwmEmergencyStop();
-    __disable_irq();
-
-    // Finding 3: Disable all peripheral interrupt lines in THEJAS32 interrupt controller
-    // so no stale interrupt fires during startup before BSS and tables are initialized.
-    THEJAS32_INTR_CTRL.INTR_EN = 0U;
-    THEJAS32_MEMORY_FENCE();
+    thejas32_disarm_peripherals_for_reset();
 
 #ifdef UNIT_TEST
     extern uint32_t thejas32_host_reset_count;
@@ -467,10 +483,7 @@ void systemReset(void)
 
 void systemResetToBootloader(bootloaderRequestType_e requestType)
 {
-    ariesPwmEmergencyStop();
-    __disable_irq();
-    THEJAS32_INTR_CTRL.INTR_EN = 0U;
-    THEJAS32_MEMORY_FENCE();
+    thejas32_disarm_peripherals_for_reset();
 
     if (requestType == BOOTLOADER_REQUEST_ROM) {
         // ROM XMODEM re-entry vector (0x00010000) is unverified on silicon; halt cleanly with outputs off

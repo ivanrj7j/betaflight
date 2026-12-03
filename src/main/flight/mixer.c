@@ -95,9 +95,25 @@ float getMotorMixRange(void)
     return motorMixRange;
 }
 
+static inline void syncDisarmedMotors(void)
+{
+    const uint8_t motorCount = MIN(mixerRuntime.motorCount, MAX_SUPPORTED_MOTORS);
+    for (uint8_t i = 0; i < motorCount; i++) {
+        motor[i] = motor_disarmed[i];
+    }
+}
+
 void writeMotors(void)
 {
     motorWriteAll(motor);
+}
+
+void writeDisarmedMotors(void)
+{
+    if (!ARMING_FLAG(ARMED)) {
+        syncDisarmedMotors();
+        writeMotors();
+    }
 }
 
 static void writeAllMotors(int16_t mc)
@@ -495,9 +511,7 @@ static void applyMixToMotors(const float motorMix[MAX_SUPPORTED_MOTORS], motorMi
 
     // Disarmed mode
     if (!ARMING_FLAG(ARMED)) {
-        for (int i = 0; i < mixerRuntime.motorCount; i++) {
-            motor[i] = motor_disarmed[i];
-        }
+        syncDisarmedMotors();
     }
 
 #ifdef USE_WING

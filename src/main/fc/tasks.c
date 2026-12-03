@@ -152,6 +152,13 @@ static void taskMain(timeUs_t currentTimeUs)
     uartPollTx();
 #endif
 
+#ifdef USE_MOTOR
+    // Keep disarmed motor test outputs active when no gyro is detected (TASK_PID is disabled).
+    if (!sensors(SENSOR_GYRO)) {
+        writeDisarmedMotors();
+    }
+#endif
+
 // [HARDWARE-DEBUG-PROBE: DBG-01]
 #if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
     ariesProbeTickMain();

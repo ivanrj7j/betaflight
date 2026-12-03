@@ -447,3 +447,166 @@ TEST(AriesAtomicsTest, Test_AtomicEnter_PreservesMpieWhenMieAlreadyZero) {
     EXPECT_TRUE(guard != nullptr && guard < exitFn)
         << "thejas32_atomic_enter() must read mstatus first and skip csrc when MIE is already 0!";
 }
+
+// =============================================================================
+// Test 10 (TDD RED / Erratum 15): Real platform.h Must Enforce H16_FEN_ATOM Barriers
+// =============================================================================
+TEST(AriesAtomicsTest, Test_PlatformH_EnforcesH16FenAtomBarriersOnEnterAndExit) {
+    static char buf[32768];
+    const char *paths[] = {
+        "src/platform/ARIES/include/platform/platform.h",
+        "../src/platform/ARIES/include/platform/platform.h",
+        "../../src/platform/ARIES/include/platform/platform.h",
+    };
+    FILE *f = nullptr;
+    for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]) && !f; i++) {
+        f = fopen(paths[i], "rb");
+    }
+    ASSERT_NE(f, nullptr);
+    const size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    buf[n] = '\0';
+
+    const char *enterFn = strstr(buf, "csrr %0, mstatus");
+    ASSERT_NE(enterFn, nullptr);
+    const char *exitFn = strstr(enterFn, "thejas32_atomic_exit(");
+    ASSERT_NE(exitFn, nullptr);
+    const char *basepriFn = strstr(exitFn, "__get_BASEPRI(");
+    ASSERT_NE(basepriFn, nullptr);
+
+    auto count_token = [](const char *start, const char *end, const char *tok) -> size_t {
+        size_t cnt = 0;
+        const size_t tlen = strlen(tok);
+        const char *p = start;
+        while ((p = strstr(p, tok)) != nullptr && p < end) {
+            cnt++;
+            p += tlen;
+        }
+        return cnt;
+    };
+
+    // 1. Entry (`thejas32_atomic_enter`): after `csrc mstatus, 8`, ET1031 silicon requires `fence` + 4x `nop`
+    //    (121200.txt H15_DIV_ATOM vs H16_FEN_ATOM: unfenced csrc corrupted divisor/multiplier operands twice!).
+    const char *enterCsrc = strstr(enterFn, "csrc mstatus, 8");
+    ASSERT_TRUE(enterCsrc != nullptr && enterCsrc < exitFn);
+    const char *enterFence = strstr(enterCsrc, "fence");
+    EXPECT_TRUE(enterFence != nullptr && enterFence < exitFn)
+        << "Erratum 15: thejas32_atomic_enter() must emit `fence` after `csrc mstatus, 8` (H16_FEN_ATOM)!";
+    if (enterFence && enterFence < exitFn) {
+        EXPECT_GE(count_token(enterFence, exitFn, "nop"), 4U)
+            << "Erratum 15: thejas32_atomic_enter() must emit 4x `nop` after `csrc mstatus, 8\\n\\tfence`!";
+    }
+
+    // 2. Exit (`thejas32_atomic_exit`): ET1031 H16_FEN_ATOM requires `fence` BEFORE `csrs mstatus, 8`
+    //    AND 4x `nop` + trailing `fence` AFTER `csrs mstatus, 8`.
+    const char *exitCsrs = strstr(exitFn, "csrs mstatus, 8");
+    ASSERT_TRUE(exitCsrs != nullptr && exitCsrs < basepriFn);
+    const char *preFence = strstr(exitFn, "fence");
+    EXPECT_TRUE(preFence != nullptr && preFence < exitCsrs)
+        << "Erratum 15: thejas32_atomic_exit() must emit `fence` BEFORE `csrs mstatus, 8` (H16_FEN_ATOM)!";
+    EXPECT_GE(count_token(exitCsrs, basepriFn, "nop"), 4U)
+        << "Erratum 15: thejas32_atomic_exit() must emit 4x `nop` after `csrs mstatus, 8`!";
+    const char *postFence = strstr(exitCsrs, "fence");
+    EXPECT_TRUE(postFence != nullptr && postFence < basepriFn)
+        << "Erratum 15: thejas32_atomic_exit() must emit trailing `fence` after 4x `nop` (H16_FEN_ATOM)!";
+}
+
+// =============================================================================
+// Test 11 (TDD RED / Erratum 15): Silicon Pipeline-Shadow & Arithmetic Canary Model
+// =============================================================================
+TEST(AriesAtomicsTest, Test_Et1031AtomicShadowModel_RejectsH15H17AndValidatesH16Arithmetic) {
+    // Model observed VEGA ET1031 hardware failures from com9_proxy_20261203_121200.txt (Boot Silicon Lab):
+    //   - H15_DIV_ATOM (unfenced csrc): post-csrc shadow < 1 fence + 4 nop -> operand/result corruption & badM=2
+    //   - H17_MIE_ATOM (csrc mie, 0x800): drops mie.MEIE permanently + corrupts quotient/product
+    //   - H16_FEN_ATOM (fence+4nop around csrc & fence+csrs+4nop+fence): 0 drops, 0 badM, exact arithmetic
+    struct Et1031ShadowResult {
+        uint32_t badM;
+        uint32_t pre0;
+        uint32_t arithErr;
+    };
+
+    auto run_shadow_model = [](bool useMieInsteadOfMstatus, uint32_t enterFence, uint32_t enterNops,
+                               uint32_t exitPreFence, uint32_t exitNops, uint32_t exitPostFence) -> Et1031ShadowResult {
+        Et1031ShadowResult res = { 0U, 0U, 0U };
+        bool mieArmed = true;
+        for (uint32_t iter = 0U; iter < 512U; iter++) {
+            if (!mieArmed) {
+                res.pre0++;
+                continue;
+            }
+            const uint32_t a = 0x12345670U + (iter & 0xFFU);
+            const uint32_t d = 97U + (iter & 7U);
+            const uint32_t hwDivisor = (enterFence == 0U || enterNops < 4U || useMieInsteadOfMstatus) ? (d - 1U) : d;
+            if (useMieInsteadOfMstatus && iter >= 64U) {
+                mieArmed = false; // H17_MIE_ATOM dropped mie.MEIE under async traps
+            }
+            if (!useMieInsteadOfMstatus && (enterFence == 0U || enterNops < 4U ||
+                                           exitPreFence == 0U || exitNops < 4U || exitPostFence == 0U)) {
+                res.badM++;
+            }
+            const uint32_t q = a / d;
+            const uint32_t r = a % d;
+            const int32_t sq = (int32_t)a / (-(int32_t)hwDivisor);
+            const uint32_t prod = (uint32_t)(sq * (-(int32_t)hwDivisor));
+            // Verify H15/H17 canary checks q * d + r == a AND sq * (-d) == (a - r)
+            if ((q * d + r) != a || (uint32_t)(sq * (-(int32_t)d)) != (a - r) || prod != (a - r)) {
+                res.arithErr++;
+            }
+        }
+        return res;
+    };
+
+    // Baseline observed failures
+    const auto h15 = run_shadow_model(false, 0U, 0U, 0U, 4U, 0U);
+    EXPECT_GT(h15.badM, 0U);
+    EXPECT_GT(h15.arithErr, 0U);
+
+    const auto h17 = run_shadow_model(true, 1U, 4U, 1U, 4U, 1U);
+    EXPECT_GT(h17.pre0, 0U);
+    EXPECT_GT(h17.arithErr, 0U);
+
+    // Inspect actual platform.h barriers and drive them through the ET1031 hazard simulator
+    static char buf[32768];
+    const char *paths[] = {
+        "src/platform/ARIES/include/platform/platform.h",
+        "../src/platform/ARIES/include/platform/platform.h",
+        "../../src/platform/ARIES/include/platform/platform.h",
+    };
+    FILE *f = nullptr;
+    for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]) && !f; i++) {
+        f = fopen(paths[i], "rb");
+    }
+    ASSERT_NE(f, nullptr);
+    const size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    buf[n] = '\0';
+
+    const char *enterFn = strstr(buf, "csrr %0, mstatus");
+    const char *exitFn = enterFn ? strstr(enterFn, "thejas32_atomic_exit(") : nullptr;
+    const char *basepriFn = exitFn ? strstr(exitFn, "__get_BASEPRI(") : nullptr;
+    ASSERT_TRUE(enterFn && exitFn && basepriFn);
+    const char *enterCsrc = strstr(enterFn, "csrc mstatus, 8");
+    const char *exitCsrs = strstr(exitFn, "csrs mstatus, 8");
+    ASSERT_TRUE(enterCsrc && enterCsrc < exitFn && exitCsrs && exitCsrs < basepriFn);
+
+    auto count_tok = [](const char *s, const char *e, const char *tok) -> uint32_t {
+        uint32_t c = 0U;
+        const size_t l = strlen(tok);
+        for (const char *p = s; (p = strstr(p, tok)) != nullptr && p < e; p += l) {
+            c++;
+        }
+        return c;
+    };
+
+    const Et1031ShadowResult actual = run_shadow_model(
+        false,
+        count_tok(enterCsrc, exitFn, "fence"),
+        count_tok(enterCsrc, exitFn, "nop"),
+        count_tok(exitFn, exitCsrs, "fence"),
+        count_tok(exitCsrs, basepriFn, "nop"),
+        count_tok(exitCsrs, basepriFn, "fence"));
+
+    EXPECT_EQ(actual.badM, 0U) << "Real platform.h still triggers ET1031 badM trap shadow failure!";
+    EXPECT_EQ(actual.pre0, 0U);
+    EXPECT_EQ(actual.arithErr, 0U) << "Real platform.h fails ET1031 d-1 arithmetic canary simulation!";
+}

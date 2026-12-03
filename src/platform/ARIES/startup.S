@@ -182,6 +182,7 @@ trap_entry:
      *   bit 0 = 1 -> skip csrs mstatus, 0x1800 (matches VEGA SDK INTERRUPT_Handler_0)
      *   bit 1 = 1 -> run fence + 4x nop immediately before mret
      *   bit 2 = 1 -> skip csrw mepc, a0 on interrupts (mcause < 0, matches INTERRUPT_Handler_0)
+     *   bit 3 = 1 -> Erratum 14: repair mstatus.MPIE (0x80) if ET1031 latched MPIE=0 on async IRQ
      */
     bgez s1, .L_probe_write_mepc
     la   t0, probeTrapMode
@@ -193,6 +194,15 @@ trap_entry:
 .L_probe_skip_mepc:
     la   t0, probeTrapMode
     lbu  t0, 0(t0)
+    andi t1, t0, 8
+    beqz t1, .L_probe_check_mpp
+    bgez s1, .L_probe_check_mpp
+    csrr t1, mstatus
+    andi t1, t1, 0x80
+    bnez t1, .L_probe_check_mpp
+    li   t1, 0x1880
+    csrs mstatus, t1
+.L_probe_check_mpp:
     andi t1, t0, 1
     bnez t1, 1f
     li   t1, 0x1800
@@ -202,6 +212,14 @@ trap_entry:
     bnez t0, .L_probe_restore_fence
 #else
     bgez s1, .L_rel_write_mepc
+    /* Erratum 14: Async IRQs (mcause < 0) skip csrw mepc, a0 (H5_DIV_ATOM safe), but repair
+     * mstatus.MPIE (bit 7 = 0x80) if ET1031 latched MPIE=0 on mret/IRQ overlap before restoring GPRs.
+     */
+    csrr t0, mstatus
+    andi t1, t0, 0x80
+    bnez t1, .L_rel_restore
+    li   t0, 0x1880
+    csrs mstatus, t0
     j    .L_rel_restore
 .L_rel_write_mepc:
     csrw mepc, a0
@@ -243,9 +261,15 @@ trap_entry:
     LREG x30, 30*REGBYTES(sp)
     LREG x31, 31*REGBYTES(sp)
 
-    /* Deallocate stack frame and return from trap */
+    /* Deallocate stack frame and serialize pipeline before trap return */
     addi sp, sp, 128
+    fence
+    nop
+    nop
+    nop
+    nop
     mret
+    nop
 
 #if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0)
 .L_probe_restore_fence:
@@ -290,3 +314,5 @@ trap_entry:
 #endif
 
     .size trap_entry, . - trap_entry
+    /* Align end of startup object to 8 bytes with 32-bit NOPs so ld never inserts 0x0000 padding before main() */
+    .p2align 3

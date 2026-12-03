@@ -137,6 +137,7 @@ void mixerResetDisarmedMotors(void);
 void mixTable(timeUs_t currentTimeUs);
 void stopMotors(void);
 void writeMotors(void);
+void writeDisarmedMotors(void);
 
 bool mixerIsTricopter(void);
 

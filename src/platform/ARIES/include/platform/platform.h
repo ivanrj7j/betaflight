@@ -104,18 +104,19 @@ __attribute__((always_inline)) static inline void thejas32_atomic_exit(uint32_t 
 #else
 /*
  * Machine-mode interrupt masking helpers guarded against ET1031 silicon errata:
- *   1. Executing csrrci/csrc mstatus, 8 when MIE=0 (e.g. trap context 0x00001880)
+ *   1. Erratum 13: Executing csrrci/csrc mstatus, 8 when MIE=0 (e.g. trap context 0x00001880)
  *      clears MPIE (bit 7 -> 0x00001800), causing mret to exit with MIE=0 permanently.
  *      Always read mstatus first and skip csrc unless (prev & 8U) != 0U.
- *   2. Wait past the csrs mstatus, 8 pipeline shadow with NOPs so any pending IRQ traps
- *      on a side-effect-free instruction rather than corrupting GPR arithmetic/stores.
+ *   2. Erratum 15 (H16_FEN_ATOM, verified 0 drops/errors in com9_proxy_20261203_121200.txt):
+ *      Fence + 4x nop after csrc mstatus, 8 on entry AND fence + csrs mstatus, 8 + 4x nop + fence
+ *      on exit so pending IRQs cannot corrupt live operands/results across CSR write shadows.
  */
 __attribute__((always_inline)) static inline uint32_t thejas32_atomic_enter(void)
 {
     uint32_t prev_mstatus;
     __asm__ volatile ("csrr %0, mstatus" : "=r"(prev_mstatus) : : "memory");
     if (prev_mstatus & 8U) {
-        __asm__ volatile ("csrc mstatus, 8" : : : "memory");
+        __asm__ volatile ("csrc mstatus, 8\n\tfence\n\tnop\n\tnop\n\tnop\n\tnop" : : : "memory");
     }
     return prev_mstatus;
 }
@@ -123,7 +124,7 @@ __attribute__((always_inline)) static inline uint32_t thejas32_atomic_enter(void
 __attribute__((always_inline)) static inline void thejas32_atomic_exit(uint32_t prev_mstatus)
 {
     if (prev_mstatus & 8U) {
-        __asm__ volatile ("csrs mstatus, 8\n\tnop\n\tnop\n\tnop\n\tnop" : : : "memory");
+        __asm__ volatile ("fence\n\tcsrs mstatus, 8\n\tnop\n\tnop\n\tnop\n\tnop\n\tfence" : : : "memory");
     }
 }
 

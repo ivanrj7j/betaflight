@@ -257,3 +257,126 @@ TEST(AriesStartupTest, Test_BSS_Zeroing_WordLoop) {
     // Uninitialized BSS memory leaves flight controller flags and PID error states
     // with indeterminate values, triggering erratic motor commands on startup.
 }
+
+// =============================================================================
+// Test 7 (TDD Step 1 / Erratum 14): Back-to-Back mret Preemption with MPIE=0 Latch
+// =============================================================================
+TEST(AriesStartupTest, Test_TrapEntry_BackToBackPreemptionWithBadMpie_RecoversInterruptsAndGprs) {
+    // Arrange: Replicate the exact com9_proxy_20261203_102129.txt sequence at 0x00203F00:
+    //   Trap #175959 [41776:I0B@00203F00:00001880->00001880] -> mret
+    //   Trap #175960 [41777:I0B@00203F00:00001800->00001800] (ET1031 latched MPIE=0 on mret overlap!)
+    auto run_epilogue = [](RiscvRegFile *rf, uint32_t handle_trap_ret, bool repair_async_mpie) {
+        if ((int32_t)rf->mcause >= 0) {
+            rf->mepc = handle_trap_ret;
+            rf->mstatus |= 0x1800U;
+        } else if (repair_async_mpie && ((rf->mstatus & 0x80U) == 0U)) {
+            rf->mstatus |= 0x1880U; // Ensure MPP=3 and MPIE=1 before LREG/mret
+        }
+        // Emulate RISC-V mret: MIE <- MPIE (bit 7 -> bit 3), MPIE <- 1
+        const uint32_t mpie = (rf->mstatus & 0x80U) ? 8U : 0U;
+        rf->mstatus = (rf->mstatus & ~0x8U) | mpie | 0x80U;
+        rf->pc = rf->mepc;
+    };
+
+    RiscvRegFile rf_unpatched = {};
+    RiscvRegFile rf_patched = {};
+    TrapFrame frame = {};
+    for (int i = 1; i < 32; i++) {
+        rf_unpatched.x[i] = 0xA0000000U | (uint32_t)i;
+        rf_patched.x[i] = 0xA0000000U | (uint32_t)i;
+    }
+    rf_unpatched.x[2] = 0x0023DE00U;
+    rf_patched.x[2] = 0x0023DE00U;
+    rf_unpatched.mstatus = 0x00001888U; // Normal runtime MIE=1, MPIE=1, MPP=3
+    rf_patched.mstatus = 0x00001888U;
+
+    // Act 1: Trap #175959 normal entry -> mret -> Trap #175960 hardware MPIE=0 glitch at 0x00203F00
+    simulate_trap_entry(&rf_unpatched, &frame, 0x8000000BUL, 0x00203F00U);
+    rf_unpatched.mstatus = 0x00001880U;
+    run_epilogue(&rf_unpatched, 0x00203F00U, false);
+    EXPECT_EQ(rf_unpatched.mstatus & 0x8U, 0x8U);
+
+    simulate_trap_entry(&rf_unpatched, &frame, 0x8000000BUL, 0x00203F00U);
+    rf_unpatched.mstatus = 0x00001800U; // ET1031 HW Erratum 14: MPIE latched as 0!
+    run_epilogue(&rf_unpatched, 0x00203F00U, false);
+
+    // Assert 1: Unpatched epilogue leaks MPIE=0 into MIE=0 permanently (all IRQs die)
+    EXPECT_EQ(rf_unpatched.mstatus & 0x8U, 0U);
+
+    // Act 2: Repeat 100 back-to-back overlapping IRQs with hardware randomly latching MPIE=0 on odd traps
+    for (uint32_t step = 0U; step < 100U; step++) {
+        const uint32_t spBefore = rf_patched.x[2];
+        const uint32_t x5Before = rf_patched.x[5];
+        simulate_trap_entry(&rf_patched, &frame, 0x8000000BUL, 0x00203F00U);
+        rf_patched.mstatus = (step & 1U) ? 0x00001800U : 0x00001880U;
+        // Simulate handle_trap returning hardware mepc; async epilogue must not rely on a0 write
+        run_epilogue(&rf_patched, 0xDEADBEEFU, true);
+        // Restore frame registers back into rf_patched
+        for (int r = 1; r < 32; r++) {
+            rf_patched.x[r] = frame.regs[r];
+        }
+
+        // Assert 2: Every iteration recovers MIE=1, preserves MPP=3, resumes exact 0x00203F00, and keeps SP/x5 intact
+        EXPECT_EQ(rf_patched.mstatus & 0x1808U, 0x1808U) << "Lost MIE or MPP at step " << step;
+        EXPECT_EQ(rf_patched.pc, 0x00203F00U);
+        EXPECT_EQ(rf_patched.x[2], spBefore);
+        EXPECT_EQ(rf_patched.x[5], x5Before);
+    }
+
+    // Real-world flight consequence:
+    // During staggered Timer 1 motor edges + MSP bursts, mret/pending-IRQ collisions can clear MPIE on ET1031.
+    // Recovering MPIE=1 before LREG/mret prevents permanent IRQ loss and Configurator/RC drops.
+}
+
+// =============================================================================
+// Test 8 (TDD RED / Erratum 14+15): startup.S #else Release Epilogue Must Fence Before mret
+// =============================================================================
+TEST(AriesStartupTest, Test_StartupS_ReleaseEpilogueHasFenceAnd4NopsBeforeMret) {
+    static char sBuf[32768];
+    const char *paths[] = {
+        "src/platform/ARIES/startup.S",
+        "../src/platform/ARIES/startup.S",
+        "../../src/platform/ARIES/startup.S",
+    };
+    FILE *f = nullptr;
+    for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]) && !f; i++) {
+        f = fopen(paths[i], "rb");
+    }
+    ASSERT_NE(f, nullptr);
+    const size_t n = fread(sBuf, 1, sizeof(sBuf) - 1, f);
+    fclose(f);
+    sBuf[n] = '\0';
+
+    const char *relRestore = strstr(sBuf, ".L_rel_restore:");
+    const char *probeRestoreFence = strstr(sBuf, ".L_probe_restore_fence:");
+    ASSERT_NE(relRestore, nullptr);
+    ASSERT_NE(probeRestoreFence, nullptr);
+    ASSERT_LT(relRestore, probeRestoreFence);
+
+    // Every mret in the shared / release restore path before .L_probe_restore_fence must execute `fence` + 4x `nop`
+    // right after `addi sp, sp, 128` (mirroring probe tm=15 .L_probe_restore_fence verified on silicon).
+    const char *relAddi = strstr(relRestore, "addi sp, sp, 128");
+    const char *relMret = strstr(relRestore, "mret");
+    ASSERT_TRUE(relAddi != nullptr && relAddi < probeRestoreFence);
+    ASSERT_TRUE(relMret != nullptr && relMret < probeRestoreFence);
+    ASSERT_LT(relAddi, relMret);
+
+    const char *fenceBeforeMret = strstr(relAddi, "fence");
+    EXPECT_TRUE(fenceBeforeMret != nullptr && fenceBeforeMret < relMret)
+        << "Erratum 14/15: startup.S #else release epilogue jumps directly from `addi sp, sp, 128` into `mret` without `fence`!";
+
+    size_t nopCount = 0U;
+    const char *scan = fenceBeforeMret ? fenceBeforeMret : relAddi;
+    while ((scan = strstr(scan, "nop")) != nullptr && scan < relMret) {
+        nopCount++;
+        scan += 3U;
+    }
+    EXPECT_GE(nopCount, 4U)
+        << "Erratum 14/15: startup.S #else release epilogue needs 4x `nop` between `fence` and `mret`!";
+
+    // Probe .L_probe_restore_fence must keep the same invariant too
+    const char *probeAddi = strstr(probeRestoreFence, "addi sp, sp, 128");
+    const char *probeMret = strstr(probeRestoreFence, "mret");
+    ASSERT_TRUE(probeAddi != nullptr && probeMret != nullptr && probeAddi < probeMret);
+    EXPECT_NE(strstr(probeAddi, "fence"), nullptr);
+}
