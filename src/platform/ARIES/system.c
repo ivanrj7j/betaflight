@@ -322,6 +322,9 @@ void thejas32_interrupt_enable(uint8_t irq_number)
         THEJAS32_INTR_CTRL.INTR_EN |= (1UL << irq_number);
         THEJAS32_MEMORY_FENCE();
         thejas32_atomic_exit(prev);
+#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
+        ariesProbeNoteAtom(1U, prev, ((uint32_t)'I' << 24) | ((uint32_t)irq_number << 20) | ((uint32_t)(uintptr_t)__builtin_return_address(0) & 0xFFFFFU));
+#endif
     }
 }
 
@@ -332,6 +335,9 @@ void thejas32_interrupt_disable(uint8_t irq_number)
         THEJAS32_INTR_CTRL.INTR_EN &= ~(1UL << irq_number);
         THEJAS32_MEMORY_FENCE();
         thejas32_atomic_exit(prev);
+#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
+        ariesProbeNoteAtom(0U, prev, ((uint32_t)'D' << 24) | ((uint32_t)irq_number << 20) | ((uint32_t)(uintptr_t)__builtin_return_address(0) & 0xFFFFFU));
+#endif
     }
 }
 
@@ -395,14 +401,15 @@ uint32_t handle_trap(uint32_t mcause, uint32_t mepc, uint32_t *sp)
 #else
             __asm__ volatile ("csrc mie, %0" : : "r"(1UL << cause_num));
 #endif
+            ariesProbeDumpReport("UNEXP_INTR", mcause); // [HARDWARE-DEBUG-PROBE: DBG-06]
         }
 #if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
-        // [HARDWARE-DEBUG-PROBE: DBG-02]
+        // [HARDWARE-DEBUG-PROBE: DBG-02 / DBG-06]
         uint32_t probeMstatusOut = 0U;
         __asm__ volatile ("csrr %0, mstatus" : "=r"(probeMstatusOut));
-        ariesProbeRecordTrap(mcause, mepc, probeMstatusIn, probeMstatusOut);
+        ariesProbeRecordTrap(mcause, mepc, probeMstatusIn, probeMstatusOut, sp);
         gProbeInTrap--;
-        // [/HARDWARE-DEBUG-PROBE: DBG-02]
+        // [/HARDWARE-DEBUG-PROBE: DBG-02 / DBG-06]
 #endif
         return mepc;
     } else {

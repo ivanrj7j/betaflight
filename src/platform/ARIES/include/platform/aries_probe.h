@@ -32,10 +32,10 @@ void ariesProbeRecordUartTxBytes(uint8_t ch, uint8_t count, bool fromIsr);
 void ariesProbeRecordUart1Event(uint8_t kind); // 0=isr, 1=noise, 2=suppress, 3=rearm
 
 // [HARDWARE-DEBUG-PROBE: DBG-02]
-void ariesProbeRecordTrap(uint32_t mcause, uint32_t mepc, uint32_t mstatusIn, uint32_t mstatusOut);
+void ariesProbeRecordTrap(uint32_t mcause, uint32_t mepc, uint32_t mstatusIn, uint32_t mstatusOut, const uint32_t *frame);
 void ariesProbeRecordCsr(uint8_t siteTag, uint32_t prevMstatus);
 // [/HARDWARE-DEBUG-PROBE: DBG-02]
-// [HARDWARE-DEBUG-PROBE: DBG-03 / DBG-05]
+// [HARDWARE-DEBUG-PROBE: DBG-03 / DBG-05 / DBG-06]
 void ariesProbeRunSiliconLab(void);
 extern volatile uint8_t  gProbeFastArmed;
 extern volatile uint8_t  gProbeInTrap;
@@ -43,6 +43,10 @@ extern volatile uint8_t  gProbeLastOkSite;
 extern volatile uint32_t gProbeLastOkCaller;
 void ariesProbeOnMieLost(uint8_t siteTag, const void *caller, uint32_t mstatNow);
 void ariesProbeRecordTimeWarp(uint8_t isMs, uint32_t prevVal, uint32_t curVal);
+void ariesProbeBreadcrumb(uint8_t siteTag, uint32_t arg);
+void ariesProbeNoteAtom(uint8_t enter, uint32_t mstat, uint32_t sitePc);
+void ariesProbeRecordPwmEvent(uint8_t kind, uint32_t v0, uint32_t v1, uint8_t idx);
+// [/HARDWARE-DEBUG-PROBE: DBG-03 / DBG-05 / DBG-06]
 
 static inline void ariesProbeCheckMieInline(uint8_t siteTag, const void *caller)
 {
@@ -83,13 +87,17 @@ void ariesProbeDumpReport(const char *reason, uint32_t arg);
 #define ariesProbeRecordUartTxBytes(ch, count, fromIsr)                     ((void)0)
 #define ariesProbeRecordUart1Event(kind)                                    ((void)0)
 // [HARDWARE-DEBUG-PROBE: DBG-02]
-#define ariesProbeRecordTrap(mcause, mepc, mstatusIn, mstatusOut)           ((void)0)
+#define ariesProbeRecordTrap(mcause, mepc, mstatusIn, mstatusOut, frame)    ((void)0)
 #define ariesProbeRecordCsr(siteTag, prevMstatus)                           ((void)0)
 // [/HARDWARE-DEBUG-PROBE: DBG-02]
-// [HARDWARE-DEBUG-PROBE: DBG-03 / DBG-05]
+// [HARDWARE-DEBUG-PROBE: DBG-03 / DBG-05 / DBG-06]
 #define ariesProbeRunSiliconLab()                                           ((void)0)
 #define ariesProbeCheckMieInline(siteTag, caller)                           ((void)0)
 #define ariesProbeRecordTimeWarp(isMs, prevVal, curVal)                     ((void)0)
+#define ariesProbeBreadcrumb(siteTag, arg)                                  ((void)0)
+#define ariesProbeNoteAtom(enter, mstat, sitePc)                            ((void)0)
+#define ariesProbeRecordPwmEvent(kind, v0, v1, idx)                         ((void)0)
+// [/HARDWARE-DEBUG-PROBE: DBG-03 / DBG-05 / DBG-06]
 // [/HARDWARE-DEBUG-PROBE: DBG-03 / DBG-05]
 #define ariesProbeTickMain()                                                ((void)0)
 #define ariesProbeTickSerial(u0Port, mspPort)                               ((void)0)

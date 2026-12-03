@@ -215,3 +215,11 @@ Following user authorization, real-code RED-first unit tests were added, verifie
 | **1:1 ISR TX Tail-Drain Deduction (`121200` `L40997–L41070`)** | **9.5 / 10** | Observing 1-byte-per-RX-poll TX emission for `2.24 s` (`12->12`, `6->6`, ..., `6->3` `\x00\x00\xF5`) after `12:16:03.921` proved `IRQ 7` and `MIE=1` stayed active while only thread-mode execution froze. |
 | **Disassembling `flasher_arduino.bin` to Explain `\n\rTRAP\n\r` & `~10 s` Resets** | **9.0 / 10** | Identified `0x200094 -> 0x200110 -> 0x20095c` (`0x0A` prefix + `\n\rTRAP\n\r`), separating direct `0x00200000` jumps (`111003`) from `~10.0 s` ROM `0x00001000` reboots (`111624`, `114215`, `115554`, `121200`) without fabricating a WDT cause. |
 | **Leaving `H16_FEN_ATOM` Outside Runtime `platform.h`** | **3.5 / 10** | Keeping the verified `fence + 4x nop` fix strictly in `aries_probe.c` Boot Lab left runtime `thejas32_atomic_enter()` / `startup.S` release path vulnerable to `Erratum 15`, necessitating another flash cycle once unit tests and fixes are applied. |
+
+---
+
+## 10. Stage 3 Superseded Verdict & Final Silicon Root-Cause Resolution (`2026-12-03 14:30 IST`)
+
+> [!IMPORTANT]
+> **SUPERSEDED BY STAGE 3 SILICON PROOF ([`hurdle_et1031_csr_freeze_and_h19_mmio_proof.md`](hurdle_et1031_csr_freeze_and_h19_mmio_proof.md) / [`15_ET1031_CSR_GPR_CORRUPTION_AND_H19_MMIO_FIX.md`](../../knowledgebase/code_audit/15_ET1031_CSR_GPR_CORRUPTION_AND_H19_MMIO_FIX.md)):**  
+> Physical capture [`com9_proxy_20261203_135814.txt`](../../tempfiles/com9_proxy_20261203_135814.txt) falsified `H16_FEN_ATOM` under anti-VRP barrier / `50–100 ms` stress (`badM=3, err=3` at `epc=0x00207B64`), exposed CSR-to-GPR leakage in `H20_NODIV` (`q=0x00001808`) and `H21_NOP_AT` (`badM=31`), solved the open `~10 s` ROM reboot across `3` `MAIN_FREEZE` dumps (`FRZ.ra == BC_H.T` `currentTimeUs` -> `382.6–399.4 MB/s` unmapped walk -> `+9.25–9.59 s` ROM Bootloader wrap), and proved **`H19` MMIO `THEJAS32_INTR_CTRL.INTR_EN` masking** (`0` errors, `0` drops, `0` `badM` across `6,949` iterations & `3,748` IRQs) is the required runtime fix.

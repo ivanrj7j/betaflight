@@ -31,6 +31,9 @@
 #include "drivers/time.h"
 #include "pg/motor.h"
 #include "platform/bsp_thejas32.h"
+#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
+#include "platform/aries_probe.h"
+#endif
 #include "target.h"
 
 // -----------------------------------------------------------------------------
@@ -72,6 +75,9 @@ void ariesPwmEmergencyStop(void)
 
     aries_current_deadline_idx = aries_motor_count;
     aries_frame_started = false;
+#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
+    ariesProbeRecordPwmEvent(4U, 0U, 0U, aries_current_deadline_idx);
+#endif
 
     if (aries_motor_count > 0U) {
         for (uint8_t i = 0; i < aries_motor_count; i++) {
@@ -104,6 +110,10 @@ FAST_IRQ_HANDLER void thejas32_pwm_timer1_isr(void)
     volatile uint32_t dummy = THEJAS32_TIMER(1).EOI;
     (void)dummy;
 
+#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
+    ariesProbeRecordPwmEvent(1U, 0U, 0U, aries_current_deadline_idx);
+#endif
+
     if (aries_current_deadline_idx >= aries_motor_count) {
         THEJAS32_TIMER(1).Control = 0;
         THEJAS32_MEMORY_FENCE();
@@ -122,6 +132,9 @@ FAST_IRQ_HANDLER void thejas32_pwm_timer1_isr(void)
            ((aries_sorted_deadlines[aries_current_deadline_idx + 1].cycles -
              aries_sorted_deadlines[aries_current_deadline_idx].cycles) < DEADLINE_GROUPING_THRESHOLD_CYCLES)) {
         aries_current_deadline_idx++;
+#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
+        ariesProbeRecordPwmEvent(3U, 0U, 0U, aries_current_deadline_idx);
+#endif
         uint8_t next_motor = aries_sorted_deadlines[aries_current_deadline_idx].motor_idx;
         if (aries_motors[next_motor].io) {
             IOLo(aries_motors[next_motor].io);
@@ -133,6 +146,9 @@ FAST_IRQ_HANDLER void thejas32_pwm_timer1_isr(void)
     if (aries_current_deadline_idx < aries_motor_count) {
         uint32_t delta = aries_sorted_deadlines[aries_current_deadline_idx].cycles -
                          aries_sorted_deadlines[aries_current_deadline_idx - 1].cycles;
+#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
+        ariesProbeRecordPwmEvent(2U, delta, 0U, aries_current_deadline_idx);
+#endif
         THEJAS32_TIMER(1).Control = 0;
         THEJAS32_MEMORY_FENCE();
         THEJAS32_TIMER(1).LoadCount = delta;
@@ -284,11 +300,18 @@ static void ariesPwmMotorUpdateComplete(void)
     aries_frame_started = true;
     aries_current_deadline_idx = 0;
     uint32_t first_cycles = aries_sorted_deadlines[0].cycles;
+#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
+    ariesProbeBreadcrumb('P', first_cycles);
+    ariesProbeRecordPwmEvent(0U, first_cycles, now_us, 0U);
+#endif
     THEJAS32_TIMER(1).LoadCount = first_cycles;
     THEJAS32_MEMORY_FENCE();
     THEJAS32_TIMER(1).Control = 0x03; // Enable (bit 0) + User-defined reload mode (bit 1)
     THEJAS32_MEMORY_FENCE();
     thejas32_interrupt_enable(THEJAS32_IRQ_TIMER1);
+#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
+    ariesProbeBreadcrumb('p', first_cycles);
+#endif
 }
 
 static void ariesPwmMotorShutdown(void)

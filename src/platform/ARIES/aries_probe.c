@@ -28,12 +28,15 @@ volatile uint8_t  gProbeInTrap = 0U;
 volatile uint8_t  gProbeLastOkSite = 0U;
 volatile uint32_t gProbeLastOkCaller = 0U;
 
-#define PROBE_ISR_RING_LEN 24U
-#define PROBE_RX_RING_LEN  48U
-#define PROBE_MSP_RING_LEN  24U
-// [HARDWARE-DEBUG-PROBE: DBG-02]
+#define PROBE_ISR_RING_LEN  16U
+#define PROBE_RX_RING_LEN   32U
+#define PROBE_MSP_RING_LEN  16U
+// [HARDWARE-DEBUG-PROBE: DBG-02 / DBG-06]
 #define PROBE_TRAP_RING_LEN 16U
-// [/HARDWARE-DEBUG-PROBE: DBG-02]
+#define PROBE_BC_RING_LEN   12U
+#define PROBE_ATOM_RING_LEN 8U
+#define PROBE_BAD_RING_LEN  8U
+// [/HARDWARE-DEBUG-PROBE: DBG-02 / DBG-06]
 
 typedef struct {
     uint16_t ms16;
@@ -60,7 +63,7 @@ typedef struct {
     uint8_t pending;
 } probeMspRec_t;
 
-// [HARDWARE-DEBUG-PROBE: DBG-02]
+// [HARDWARE-DEBUG-PROBE: DBG-02 / DBG-06]
 typedef struct {
     uint16_t ms16;
     uint32_t mcause;
@@ -68,7 +71,32 @@ typedef struct {
     uint32_t mstatusIn;
     uint32_t mstatusOut;
 } probeTrapRec_t;
-// [/HARDWARE-DEBUG-PROBE: DBG-02]
+
+typedef struct {
+    uint32_t cyc;
+    uint32_t arg;
+    uint8_t  site;
+} probeBcRec_t;
+
+typedef struct {
+    uint32_t cyc;
+    uint32_t sitePc;
+    uint32_t mstat;
+    uint8_t  enter;
+} probeAtomRec_t;
+
+typedef struct {
+    uint16_t ms16;
+    uint8_t  inTrap;
+    uint8_t  resv;
+    uint32_t mcause;
+    uint32_t mepc;
+    uint32_t ra;
+    uint32_t sp;
+    uint32_t mstatusIn;
+    uint32_t atomPc;
+} probeBadRec_t;
+// [/HARDWARE-DEBUG-PROBE: DBG-02 / DBG-06]
 
 static struct {
     volatile uint32_t irqCnt[12];
@@ -135,7 +163,7 @@ static struct {
     probeMspRec_t mspRing[PROBE_MSP_RING_LEN];
     volatile uint32_t mspHead;
 
-    // [HARDWARE-DEBUG-PROBE: DBG-02] Trap & CSR MIE loss forensic telemetry
+    // [HARDWARE-DEBUG-PROBE: DBG-02 / DBG-06] Trap, Breadcrumb, Atomic, PWM, Freeze Forensics
     probeTrapRec_t trapRing[PROBE_TRAP_RING_LEN];
     volatile uint32_t trapHead;
     probeTrapRec_t badTrap;
@@ -150,6 +178,40 @@ static struct {
     volatile bool     badTrapCaptured;
     volatile bool     mieArmed;
     volatile bool     mieLostDumped;
+
+    probeBcRec_t   bcRing[PROBE_BC_RING_LEN];
+    volatile uint32_t bcHead;
+    volatile uint32_t lastMainCyc;
+    volatile uint32_t lastMainArg;
+    volatile uint8_t  lastMainSite;
+
+    probeAtomRec_t atomRing[PROBE_ATOM_RING_LEN];
+    volatile uint32_t atomHead;
+    volatile uint32_t lastAtomPc;
+
+    probeBadRec_t  badRing[PROBE_BAD_RING_LEN];
+    volatile uint32_t badPrintedCnt;
+
+    // PWM Timer 1 runtime trace
+    volatile uint32_t pwmStartCnt;
+    volatile uint32_t pwmIsrCnt;
+    volatile uint32_t pwmGroupCnt;
+    volatile uint32_t pwmStopCnt;
+    volatile uint32_t pwmLastFirstCyc;
+    volatile uint32_t pwmLastDeltaCyc;
+    volatile uint32_t pwmMinDeltaCyc;
+    volatile uint32_t pwmLastFrameUs;
+    volatile uint8_t  pwmCurIdx;
+
+    // Freeze / Deadman (Timer 2 IRQ 9) & SRAM canary
+    volatile uint32_t t2Ticks;
+    volatile uint32_t frzMepc;
+    volatile uint32_t frzRa;
+    volatile uint32_t frzSp;
+    volatile uint32_t frzRegs[6]; // s0, s1, a0, a1, a2, a3
+    volatile uint32_t stextWord0;
+    volatile bool     freezeDumped;
+
     // [HARDWARE-DEBUG-PROBE: DBG-05] Raw hardware CSR snapshot + timewarp telemetry
     volatile uint32_t trigCaller;
     volatile uint32_t trigHwMepc;
@@ -206,6 +268,25 @@ static inline uint32_t probeReadMtval(void)
     return val;
 }
 
+static inline uint32_t probeReadMcycle(void)
+{
+    uint32_t val = 0U;
+    __asm__ volatile ("csrr %0, mcycle" : "=r"(val));
+    return val;
+}
+
+static inline uint32_t probeReadMie(void)
+{
+    uint32_t val = 0U;
+    __asm__ volatile ("csrr %0, mie" : "=r"(val));
+    return val;
+}
+
+extern uint32_t _stext[];
+extern uint32_t _sstack[];
+#define PROBE_STACK_CANARY0 0xCAFEBABEU
+#define PROBE_STACK_CANARY1 0xDEADBEEFU
+
 static inline void probeMarkRxTraffic(timeMs_t now)
 {
     if (!gProbe.sawTraffic) {
@@ -248,7 +329,7 @@ void ariesProbeRecordIrq(uint8_t irq, uint32_t intrStatus)
         gProbe.irqOtherCnt++;
     }
 
-    if (irq == THEJAS32_IRQ_TIMER0) {
+    if (irq == THEJAS32_IRQ_TIMER0 || irq == THEJAS32_IRQ_TIMER2) {
         return;
     }
 
@@ -256,7 +337,7 @@ void ariesProbeRecordIrq(uint8_t irq, uint32_t intrStatus)
         if (++gProbe.nonTimer0IrqStreak == 25000U && !gProbe.stormDumped) {
             gProbe.stormDumped = 1U;
             // Break storm on offending non-Timer0 bits before dumping so UART0 isn't re-entered
-            uint32_t badMask = intrStatus & ~(1UL << THEJAS32_IRQ_TIMER0);
+            uint32_t badMask = intrStatus & ~((1UL << THEJAS32_IRQ_TIMER0) | (1UL << THEJAS32_IRQ_TIMER2));
             THEJAS32_INTR_CTRL.INTR_EN &= ~badMask;
             if (badMask & (1UL << THEJAS32_IRQ_UART0)) {
                 THEJAS32_UART(0).UART_IE = 0x00U;
@@ -419,8 +500,61 @@ void ariesProbeRecordCliEnter(bool interactive)
     }
 }
 
-// [HARDWARE-DEBUG-PROBE: DBG-02]
-void ariesProbeRecordTrap(uint32_t mcause, uint32_t mepc, uint32_t mstatusIn, uint32_t mstatusOut)
+// [HARDWARE-DEBUG-PROBE: DBG-02 / DBG-06]
+void ariesProbeBreadcrumb(uint8_t siteTag, uint32_t arg)
+{
+    if (!gProbeFastArmed || gProbeInTrap != 0U) {
+        return;
+    }
+    const uint32_t cyc = probeReadMcycle();
+    gProbe.lastMainCyc = cyc;
+    gProbe.lastMainSite = siteTag;
+    gProbe.lastMainArg = arg;
+    const uint32_t slot = gProbe.bcHead++ % PROBE_BC_RING_LEN;
+    gProbe.bcRing[slot].cyc = cyc;
+    gProbe.bcRing[slot].arg = arg;
+    gProbe.bcRing[slot].site = siteTag;
+}
+
+void ariesProbeNoteAtom(uint8_t enter, uint32_t mstat, uint32_t sitePc)
+{
+    if (!gProbeFastArmed) {
+        return;
+    }
+    const uint32_t cyc = probeReadMcycle();
+    gProbe.lastAtomPc = sitePc;
+    const uint32_t slot = gProbe.atomHead++ % PROBE_ATOM_RING_LEN;
+    gProbe.atomRing[slot].cyc = cyc;
+    gProbe.atomRing[slot].sitePc = sitePc;
+    gProbe.atomRing[slot].mstat = mstat;
+    gProbe.atomRing[slot].enter = enter;
+}
+
+void ariesProbeRecordPwmEvent(uint8_t kind, uint32_t v0, uint32_t v1, uint8_t idx)
+{
+    if (!gProbeFastArmed) {
+        return;
+    }
+    gProbe.pwmCurIdx = idx;
+    if (kind == 0U) {
+        gProbe.pwmStartCnt++;
+        gProbe.pwmLastFirstCyc = v0;
+        gProbe.pwmLastFrameUs = v1;
+    } else if (kind == 1U) {
+        gProbe.pwmIsrCnt++;
+    } else if (kind == 2U) {
+        gProbe.pwmLastDeltaCyc = v0;
+        if (gProbe.pwmMinDeltaCyc == 0U || v0 < gProbe.pwmMinDeltaCyc) {
+            gProbe.pwmMinDeltaCyc = v0;
+        }
+    } else if (kind == 3U) {
+        gProbe.pwmGroupCnt++;
+    } else if (kind == 4U) {
+        gProbe.pwmStopCnt++;
+    }
+}
+
+void ariesProbeRecordTrap(uint32_t mcause, uint32_t mepc, uint32_t mstatusIn, uint32_t mstatusOut, const uint32_t *frame)
 {
     uint32_t idx = gProbe.trapHead;
     uint32_t slot = idx % PROBE_TRAP_RING_LEN;
@@ -438,7 +572,16 @@ void ariesProbeRecordTrap(uint32_t mcause, uint32_t mepc, uint32_t mstatusIn, ui
     gProbe.trapHead = idx + 1U;
 
     if ((mcause & 0x80000000UL) != 0U && (mstatusIn & 0x80U) == 0U) {
+        uint32_t bslot = gProbe.badMpieTrapCnt % PROBE_BAD_RING_LEN;
         gProbe.badMpieTrapCnt++;
+        gProbe.badRing[bslot].ms16 = rec.ms16;
+        gProbe.badRing[bslot].inTrap = gProbeInTrap;
+        gProbe.badRing[bslot].mcause = mcause;
+        gProbe.badRing[bslot].mepc = mepc;
+        gProbe.badRing[bslot].ra = frame ? frame[1] : 0U;
+        gProbe.badRing[bslot].sp = frame ? frame[2] : 0U;
+        gProbe.badRing[bslot].mstatusIn = mstatusIn;
+        gProbe.badRing[bslot].atomPc = gProbe.lastAtomPc;
         if (!gProbe.badTrapCaptured) {
             gProbe.badTrap = rec;
             gProbe.badTrapIdx = idx;
@@ -446,6 +589,37 @@ void ariesProbeRecordTrap(uint32_t mcause, uint32_t mepc, uint32_t mstatusIn, ui
             gProbe.badTrapCsrPre = gProbe.lastCsrPre;
             gProbe.badTrapCaptured = true;
         }
+    }
+
+    // Dead-man freeze detector: if an interrupt hits main thread (gProbeInTrap == 1) and main
+    // breadcrumbs have been stalled >= 1.50 s (150M cycles @ 100 MHz), capture frozen CPU context before WDT/ROM reset.
+    if (gProbeFastArmed && ((mcause & 0x80000000UL) != 0U) && (gProbeInTrap == 1U) &&
+        !gProbe.freezeDumped && (gProbe.lastMainCyc != 0U)) {
+        uint32_t nowCyc = probeReadMcycle();
+        if ((uint32_t)(nowCyc - gProbe.lastMainCyc) >= 150000000U) {
+            gProbe.freezeDumped = true;
+            gProbe.frzMepc = mepc;
+            gProbe.frzRa = frame ? frame[1] : 0U;
+            gProbe.frzSp = frame ? frame[2] : 0U;
+            if (frame) {
+                gProbe.frzRegs[0] = frame[8];  // s0
+                gProbe.frzRegs[1] = frame[9];  // s1
+                gProbe.frzRegs[2] = frame[10]; // a0
+                gProbe.frzRegs[3] = frame[11]; // a1
+                gProbe.frzRegs[4] = frame[12]; // a2
+                gProbe.frzRegs[5] = frame[13]; // a3
+            }
+            ariesProbeDumpReport("MAIN_FREEZE", mepc);
+        }
+    }
+}
+
+static void ariesProbeTimer2Isr(void)
+{
+    (void)THEJAS32_TIMER(2).EOI;
+    gProbe.t2Ticks++;
+    if (gProbe.freezeDumped) {
+        LED0_TOGGLE;
     }
 }
 
@@ -498,6 +672,8 @@ static void probeCheckMieCommon(uint8_t siteTag, uint32_t mstatNow, const void *
 
 void ariesProbeRecordCsr(uint8_t siteTag, uint32_t prevMstatus)
 {
+    // [HARDWARE-DEBUG-PROBE: DBG-02] Record caller atomics from ARIES driver/IRQ sites cleanly without inline code bloat
+    ariesProbeNoteAtom(0U, prevMstatus, ((uint32_t)siteTag << 24) | ((uint32_t)(uintptr_t)__builtin_return_address(0) & 0xFFFFFFU));
     uint32_t postMstatus = probeReadMstatus();
     gProbe.lastCsrSite = siteTag;
     gProbe.lastCsrPre = prevMstatus;
@@ -560,16 +736,18 @@ void ariesProbeTickSerial(const serialPort_t *u0Port, const mspPort_t *mspPort)
     }
 
     const timeMs_t now = millis();
+    const bool memOk = (_sstack[0] == PROBE_STACK_CANARY0) && (_sstack[1] == PROBE_STACK_CANARY1) &&
+                       (_stext[0] == gProbe.stextWord0);
 
-    // [HARDWARE-DEBUG-PROBE: D3] Emit wire-safe 1-line heartbeat every 15s or immediately when badMpie increments,
-    // strictly when UART0 TX ring & shift register (TEMT=0x40) are empty and MSP parser is idle.
+    // [HARDWARE-DEBUG-PROBE: D3 / DBG-06] Emit wire-safe 1-line heartbeat every 5s or immediately when
+    // badMpie/memOk triggers, strictly when UART0 TX ring & shift register (TEMT=0x40) are empty and MSP parser is idle.
     static timeMs_t lastHbMs = 0U;
     static uint32_t lastReportedBad = 0U;
     const bool uartIdle = u0Port && (u0Port->txBufferTail == u0Port->txBufferHead) &&
                           ((THEJAS32_UART(0).UART_LSR & 0x40U) != 0U) &&
                           (!mspPort || mspPort->packetState == MSP_IDLE) &&
                           (cmp32(now, gProbe.lastReplyMs) >= 15);
-    if (uartIdle && ((gProbe.badMpieTrapCnt != lastReportedBad) || (cmp32(now, lastHbMs) >= 15000))) {
+    if (uartIdle && ((gProbe.badMpieTrapCnt != lastReportedBad) || !memOk || (cmp32(now, lastHbMs) >= 5000))) {
         lastHbMs = now;
         lastReportedBad = gProbe.badMpieTrapCnt;
         thejas32_early_uart_puts("\r\n[HB ms="); probePrintDec(now);
@@ -577,9 +755,35 @@ void ariesProbeTickSerial(const serialPort_t *u0Port, const mspPort_t *mspPort)
         thejas32_early_uart_puts(" bad="); probePrintDec(gProbe.badMpieTrapCnt);
         thejas32_early_uart_puts(" pc=0x"); thejas32_early_uart_print_hex(gProbe.badTrap.mepc);
         thejas32_early_uart_puts(" minSp=0x"); thejas32_early_uart_print_hex(gProbe.minSpSeen);
-        thejas32_early_uart_puts(" mtv=0x"); thejas32_early_uart_print_hex(probeReadMtvec());
+        thejas32_early_uart_puts(" bc=");
+        thejas32_early_uart_putc((gProbe.lastMainSite >= 32U && gProbe.lastMainSite < 127U) ? (char)gProbe.lastMainSite : '?');
+        thejas32_early_uart_puts("@0x"); thejas32_early_uart_print_hex(gProbe.lastMainArg);
+        thejas32_early_uart_puts(" pwm="); probePrintDec(gProbe.pwmStartCnt);
+        thejas32_early_uart_putc('/'); probePrintDec(gProbe.pwmIsrCnt);
+        thejas32_early_uart_puts(" ok="); probePrintDec(memOk ? 1U : 0U);
         thejas32_early_uart_puts(" cmd="); probePrintDec(gProbe.mspLastCmd);
         thejas32_early_uart_puts("]\r\n");
+
+        if (gProbe.badPrintedCnt < gProbe.badMpieTrapCnt) {
+            uint32_t start = gProbe.badPrintedCnt;
+            if ((gProbe.badMpieTrapCnt - start) > PROBE_BAD_RING_LEN) {
+                start = gProbe.badMpieTrapCnt - PROBE_BAD_RING_LEN;
+            }
+            for (uint32_t k = start; k < gProbe.badMpieTrapCnt; k++) {
+                const probeBadRec_t *b = &gProbe.badRing[k % PROBE_BAD_RING_LEN];
+                thejas32_early_uart_puts("[BAD#"); probePrintDec(k + 1U);
+                thejas32_early_uart_puts(" ms="); probePrintDec(b->ms16);
+                thejas32_early_uart_puts(" c=0x"); thejas32_early_uart_print_hex(b->mcause);
+                thejas32_early_uart_puts(" epc=0x"); thejas32_early_uart_print_hex(b->mepc);
+                thejas32_early_uart_puts(" ra=0x"); thejas32_early_uart_print_hex(b->ra);
+                thejas32_early_uart_puts(" sp=0x"); thejas32_early_uart_print_hex(b->sp);
+                thejas32_early_uart_puts(" in=0x"); thejas32_early_uart_print_hex(b->mstatusIn);
+                thejas32_early_uart_puts(" at=0x"); thejas32_early_uart_print_hex(b->atomPc);
+                thejas32_early_uart_puts(" it="); probePrintDec(b->inTrap);
+                thejas32_early_uart_puts("]\r\n");
+            }
+            gProbe.badPrintedCnt = gProbe.badMpieTrapCnt;
+        }
     }
 
     const int32_t sinceRx = cmp32(now, gProbe.lastRxMs);
@@ -812,7 +1016,91 @@ void ariesProbeDumpReport(const char *reason, uint32_t arg)
         thejas32_early_uart_print_hex(r->mstatusOut);
         thejas32_early_uart_putc(']');
     }
-    // [/HARDWARE-DEBUG-PROBE: DBG-02]
+
+    // [HARDWARE-DEBUG-PROBE: DBG-06] Dump memory canary, Timer/PWM registers, freeze frame, breadcrumbs, atomics, badMpie ring
+    thejas32_early_uart_puts("\r\n  MEM  : st0=0x"); thejas32_early_uart_print_hex(_stext[0]);
+    thejas32_early_uart_puts("(exp=0x"); thejas32_early_uart_print_hex(gProbe.stextWord0);
+    thejas32_early_uart_puts(") stk=0x"); thejas32_early_uart_print_hex(_sstack[0]);
+    thejas32_early_uart_putc('/'); thejas32_early_uart_print_hex(_sstack[1]);
+    thejas32_early_uart_puts(" mtv=0x"); thejas32_early_uart_print_hex(probeReadMtvec());
+    thejas32_early_uart_puts(" minSp=0x"); thejas32_early_uart_print_hex(gProbe.minSpSeen);
+
+    thejas32_early_uart_puts("\r\n  TMR  : T0(c=0x"); thejas32_early_uart_print_hex(THEJAS32_TIMER(0).Control);
+    thejas32_early_uart_puts(",v=0x"); thejas32_early_uart_print_hex(THEJAS32_TIMER(0).CurrentValue);
+    thejas32_early_uart_puts(") T1(c=0x"); thejas32_early_uart_print_hex(THEJAS32_TIMER(1).Control);
+    thejas32_early_uart_puts(",l="); probePrintDec(THEJAS32_TIMER(1).LoadCount);
+    thejas32_early_uart_puts(",v="); probePrintDec(THEJAS32_TIMER(1).CurrentValue);
+    thejas32_early_uart_puts(",s=0x"); probePrintHex8((uint8_t)THEJAS32_TIMER(1).IntrStatus);
+    thejas32_early_uart_puts(") T2(tk="); probePrintDec(gProbe.t2Ticks);
+    thejas32_early_uart_puts(",v="); probePrintDec(THEJAS32_TIMER(2).CurrentValue);
+    thejas32_early_uart_puts(") TRW=0x"); probePrintHex8((uint8_t)*(volatile uint32_t *)THEJAS32_TIMER_RAW_INTR);
+
+    thejas32_early_uart_puts("\r\n  PWM  : st="); probePrintDec(gProbe.pwmStartCnt);
+    thejas32_early_uart_puts(" isr="); probePrintDec(gProbe.pwmIsrCnt);
+    thejas32_early_uart_puts(" grp="); probePrintDec(gProbe.pwmGroupCnt);
+    thejas32_early_uart_puts(" stp="); probePrintDec(gProbe.pwmStopCnt);
+    thejas32_early_uart_puts(" idx="); probePrintDec(gProbe.pwmCurIdx);
+    thejas32_early_uart_puts(" fC="); probePrintDec(gProbe.pwmLastFirstCyc);
+    thejas32_early_uart_puts(" dC="); probePrintDec(gProbe.pwmLastDeltaCyc);
+    thejas32_early_uart_puts(" minD="); probePrintDec(gProbe.pwmMinDeltaCyc);
+    thejas32_early_uart_puts(" fUs="); probePrintDec(gProbe.pwmLastFrameUs);
+
+    if (gProbe.freezeDumped) {
+        thejas32_early_uart_puts("\r\n  FRZ  : epc=0x"); thejas32_early_uart_print_hex(gProbe.frzMepc);
+        thejas32_early_uart_puts(" ra=0x"); thejas32_early_uart_print_hex(gProbe.frzRa);
+        thejas32_early_uart_puts(" sp=0x"); thejas32_early_uart_print_hex(gProbe.frzSp);
+        thejas32_early_uart_puts(" s0=0x"); thejas32_early_uart_print_hex(gProbe.frzRegs[0]);
+        thejas32_early_uart_puts(" s1=0x"); thejas32_early_uart_print_hex(gProbe.frzRegs[1]);
+        thejas32_early_uart_puts(" a0=0x"); thejas32_early_uart_print_hex(gProbe.frzRegs[2]);
+        thejas32_early_uart_puts(" a1=0x"); thejas32_early_uart_print_hex(gProbe.frzRegs[3]);
+        thejas32_early_uart_puts(" a2=0x"); thejas32_early_uart_print_hex(gProbe.frzRegs[4]);
+        thejas32_early_uart_puts(" a3=0x"); thejas32_early_uart_print_hex(gProbe.frzRegs[5]);
+        thejas32_early_uart_puts(" stallCyc="); probePrintDec((uint32_t)(probeReadMcycle() - gProbe.lastMainCyc));
+    }
+
+    thejas32_early_uart_puts("\r\n  BC_H :");
+    uint32_t totalBc = gProbe.bcHead;
+    uint32_t showBc = (totalBc < PROBE_BC_RING_LEN) ? totalBc : PROBE_BC_RING_LEN;
+    for (uint32_t i = totalBc - showBc; i < totalBc; i++) {
+        const probeBcRec_t *b = &gProbe.bcRing[i % PROBE_BC_RING_LEN];
+        thejas32_early_uart_puts(" [");
+        thejas32_early_uart_putc((b->site >= 32U && b->site < 127U) ? (char)b->site : '?');
+        thejas32_early_uart_putc(':');
+        thejas32_early_uart_print_hex(b->arg);
+        thejas32_early_uart_putc('@');
+        thejas32_early_uart_print_hex(b->cyc);
+        thejas32_early_uart_putc(']');
+    }
+
+    thejas32_early_uart_puts("\r\n  AT_H :");
+    uint32_t totalAt = gProbe.atomHead;
+    uint32_t showAt = (totalAt < PROBE_ATOM_RING_LEN) ? totalAt : PROBE_ATOM_RING_LEN;
+    for (uint32_t i = totalAt - showAt; i < totalAt; i++) {
+        const probeAtomRec_t *a = &gProbe.atomRing[i % PROBE_ATOM_RING_LEN];
+        thejas32_early_uart_puts(" [");
+        thejas32_early_uart_putc(a->enter ? 'E' : 'X');
+        thejas32_early_uart_putc('@');
+        thejas32_early_uart_print_hex(a->sitePc);
+        thejas32_early_uart_putc(':');
+        thejas32_early_uart_print_hex(a->mstat);
+        thejas32_early_uart_putc(']');
+    }
+
+    if (gProbe.badMpieTrapCnt > 0U) {
+        thejas32_early_uart_puts("\r\n  BAD_H:");
+        uint32_t totalBd = gProbe.badMpieTrapCnt;
+        uint32_t showBd = (totalBd < PROBE_BAD_RING_LEN) ? totalBd : PROBE_BAD_RING_LEN;
+        for (uint32_t i = totalBd - showBd; i < totalBd; i++) {
+            const probeBadRec_t *b = &gProbe.badRing[i % PROBE_BAD_RING_LEN];
+            thejas32_early_uart_puts(" [#"); probePrintDec(i + 1U);
+            thejas32_early_uart_puts(" ms="); probePrintDec(b->ms16);
+            thejas32_early_uart_puts(" epc="); thejas32_early_uart_print_hex(b->mepc);
+            thejas32_early_uart_puts(" ra="); thejas32_early_uart_print_hex(b->ra);
+            thejas32_early_uart_puts(" at="); thejas32_early_uart_print_hex(b->atomPc);
+            thejas32_early_uart_putc(']');
+        }
+    }
+    // [/HARDWARE-DEBUG-PROBE: DBG-02 / DBG-06]
 
     thejas32_early_uart_puts("\r\n[PROBE END]\r\n");
 
@@ -825,23 +1113,16 @@ static volatile uint32_t gLabIrqCnt = 0U;
 static volatile uint32_t gLabSink = 0U;
 
 enum {
-    LAB_MODE_GPR_CHK         = 1U,
-    LAB_MODE_MCYCLE_MILLIS   = 2U,
     LAB_MODE_MCYCLE_DIV_CHK  = 3U,
-    LAB_MODE_MCYCLE_NODIV    = 4U,
-    LAB_MODE_MCYCLE_NOP      = 6U,
     LAB_MODE_MCYCLE_MUL_CHK  = 7U,
-    LAB_MODE_MCYCLE_CSR_READ = 8U,
     LAB_MODE_MCYCLE_DIV_ATOM = 9U,
-    LAB_MODE_MULHU_TIME      = 10U,
     LAB_MODE_MMIO_POLL       = 11U,
-    LAB_MODE_DIVU_ONLY       = 12U,
-    LAB_MODE_REMU_ONLY       = 13U,
-    LAB_MODE_SDIV_ONLY       = 14U,
-    LAB_MODE_SREM_ONLY       = 15U,
     LAB_MODE_DIV_ATOM_FENCE  = 16U,
     LAB_MODE_DIV_ATOM_MEIE   = 17U,
     LAB_MODE_DIV_ATOM_NOAT   = 18U,
+    LAB_MODE_DIV_ATOM_INTR   = 19U,
+    LAB_MODE_MUL_ATOM_NODIV  = 20U,
+    LAB_MODE_NOP_ATOM        = 21U,
 };
 
 static inline uint32_t labReadMcycle(void)
@@ -849,33 +1130,6 @@ static inline uint32_t labReadMcycle(void)
     uint32_t c = 0U;
     __asm__ volatile ("csrr %0, mcycle" : "=r"(c));
     return c;
-}
-
-static inline uint64_t labReadMcycle64(void)
-{
-    uint32_t hi, lo, hi2;
-    do {
-        __asm__ volatile ("csrr %0, mcycleh" : "=r"(hi));
-        __asm__ volatile ("csrr %0, mcycle" : "=r"(lo));
-        __asm__ volatile ("csrr %0, mcycleh" : "=r"(hi2));
-    } while (hi != hi2);
-    return ((uint64_t)hi << 32) | (uint64_t)lo;
-}
-
-// Exact lockless mulhu+shift millis() candidate (zero div/divu/rem/remu instructions)
-__attribute__((noinline)) static uint32_t labMulhuMillis(void)
-{
-    uint64_t c = labReadMcycle64();
-    uint32_t hi = (uint32_t)(c >> 32);
-    uint32_t lo = (uint32_t)c;
-    uint32_t q_hi = (uint32_t)(((uint64_t)(hi >> 5) * 0x0A7C5AC5ULL) >> 39);
-    uint32_t r_hi = hi - (q_hi * 100000U);
-    uint64_t rem = (uint64_t)r_hi * 67296ULL + (uint64_t)lo;
-    uint32_t carry = (uint32_t)(rem >> 32);
-    uint32_t lo_sum = (uint32_t)rem;
-    uint32_t rem_adj = carry * 67296U + lo_sum;
-    uint32_t q_lo = (uint32_t)(((uint64_t)(rem_adj >> 5) * 0x0A7C5AC5ULL) >> 39);
-    return (r_hi * 42949U) + (carry * 42949U) + q_lo;
 }
 
 static void labTimer1Isr(void)
@@ -912,6 +1166,11 @@ static void labRunTimer1Case(const char *tag, uint8_t mode, uint8_t trapMode, ui
     uint32_t firstStat = 0U;
     uint32_t firstRaw = 0U;
     uint32_t badA = 0U, badD = 0U, badQ = 0U, badR = 0U, badSq = 0U, errEpc = 0U;
+    uint32_t errIter = 0U, errRawQ = 0U, errRawR = 0U, errTrCnt = 0U;
+    probeTrapRec_t errTr[4];
+    for (uint32_t i = 0U; i < 4U; i++) {
+        errTr[i].ms16 = 0U; errTr[i].mcause = 0U; errTr[i].mepc = 0U; errTr[i].mstatusIn = 0U; errTr[i].mstatusOut = 0U;
+    }
     uint32_t badMsPrev = 0U, badMsCur = 0U;
     uint32_t d2It = 0U, d2Ent = 0U, d2Stat = 0U, d2Mepc = 0U, diffEpcCnt = 0U, diffCauseCnt = 0U;
     uint32_t iter = 0U;
@@ -929,66 +1188,10 @@ static void labRunTimer1Case(const char *tag, uint8_t mode, uint8_t trapMode, ui
 
     const uint32_t targetCyc = durationMs * 100000U;
     const uint32_t c0 = labReadMcycle();
-    timeMs_t prevMs = (mode == LAB_MODE_MULHU_TIME) ? labMulhuMillis() : millis();
-    uint64_t prevC64 = 0ULL;
 
     while ((uint32_t)(labReadMcycle() - c0) < targetCyc) {
         iter++;
-        if (mode == LAB_MODE_GPR_CHK) {
-            uint32_t gprBad = 0U;
-            __asm__ volatile (
-                "li t0, 0x11111111\n\t"
-                "li t1, 0x22222222\n\t"
-                "li t2, 0x33333333\n\t"
-                "li t3, 0x44444444\n\t"
-                "li t4, 0x55555555\n\t"
-                "li t5, 0x66666666\n\t"
-                "li t6, 0x77777777\n\t"
-                ".rept 24\n\tnop\n\t.endr\n\t"
-                "li %0, 0\n\t"
-                "li a4, 0x11111111\n\t"
-                "beq t0, a4, 1f\n\t"
-                "ori %0, %0, 1\n\t"
-                "1: li a4, 0x22222222\n\t"
-                "beq t1, a4, 2f\n\t"
-                "ori %0, %0, 2\n\t"
-                "2: li a4, 0x33333333\n\t"
-                "beq t2, a4, 3f\n\t"
-                "ori %0, %0, 4\n\t"
-                "3: li a4, 0x44444444\n\t"
-                "beq t3, a4, 4f\n\t"
-                "ori %0, %0, 8\n\t"
-                "4: li a4, 0x55555555\n\t"
-                "beq t4, a4, 5f\n\t"
-                "ori %0, %0, 16\n\t"
-                "5: li a4, 0x66666666\n\t"
-                "beq t5, a4, 6f\n\t"
-                "ori %0, %0, 32\n\t"
-                "6: li a4, 0x77777777\n\t"
-                "beq t6, a4, 7f\n\t"
-                "ori %0, %0, 64\n\t"
-                "7:\n\t"
-                : "=&r"(gprBad)
-                :
-                : "t0", "t1", "t2", "t3", "t4", "t5", "t6", "a4", "memory"
-            );
-            if (gprBad != 0U) {
-                arithErr++;
-                errKind |= gprBad;
-            }
-        } else if (mode == LAB_MODE_MCYCLE_MILLIS || mode == LAB_MODE_MULHU_TIME) {
-            const timeMs_t curMs = (mode == LAB_MODE_MULHU_TIME) ? labMulhuMillis() : millis();
-            const uint32_t stepMs = (uint32_t)(curMs - prevMs);
-            if (stepMs > 5U) {
-                if (msJumps == 0U) {
-                    badMsPrev = prevMs;
-                    badMsCur = curMs;
-                }
-                msJumps++;
-            }
-            prevMs = curMs;
-            gLabSink ^= curMs;
-        } else if (mode == LAB_MODE_MCYCLE_DIV_CHK) {
+        if (mode == LAB_MODE_MCYCLE_DIV_CHK) {
             uint32_t a = 0x12345670U + (iter & 0xFFU);
             uint32_t d = 97U + (iter & 7U);
             __asm__ volatile ("" : "+r"(a), "+r"(d));
@@ -1009,12 +1212,6 @@ static void labRunTimer1Case(const char *tag, uint8_t mode, uint8_t trapMode, ui
                 errKind |= kMask;
             }
             gLabSink ^= q ^ r ^ (uint32_t)sq;
-        } else if (mode == LAB_MODE_MCYCLE_NODIV) {
-            uint32_t x = iter * 2654435761U;
-            x ^= (x >> 13);
-            gLabSink ^= x;
-        } else if (mode == LAB_MODE_MCYCLE_NOP) {
-            __asm__ volatile (".rept 32\n\tnop\n\t.endr" ::: "memory");
         } else if (mode == LAB_MODE_MCYCLE_MUL_CHK) {
             uint32_t a = 0x12345670U + (iter & 0xFFU);
             uint32_t k = 0x80000001U;
@@ -1029,16 +1226,9 @@ static void labRunTimer1Case(const char *tag, uint8_t mode, uint8_t trapMode, ui
                 errKind |= 8U;
             }
             gLabSink ^= (uint32_t)(p ^ (p >> 32));
-        } else if (mode == LAB_MODE_MCYCLE_CSR_READ) {
-            uint64_t c64 = labReadMcycle64();
-            if (prevC64 != 0ULL && c64 < prevC64) {
-                arithErr++;
-                errKind |= 16U;
-            }
-            prevC64 = c64;
-            gLabSink ^= (uint32_t)c64 ^ (uint32_t)(c64 >> 32);
         } else if (mode == LAB_MODE_MCYCLE_DIV_ATOM || mode == LAB_MODE_DIV_ATOM_FENCE ||
-                   mode == LAB_MODE_DIV_ATOM_MEIE || mode == LAB_MODE_DIV_ATOM_NOAT) {
+                   mode == LAB_MODE_DIV_ATOM_MEIE || mode == LAB_MODE_DIV_ATOM_NOAT ||
+                   mode == LAB_MODE_DIV_ATOM_INTR) {
             uint32_t a = 0x12345670U + (iter & 0xFFU);
             uint32_t d = 97U + (iter & 7U);
             __asm__ volatile ("" : "+r"(a), "+r"(d));
@@ -1063,6 +1253,14 @@ static void labRunTimer1Case(const char *tag, uint8_t mode, uint8_t trapMode, ui
                 } else {
                     prevDrops++;
                 }
+            } else if (mode == LAB_MODE_DIV_ATOM_INTR) {
+                prev = THEJAS32_INTR_CTRL.INTR_EN;
+                if ((prev & (1UL << THEJAS32_IRQ_TIMER1)) == 0U) {
+                    prevDrops++;
+                }
+                THEJAS32_INTR_CTRL.INTR_EN = 0U;
+                THEJAS32_MEMORY_FENCE();
+                (void)THEJAS32_INTR_CTRL.INTR_EN;
             }
             uint32_t q = a / d;
             uint32_t r = a % d;
@@ -1080,82 +1278,79 @@ static void labRunTimer1Case(const char *tag, uint8_t mode, uint8_t trapMode, ui
                 if ((prev & meieBit) != 0U) {
                     __asm__ volatile ("fence\n\tcsrs mie, %0\n\tfence\n\tnop\n\tnop\n\tnop\n\tnop" :: "r"(meieBit) : "memory");
                 }
+            } else if (mode == LAB_MODE_DIV_ATOM_INTR) {
+                THEJAS32_INTR_CTRL.INTR_EN = prev;
+                THEJAS32_MEMORY_FENCE();
             }
+            // Prevent GCC VRP from folding away (q * d + r) != a check
+            __asm__ volatile ("" : "+r"(q), "+r"(r), "+r"(sq) :: "memory");
+            uint32_t chkSum = (uint32_t)(q * d + r);
             uint32_t prod = (uint32_t)(sq * sd);
             uint32_t exp = (uint32_t)(a - r);
-            if ((q * d + r) != a || prod != exp) {
+            uint32_t kMask = ((chkSum != a) ? 16U : 0U) | ((prod != exp) ? 32U : 0U);
+            if (kMask != 0U) {
                 if (arithErr == 0U) {
+                    errIter = iter; errRawQ = q; errRawR = r;
                     badA = a; badD = d; badQ = prod; badR = exp; badSq = (uint32_t)sq;
+                    uint32_t th = gProbe.trapHead;
+                    errEpc = (th > 0U) ? gProbe.trapRing[(th - 1U) % PROBE_TRAP_RING_LEN].mepc : 0U;
+                    uint32_t show = (th < 4U) ? th : 4U;
+                    errTrCnt = show;
+                    for (uint32_t i = 0U; i < show; i++) {
+                        errTr[i] = gProbe.trapRing[(th - show + i) % PROBE_TRAP_RING_LEN];
+                    }
+                }
+                arithErr++;
+                errKind |= kMask;
+            }
+            gLabSink ^= q ^ (uint32_t)sq;
+        } else if (mode == LAB_MODE_MUL_ATOM_NODIV) {
+            uint32_t x = 0x123400U + (iter & 0xFFU);
+            uint32_t d = 97U + (iter & 7U);
+            __asm__ volatile ("" : "+r"(x), "+r"(d));
+            uint32_t prev = 0U;
+            __asm__ volatile ("csrr %0, mstatus" : "=r"(prev) :: "memory");
+            if ((prev & 8U) != 0U) {
+                __asm__ volatile ("csrc mstatus, 8\n\tfence\n\tnop\n\tnop\n\tnop\n\tnop" ::: "memory");
+            } else {
+                prevDrops++;
+            }
+            int32_t sx = -(int32_t)x;
+            int32_t sd = -(int32_t)d;
+            __asm__ volatile ("" : "+r"(sx), "+r"(sd) :: "memory");
+            if ((prev & 8U) != 0U) {
+                __asm__ volatile ("fence\n\tcsrs mstatus, 8\n\tnop\n\tnop\n\tnop\n\tnop\n\tfence" ::: "memory");
+            }
+            uint32_t prod = (uint32_t)(sx * sd);
+            uint32_t k = iter & 7U;
+            uint32_t ref = (x << 6) + (x << 5) + x + ((k & 1U) ? x : 0U) + ((k & 2U) ? (x << 1) : 0U) + ((k & 4U) ? (x << 2) : 0U);
+            if (prod != ref) {
+                if (arithErr == 0U) {
+                    errIter = iter; badA = x; badD = d; badQ = prod; badR = ref; badSq = (uint32_t)sx;
                     uint32_t th = gProbe.trapHead;
                     errEpc = (th > 0U) ? gProbe.trapRing[(th - 1U) % PROBE_TRAP_RING_LEN].mepc : 0U;
                 }
                 arithErr++;
-                errKind |= 32U;
+                errKind |= 128U;
             }
-            gLabSink ^= q ^ (uint32_t)sq;
+            gLabSink ^= prod;
+        } else if (mode == LAB_MODE_NOP_ATOM) {
+            uint32_t prev = 0U;
+            __asm__ volatile ("csrr %0, mstatus" : "=r"(prev) :: "memory");
+            if ((prev & 8U) != 0U) {
+                __asm__ volatile ("csrc mstatus, 8\n\tfence\n\tnop\n\tnop\n\tnop\n\tnop" ::: "memory");
+            } else {
+                prevDrops++;
+            }
+            __asm__ volatile (".rept 16\n\tnop\n\t.endr" ::: "memory");
+            if ((prev & 8U) != 0U) {
+                __asm__ volatile ("fence\n\tcsrs mstatus, 8\n\tnop\n\tnop\n\tnop\n\tnop\n\tfence" ::: "memory");
+            }
         } else if (mode == LAB_MODE_MMIO_POLL) {
             uint32_t t0v = THEJAS32_TIMER(0).CurrentValue;
             uint32_t u0l = THEJAS32_UART(0).UART_LSR;
             uint32_t rwi = THEJAS32_INTR_CTRL.RAW_INTR;
             gLabSink ^= t0v ^ u0l ^ rwi;
-        } else if (mode == LAB_MODE_DIVU_ONLY) {
-            uint32_t a = 0x12345670U + (iter & 0xFFU);
-            uint32_t d = 97U + (iter & 7U);
-            __asm__ volatile ("" : "+r"(a), "+r"(d));
-            uint32_t q = a / d;
-            uint64_t pd = (uint64_t)q * (uint64_t)d;
-            if (pd > a || ((uint64_t)a - pd) >= d) {
-                if (arithErr == 0U) {
-                    badA = a; badD = d; badQ = q;
-                }
-                arithErr++;
-                errKind |= 1U;
-            }
-            gLabSink ^= q;
-        } else if (mode == LAB_MODE_REMU_ONLY) {
-            uint32_t a = 0x12345670U + (iter & 0xFFU);
-            uint32_t d = 100U;
-            __asm__ volatile ("" : "+r"(a), "+r"(d));
-            uint32_t r = a % d;
-            uint32_t qRef = (uint32_t)(((uint64_t)a * 0x51EB851FULL) >> 37);
-            if (r >= 100U || (qRef * 100U + r) != a) {
-                if (arithErr == 0U) {
-                    badA = a; badD = 100U; badQ = qRef; badR = r;
-                }
-                arithErr++;
-                errKind |= 2U;
-            }
-            gLabSink ^= r;
-        } else if (mode == LAB_MODE_SDIV_ONLY) {
-            int32_t sa = (int32_t)(0x12345670U + (iter & 0xFFU));
-            int32_t sd = -(int32_t)(97U + (iter & 7U));
-            __asm__ volatile ("" : "+r"(sa), "+r"(sd));
-            int32_t sq = sa / sd;
-            int64_t prod = (int64_t)sq * (int64_t)sd;
-            int64_t diff = (int64_t)sa - prod;
-            if (diff < 0 || diff >= -(int64_t)sd) {
-                if (arithErr == 0U) {
-                    badA = (uint32_t)sa; badD = (uint32_t)(-sd); badSq = (uint32_t)sq;
-                }
-                arithErr++;
-                errKind |= 4U;
-            }
-            gLabSink ^= (uint32_t)sq;
-        } else if (mode == LAB_MODE_SREM_ONLY) {
-            int32_t sa = -(int32_t)(0x12345670U + (iter & 0xFFU));
-            int32_t sd = 100;
-            __asm__ volatile ("" : "+r"(sa), "+r"(sd));
-            int32_t sr = sa % sd;
-            uint32_t ua = (uint32_t)(-sa);
-            uint32_t qRef = (uint32_t)(((uint64_t)ua * 0x51EB851FULL) >> 37);
-            if (sr > 0 || sr <= -100 || (qRef * 100U + (uint32_t)(-sr)) != ua) {
-                if (arithErr == 0U) {
-                    badA = ua; badD = 100U; badQ = qRef; badR = (uint32_t)sr;
-                }
-                arithErr++;
-                errKind |= 64U;
-            }
-            gLabSink ^= (uint32_t)sr;
         }
 
         // Snapshot raw CSRs & controller state BEFORE calling __enable_irq()
@@ -1233,7 +1428,9 @@ static void labRunTimer1Case(const char *tag, uint8_t mode, uint8_t trapMode, ui
         thejas32_early_uart_putc(')');
     }
     if (mode == LAB_MODE_MCYCLE_DIV_ATOM || mode == LAB_MODE_DIV_ATOM_FENCE ||
-        mode == LAB_MODE_DIV_ATOM_MEIE || mode == LAB_MODE_DIV_ATOM_NOAT) {
+        mode == LAB_MODE_DIV_ATOM_MEIE || mode == LAB_MODE_DIV_ATOM_NOAT ||
+        mode == LAB_MODE_DIV_ATOM_INTR || mode == LAB_MODE_MUL_ATOM_NODIV ||
+        mode == LAB_MODE_NOP_ATOM) {
         thejas32_early_uart_puts(" pre0="); probePrintDec(prevDrops);
         thejas32_early_uart_puts(" badM="); probePrintDec(gProbe.badMpieTrapCnt - badMpie0);
     }
@@ -1277,6 +1474,21 @@ static void labRunTimer1Case(const char *tag, uint8_t mode, uint8_t trapMode, ui
         }
     }
     thejas32_early_uart_puts("\r\n");
+    if (arithErr > 0U) {
+        thejas32_early_uart_puts("[LAB ERR] ");
+        thejas32_early_uart_puts(tag);
+        thejas32_early_uart_puts(" it="); probePrintDec(errIter);
+        thejas32_early_uart_puts(" rawQ=0x"); thejas32_early_uart_print_hex(errRawQ);
+        thejas32_early_uart_puts(" rawR="); probePrintDec(errRawR);
+        thejas32_early_uart_puts(" tr:");
+        for (uint32_t i = 0U; i < errTrCnt; i++) {
+            thejas32_early_uart_puts(" [0x"); thejas32_early_uart_print_hex(errTr[i].mepc);
+            thejas32_early_uart_putc(':'); thejas32_early_uart_print_hex(errTr[i].mstatusIn);
+            thejas32_early_uart_puts("->"); thejas32_early_uart_print_hex(errTr[i].mstatusOut);
+            thejas32_early_uart_putc(']');
+        }
+        thejas32_early_uart_puts("\r\n");
+    }
 }
 
 void ariesProbeRunSiliconLab(void)
@@ -1302,52 +1514,30 @@ void ariesProbeRunSiliconLab(void)
     gProbeFastArmed = 0U;
     probeTrapEnterCnt = 0U;
 
-    // DBG-05 Matrix: tm=0 (baseline), tm=1 (no csrs 0x1800), tm=4 (no csrw mepc), tm=5 (INTERRUPT_Handler_0: neither)
-    labRunTimer1Case("T2_GPR_T1   ", LAB_MODE_GPR_CHK,         1U, 20U);
-    labRunTimer1Case("T2_GPR_T5   ", LAB_MODE_GPR_CHK,         5U, 20U);
-    labRunTimer1Case("A0_MS_T0    ", LAB_MODE_MCYCLE_MILLIS,   0U, 20U);
-    labRunTimer1Case("A1_MS_T1    ", LAB_MODE_MCYCLE_MILLIS,   1U, 20U);
-    labRunTimer1Case("A4_MS_T4    ", LAB_MODE_MCYCLE_MILLIS,   4U, 20U);
-    labRunTimer1Case("A5_MS_T5    ", LAB_MODE_MCYCLE_MILLIS,   5U, 20U);
-    labRunTimer1Case("B0_DIV_T0   ", LAB_MODE_MCYCLE_DIV_CHK,  0U, 20U);
-    labRunTimer1Case("B1_DIV_T1   ", LAB_MODE_MCYCLE_DIV_CHK,  1U, 20U);
-    labRunTimer1Case("B4_DIV_T4   ", LAB_MODE_MCYCLE_DIV_CHK,  4U, 20U);
+    // DBG-05 / DBG-06 Matrix: core controls + full isolation for csrc/csrs mstatus vs csrw mepc vs MMIO INTR_EN
     labRunTimer1Case("B5_DIV_T5   ", LAB_MODE_MCYCLE_DIV_CHK,  5U, 20U);
-    labRunTimer1Case("B2_DIVU_T5  ", LAB_MODE_DIVU_ONLY,       5U, 20U);
-    labRunTimer1Case("B3_REMU_T5  ", LAB_MODE_REMU_ONLY,       5U, 20U);
-    labRunTimer1Case("B4_SDIV_T5  ", LAB_MODE_SDIV_ONLY,       5U, 20U);
-    labRunTimer1Case("B6_SREM_T5  ", LAB_MODE_SREM_ONLY,       5U, 20U);
-    labRunTimer1Case("C0_NODIV_T0 ", LAB_MODE_MCYCLE_NODIV,    0U, 20U);
-    labRunTimer1Case("C1_NODIV_T1 ", LAB_MODE_MCYCLE_NODIV,    1U, 20U);
-    labRunTimer1Case("C4_NODIV_T4 ", LAB_MODE_MCYCLE_NODIV,    4U, 20U);
-    labRunTimer1Case("C5_NODIV_T5 ", LAB_MODE_MCYCLE_NODIV,    5U, 20U);
-    labRunTimer1Case("E0_NOP_T0   ", LAB_MODE_MCYCLE_NOP,      0U, 20U);
-    labRunTimer1Case("E1_NOP_T1   ", LAB_MODE_MCYCLE_NOP,      1U, 20U);
-    labRunTimer1Case("E5_NOP_T5   ", LAB_MODE_MCYCLE_NOP,      5U, 20U);
-    labRunTimer1Case("F0_MUL_T0   ", LAB_MODE_MCYCLE_MUL_CHK,  0U, 20U);
-    labRunTimer1Case("F1_MUL_T1   ", LAB_MODE_MCYCLE_MUL_CHK,  1U, 20U);
     labRunTimer1Case("F5_MUL_T5   ", LAB_MODE_MCYCLE_MUL_CHK,  5U, 20U);
-    labRunTimer1Case("G1_MCYCLE_T1", LAB_MODE_MCYCLE_CSR_READ, 1U, 20U);
-    labRunTimer1Case("G5_MCYCLE_T5", LAB_MODE_MCYCLE_CSR_READ, 5U, 20U);
-    labRunTimer1Case("H1_DIV_ATOM ", LAB_MODE_MCYCLE_DIV_ATOM, 1U, 20U);
+    labRunTimer1Case("J5_MMIO_T5  ", LAB_MODE_MMIO_POLL,       5U, 20U);
+    labRunTimer1Case("H1_DIV_ATOM ", LAB_MODE_MCYCLE_DIV_ATOM, 1U, 100U);
     labRunTimer1Case("H5_DIV_ATOM ", LAB_MODE_MCYCLE_DIV_ATOM, 5U, 50U);
     labRunTimer1Case("H15_DIV_ATOM", LAB_MODE_MCYCLE_DIV_ATOM, 15U, 50U);
     labRunTimer1Case("H16_FEN_ATOM", LAB_MODE_DIV_ATOM_FENCE,  15U, 50U);
+    labRunTimer1Case("H16_TM1_100M", LAB_MODE_DIV_ATOM_FENCE,  1U, 100U);
     labRunTimer1Case("H17_MIE_ATOM", LAB_MODE_DIV_ATOM_MEIE,   15U, 50U);
     labRunTimer1Case("H18_NO_ATOM ", LAB_MODE_DIV_ATOM_NOAT,   15U, 50U);
-    labRunTimer1Case("I1_MULHU_T1 ", LAB_MODE_MULHU_TIME,      1U, 20U);
-    labRunTimer1Case("I5_MULHU_T5 ", LAB_MODE_MULHU_TIME,      5U, 20U);
-    labRunTimer1Case("J1_MMIO_T1  ", LAB_MODE_MMIO_POLL,       1U, 20U);
-    labRunTimer1Case("J5_MMIO_T5  ", LAB_MODE_MMIO_POLL,       5U, 20U);
+    labRunTimer1Case("H19_INTR_AT ", LAB_MODE_DIV_ATOM_INTR,   15U, 100U);
+    labRunTimer1Case("H19_TM1     ", LAB_MODE_DIV_ATOM_INTR,   1U, 50U);
+    labRunTimer1Case("H20_NODIV   ", LAB_MODE_MUL_ATOM_NODIV,  15U, 50U);
+    labRunTimer1Case("H21_NOP_AT  ", LAB_MODE_NOP_ATOM,        15U, 50U);
 
-    // Restore Timer 1 and run Betaflight runtime under tm=5 (VEGA SDK INTERRUPT_Handler_0 style)
+    // Restore Timer 1 and run Betaflight runtime under tm=15 + Timer 2 (IRQ 9) 250 ms Deadman Monitor
     THEJAS32_TIMER(1).Control = 0U;
     THEJAS32_TIMER(1).LoadCount = 0U;
     (void)THEJAS32_TIMER(1).EOI;
     thejas32_interrupt_disable(THEJAS32_IRQ_TIMER1);
     thejas32_interrupt_register(THEJAS32_IRQ_TIMER1, NULL);
     THEJAS32_MEMORY_FENCE();
-    probeTrapMode = 15U; // tm=13 + bit 1 (0x02): fence + 4x nop before mret to test Erratum 14 / pipeline hazard
+    probeTrapMode = 15U; // tm=13 + bit 1 (0x02): fence + 4x nop before mret
     probeTrapEnterCnt = 0U;
     gProbeInTrap = 0U;
     gProbeLastOkSite = 0U;
@@ -1357,10 +1547,25 @@ void ariesProbeRunSiliconLab(void)
     for (uint32_t i = 0U; i < sizeof(gProbe); i++) {
         p[i] = 0U;
     }
+
+    _sstack[0] = PROBE_STACK_CANARY0;
+    _sstack[1] = PROBE_STACK_CANARY1;
+    gProbe.stextWord0 = _stext[0];
+    gProbe.lastMainCyc = probeReadMcycle();
+
+    THEJAS32_TIMER(2).Control = 0U;
+    (void)THEJAS32_TIMER(2).EOI;
+    THEJAS32_TIMER(2).LoadCount = 25000000U; // 250 ms @ 100 MHz
+    thejas32_interrupt_register(THEJAS32_IRQ_TIMER2, ariesProbeTimer2Isr);
+    thejas32_interrupt_enable(THEJAS32_IRQ_TIMER2);
+    THEJAS32_MEMORY_FENCE();
+    THEJAS32_TIMER(2).Control = 0x03U;
+    THEJAS32_MEMORY_FENCE();
+
     __enable_irq();
     gProbe.mieArmed = true;
     gProbeFastArmed = 1U;
-    thejas32_early_uart_puts("[SILICON LAB] Done. Runtime tm=15 mstatus=0x");
+    thejas32_early_uart_puts("[SILICON LAB] Done. Runtime tm=15 T2-Deadman=1.5s mstatus=0x");
     thejas32_early_uart_print_hex(probeReadMstatus());
     thejas32_early_uart_puts("\r\n");
 }
