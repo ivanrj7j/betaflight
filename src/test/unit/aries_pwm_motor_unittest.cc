@@ -833,20 +833,22 @@ TEST_F(AriesPwmMotorTest, Test_MotorShutdown_SystemResetAndBootloaderCutAllPwmOu
     // Act 1: Soft system reset mid-pulse
     systemReset();
 
-    // Assert 1: Interrupts cleared AND motors cut LOW before jump to 0x00202000
-    EXPECT_EQ(thejas32_host_mstatus & 0x8U, 0U);
+    // Assert 1: Interrupts masked via INTR_EN AND motors cut LOW before jump to 0x00202000 (MIE CSR never toggled)
+    EXPECT_EQ(thejas32_host_mstatus, 0x8U);
     EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
     assertAllMotorsHaltedAndLow();
 
     // Arrange 2: Re-arm mid-pulse and invoke bootloader entry reset
+    thejas32_host_reset_all();
+    dev = initRealAriesPwm(400U, PWM_TYPE_PWM);
     armMidPulseAllFourMotors(&dev, 1900U, 1900U, 1900U, 1900U);
     thejas32_host_mstatus = 0x8U;
 
     // Act 2: Flash reboot transition
     systemResetToBootloader(BOOTLOADER_REQUEST_FLASH);
 
-    // Assert 2: Timer 1 stopped and PA1..PA4 forced LOW prior to reset
-    EXPECT_EQ(thejas32_host_mstatus & 0x8U, 0U);
+    // Assert 2: Timer 1 stopped and PA1..PA4 forced LOW prior to reset with INTR_EN=0
+    EXPECT_EQ(thejas32_host_mstatus, 0x8U);
     EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
     assertAllMotorsHaltedAndLow();
 

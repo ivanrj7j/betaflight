@@ -630,14 +630,14 @@ TEST_F(AriesPreflightUartMspTest, Preflight_20_BootloaderResetVectors_RomHaltsOu
     thejas32_host_mstatus = 0x8U;
     systemResetToBootloader(BOOTLOADER_REQUEST_ROM);
     EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
-    EXPECT_EQ(thejas32_host_mstatus & 0x8U, 0U);
+    EXPECT_EQ(thejas32_host_mstatus, 0x8U);
     EXPECT_EQ(thejas32_host_reset_count, 0U);
 
     THEJAS32_INTR_CTRL.INTR_EN = 0xFFFFFFFFUL;
     thejas32_host_mstatus = 0x8U;
     systemResetToBootloader(BOOTLOADER_REQUEST_FLASH);
     EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
-    EXPECT_EQ(thejas32_host_mstatus & 0x8U, 0U);
+    EXPECT_EQ(thejas32_host_mstatus, 0x8U);
     EXPECT_EQ(thejas32_host_reset_count, 1U);
 }
 

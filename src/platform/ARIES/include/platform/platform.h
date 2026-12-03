@@ -63,85 +63,86 @@ typedef enum { ARIES_IRQ_0 = 0 } IRQn_Type;
 
 /*
  * =============================================================================
- * State-Preserving RISC-V RV32IM Atomics & Critical Sections
- * Silicon Ground Truth 5: Atomics via CSR mstatus.MIE (Bit 3 = 0x08)
- * Solves 04_EVAL_PLATFORM_H.md (Score 1.0/10 for dummy stubs).
+ * State-Preserving H19 MMIO INTR_EN Critical Sections (ET1031 Erratum 15/16)
  * =============================================================================
+ * Physical ET1031 (mimpid=0x80000004) corrupts GPR operands/results whenever runtime
+ * code toggles CSR mstatus.MIE or mie.MEIE under active IRQs (H15..H21 captures).
+ * Cold boot arms mie.MEIE + mstatus.MIE once; runtime critical sections mask all
+ * peripheral IRQs via MMIO THEJAS32_INTR_CTRL.INTR_EN = 0U + fence + readback while
+ * tracking lock_depth & saved_en so nested enable/disable & BASEPRI compose cleanly.
  */
 
 // Opt out of ARM MSR basepri assembly in src/main/build/atomic.h
 #define PLATFORM_CUSTOM_BASEPRI_NB
 
-#ifdef UNIT_TEST
-__attribute__((always_inline)) static inline void __disable_irq(void)
+__attribute__((always_inline)) static inline void thejas32_intr_latch_and_mask_hw(void)
 {
-    thejas32_host_mstatus &= ~8U;
+    uint32_t seq0 = thejas32_intr_state.seq;
     THEJAS32_MEMORY_FENCE();
-}
-
-__attribute__((always_inline)) static inline void __enable_irq(void)
-{
-    thejas32_host_mie |= 0x800U;
-    thejas32_host_mstatus |= 8U;
+    uint32_t cur_en = THEJAS32_INTR_CTRL.INTR_EN;
+    THEJAS32_INTR_CTRL.INTR_EN = 0U;
     THEJAS32_MEMORY_FENCE();
+    (void)THEJAS32_INTR_CTRL.INTR_EN;
+    if (thejas32_intr_state.seq != seq0) {
+        cur_en = thejas32_intr_state.mirror_en;
+    }
+    thejas32_intr_state.saved_en = cur_en;
 }
 
 __attribute__((always_inline)) static inline uint32_t thejas32_atomic_enter(void)
 {
-    uint32_t prev = thejas32_host_mstatus;
-    thejas32_host_mstatus &= ~8U;
-    THEJAS32_MEMORY_FENCE();
-    return prev;
+    uint32_t depth = thejas32_intr_state.lock_depth;
+    if (depth == 0U && thejas32_intr_state.global_disabled == 0U) {
+        thejas32_intr_latch_and_mask_hw();
+    } else {
+        THEJAS32_INTR_CTRL.INTR_EN = 0U;
+        THEJAS32_MEMORY_FENCE();
+        (void)THEJAS32_INTR_CTRL.INTR_EN;
+    }
+    thejas32_intr_state.lock_depth = depth + 1U;
+    return depth;
 }
 
-__attribute__((always_inline)) static inline void thejas32_atomic_exit(uint32_t prev_mstatus)
+__attribute__((always_inline)) static inline void thejas32_atomic_exit(uint32_t prev_depth)
 {
-    if (prev_mstatus & 8U) {
-        thejas32_host_mstatus |= 8U;
+    if (prev_depth < thejas32_intr_state.lock_depth) {
+        thejas32_intr_state.lock_depth = prev_depth;
+    }
+    if (thejas32_intr_state.lock_depth == 0U && thejas32_intr_state.global_disabled == 0U) {
+        THEJAS32_INTR_CTRL.INTR_EN = thejas32_intr_state.saved_en;
+        THEJAS32_MEMORY_FENCE();
+    } else {
         THEJAS32_MEMORY_FENCE();
     }
 }
-#else
-/*
- * Machine-mode interrupt masking helpers guarded against ET1031 silicon errata:
- *   1. Erratum 13: Executing csrrci/csrc mstatus, 8 when MIE=0 (e.g. trap context 0x00001880)
- *      clears MPIE (bit 7 -> 0x00001800), causing mret to exit with MIE=0 permanently.
- *      Always read mstatus first and skip csrc unless (prev & 8U) != 0U.
- *   2. Erratum 15 (H16_FEN_ATOM, verified 0 drops/errors in com9_proxy_20261203_121200.txt):
- *      Fence + 4x nop after csrc mstatus, 8 on entry AND fence + csrs mstatus, 8 + 4x nop + fence
- *      on exit so pending IRQs cannot corrupt live operands/results across CSR write shadows.
- */
-__attribute__((always_inline)) static inline uint32_t thejas32_atomic_enter(void)
-{
-    uint32_t prev_mstatus;
-    __asm__ volatile ("csrr %0, mstatus" : "=r"(prev_mstatus) : : "memory");
-    if (prev_mstatus & 8U) {
-        __asm__ volatile ("csrc mstatus, 8\n\tfence\n\tnop\n\tnop\n\tnop\n\tnop" : : : "memory");
-    }
-    return prev_mstatus;
-}
 
-__attribute__((always_inline)) static inline void thejas32_atomic_exit(uint32_t prev_mstatus)
+__attribute__((always_inline)) static inline void __disable_irq(void)
 {
-    if (prev_mstatus & 8U) {
-        __asm__ volatile ("fence\n\tcsrs mstatus, 8\n\tnop\n\tnop\n\tnop\n\tnop\n\tfence" : : : "memory");
+    if (thejas32_intr_state.global_disabled == 0U) {
+        if (thejas32_intr_state.lock_depth == 0U) {
+            thejas32_intr_latch_and_mask_hw();
+        }
+        thejas32_intr_state.global_disabled = 1U;
+    } else {
+        THEJAS32_INTR_CTRL.INTR_EN = 0U;
+        THEJAS32_MEMORY_FENCE();
+        (void)THEJAS32_INTR_CTRL.INTR_EN;
     }
 }
 
+#ifndef UNIT_TEST
 __attribute__((always_inline)) static inline uint8_t __get_BASEPRI(void)
 {
-    uint32_t mstatus_val;
-    __asm__ volatile ("csrr %0, mstatus" : "=r"(mstatus_val));
-    // If MIE (bit 3) is set, interrupts are enabled -> return 0 (unmasked).
-    // If MIE is 0, interrupts are already disabled -> return 1 (masked).
-    return (mstatus_val & 8U) ? 0U : 1U;
+    return (thejas32_intr_state.lock_depth != 0U || thejas32_intr_state.global_disabled != 0U) ? 1U : 0U;
 }
 
 __attribute__((always_inline)) static inline void __set_BASEPRI(uint32_t basePri)
 {
     if (basePri == 0U) {
-        thejas32_atomic_exit(8U);
-    } else {
+        if (thejas32_intr_state.lock_depth > 0U) {
+            thejas32_atomic_exit(0U);
+        }
+    } else if (thejas32_intr_state.lock_depth == 0U) {
         (void)thejas32_atomic_enter();
     }
 }
@@ -153,29 +154,50 @@ __attribute__((always_inline)) static inline void __set_BASEPRI_nb(uint32_t base
 
 __attribute__((always_inline)) static inline void __set_BASEPRI_MAX(uint32_t basePri)
 {
-    (void)basePri;
-    (void)thejas32_atomic_enter();
+    if (basePri != 0U && thejas32_intr_state.lock_depth == 0U) {
+        (void)thejas32_atomic_enter();
+    }
 }
 
 __attribute__((always_inline)) static inline void __set_BASEPRI_MAX_nb(uint32_t basePri)
 {
     __set_BASEPRI_MAX(basePri);
 }
-
-/* Global interrupt control for RISC-V M-Mode */
-__attribute__((always_inline)) static inline void __disable_irq(void)
-{
-    (void)thejas32_atomic_enter();
-}
+#endif
 
 __attribute__((always_inline)) static inline void __enable_irq(void)
 {
-    // Enable MEIE (Machine External Interrupt Enable, bit 11 = 0x800) in mie
-    __asm__ volatile ("csrs mie, %0" : : "r"(0x800) : "memory");
-    // Enable MIE (Machine Interrupt Enable, bit 3 = 8) in mstatus
-    thejas32_atomic_exit(8U);
-}
+    // Arm CPU mie.MEIE + mstatus.MIE strictly ONCE at cold boot (or after hardware drop);
+    // runtime callers only unmask MMIO INTR_EN and never re-execute csrs mstatus.
+#ifdef UNIT_TEST
+    if ((thejas32_host_mstatus & 8U) == 0U || (thejas32_host_mie & 0x800U) == 0U) {
+        thejas32_host_mie |= 0x800U;
+        thejas32_host_mstatus |= 8U;
+    }
+#else
+    uint32_t cur_mstatus;
+    __asm__ volatile ("csrr %0, mstatus" : "=r"(cur_mstatus));
+    if ((cur_mstatus & 8U) == 0U) {
+        __asm__ volatile (
+            "csrs mie, %0\n\t"
+            "csrs mstatus, 8\n\t"
+            "fence\n\t"
+            "nop\n\t"
+            "nop\n\t"
+            "nop\n\t"
+            "nop"
+            : : "r"(0x800U) : "memory"
+        );
+    }
 #endif
+    if (thejas32_intr_state.global_disabled != 0U) {
+        thejas32_intr_state.global_disabled = 0U;
+        if (thejas32_intr_state.lock_depth == 0U) {
+            THEJAS32_INTR_CTRL.INTR_EN = thejas32_intr_state.saved_en;
+        }
+    }
+    THEJAS32_MEMORY_FENCE();
+}
 
 // Memory section decorators for In-SRAM Execution (All code and data share uniform SRAM latency)
 #define FAST_CODE

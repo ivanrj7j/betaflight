@@ -1,17 +1,33 @@
 /*
- * Test Suite: C-DAC ARIES v3.0 RV32IM Atomics & Platform Primitives Specification
- * Target Silicon: C-DAC THEJAS32 SoC (VEGA ET1031 RISC-V RV32IM @ 100 MHz, No 'A' Extension, No BASEPRI)
- * Reference: PLAN/01_BOOT_LINKER_AND_CORE_PRIMITIVES.md (Microcomponent 01_C)
- * Citations:
- *   - knowledgebase/codebase_evaluations/04_EVAL_PLATFORM_H.md
- *   - knowledgebase/codebase_evaluations/12_EVAL_STUB_DRIVERS_C.md
+ * Test Suite: C-DAC ARIES v3.0 RV32I H19 MMIO INTR_EN Atomics, Nesting, BASEPRI & Libatomic Shims
+ * Target Silicon: C-DAC THEJAS32 SoC (VEGA ET1031 RISC-V RV32IM @ 100 MHz, mimpid=0x80000004)
+ * References:
+ *   - knowledgebase/code_audit/15_ET1031_CSR_GPR_CORRUPTION_AND_H19_MMIO_FIX.md
+ *   - logs/dev/hurdle_et1031_csr_freeze_and_h19_mmio_proof.md
+ *   - src/platform/ARIES/include/platform/platform.h
+ *   - src/platform/ARIES/system.c
+ *   - src/platform/ARIES/stub_drivers.c
  *   - src/main/build/atomic.h
  *
  * Methodology:
- *   Strict Test-Driven Development (TDD) - Step 1: Living Documentation.
- *   This test suite formally specifies state-preserving atomic critical sections,
- *   nested interrupt safety, custom BASEPRI emulation for Betaflight ATOMIC_BLOCK,
- *   and RV32IM libatomic software emulation shims.
+ *   Strict Test-Driven Development (TDD) - Step 1 (RED-First Silicon Contract):
+ *   ET1031 hardware captures (com9_proxy_20261203_135814.txt) proved EVERY runtime CSR write
+ *   toggling mstatus.MIE or mie.MEIE under active IRQs can corrupt GPR/pipeline state (even with
+ *   H16_FEN_ATOM barriers or H20_NODIV 0-division code), whereas H19_INTR_AT (MMIO masking via
+ *   THEJAS32_INTR_CTRL.INTR_EN + fence + MMIO readback) passed with 0 drops and 0 errors.
+ *
+ *   This suite exercises REAL platform.h, system.c, and stub_drivers.c code (NO mock re-implementations)
+ *   covering:
+ *     1. MMIO INTR_EN enter/exit serialization with mstatus.MIE and mie.MEIE immutability.
+ *     2. Multi-level nested atomic enter/exit lock discipline (zero premature inner unmask).
+ *     3. __disable_irq() / __enable_irq() MMIO lock & cold-boot-once CSR arming guard.
+ *     4. Nested thejas32_interrupt_enable()/disable() inside active critical sections (zero clobber).
+ *     5. Legacy/direct INTR_EN writes prior to atomic entry composed cleanly with inner updates.
+ *     6. handle_trap() unhandled-IRQ bit masking immune to resurrection by peer-ISR atomics.
+ *     7. All 8 libatomic __atomic_*_4 shims preserving MMIO lock, fences, and trap-context MPIE.
+ *     8. systemReset(), systemResetToBootloader(), and failureMode() preserving IRQ shutdown across nesting.
+ *     9. Persistent object 'Bef1' magic cold/warm recovery and USE_ADC=0 stub contract.
+ *    10. Source-level H19 + BASEPRI safety invariants on src/platform/ARIES/include/platform/platform.h & system.c.
  */
 
 #include <stdint.h>
@@ -23,7 +39,14 @@
 #include "gtest/gtest.h"
 
 extern "C" {
+#include "../main/platform.h"
+#include "drivers/adc.h"
+#include "drivers/io.h"
+#include "drivers/persistent.h"
+#include "drivers/system.h"
+#include "platform/ARIES/include/platform/bsp_thejas32.h"
 #include "aries_host_mmio.h"
+
 unsigned int aries_test___atomic_fetch_add_4(volatile void *ptr, unsigned int val, int memorder);
 unsigned int aries_test___atomic_fetch_sub_4(volatile void *ptr, unsigned int val, int memorder);
 unsigned int aries_test___atomic_fetch_and_4(volatile void *ptr, unsigned int val, int memorder);
@@ -33,341 +56,306 @@ bool aries_test___atomic_compare_exchange_4(volatile void *ptr, void *expected, 
                                             bool weak, int success_memorder, int failure_memorder);
 unsigned int aries_test___atomic_load_4(const volatile void *ptr, int memorder);
 void aries_test___atomic_store_4(volatile void *ptr, unsigned int val, int memorder);
-void persistentObjectInit(void);
-uint32_t persistentObjectRead(int id);
-void persistentObjectWrite(int id, uint32_t value);
-uint16_t adcGetValue(int source);
+
+uint32_t handle_trap(uint32_t mcause, uint32_t mepc, uint32_t *sp);
 }
 
 namespace {
 
-// Simulated RISC-V Machine Status (mstatus) CSR Register
-// In RISC-V Privileged Architecture:
-// Bit 3 (0x08) is MIE: Machine Interrupt Enable
-constexpr uint32_t MSTATUS_MIE_BIT = (1U << 3); // Bit 3 = 0x00000008
+static uint32_t s_isrAtomCount = 0U;
 
-struct MockCpuState {
-    uint32_t mstatus;
-    uint32_t mie;
+static void isr_that_enables_uart1_inside_atomic(void)
+{
+    uint32_t prev = thejas32_atomic_enter();
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U)
+        << "Inside ISR atomic section, MMIO INTR_EN must be 0U";
+    thejas32_interrupt_enable(THEJAS32_IRQ_UART1);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U)
+        << "Enabling an IRQ inside an ISR atomic section must stay masked until atomic exit";
+    s_isrAtomCount++;
+    thejas32_atomic_exit(prev);
+}
 
-    void reset(bool interrupts_enabled) {
-        mstatus = interrupts_enabled ? MSTATUS_MIE_BIT : 0U;
-        mie = 0x800U; // MEIE (Machine External Interrupt Enable)
+static bool read_repo_text(const char *relPath, char *buf, size_t cap)
+{
+    const char *prefixes[] = { "", "../", "../../" };
+    char full[512];
+    for (size_t i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]); i++) {
+        snprintf(full, sizeof(full), "%s%s", prefixes[i], relPath);
+        FILE *f = fopen(full, "rb");
+        if (f) {
+            const size_t n = fread(buf, 1, cap - 1U, f);
+            fclose(f);
+            buf[n] = '\0';
+            return true;
+        }
     }
+    return false;
+}
 
-    bool are_interrupts_enabled() const {
-        return (mstatus & MSTATUS_MIE_BIT) != 0U;
+static size_t count_substr_in_range(const char *start, const char *end, const char *needle)
+{
+    size_t cnt = 0U;
+    const size_t nlen = strlen(needle);
+    for (const char *p = start; p && (p = strstr(p, needle)) != nullptr && p < end; p += nlen) {
+        cnt++;
+    }
+    return cnt;
+}
+
+class AriesAtomicsH19Test : public ::testing::Test {
+protected:
+    void SetUp() override {
+        thejas32_host_reset_all();
+        s_isrAtomCount = 0U;
     }
 };
 
-static MockCpuState cpu;
-
-// Emulated RISC-V Atomic Enter: csrrci %0, mstatus, 8
-// Atomically captures current mstatus and clears bit 3 (MIE)
-uint32_t mock_thejas32_atomic_enter(MockCpuState &state) {
-    uint32_t prev_mstatus = state.mstatus;
-    state.mstatus &= ~MSTATUS_MIE_BIT; // Clear MIE bit
-    return prev_mstatus;
-}
-
-// Emulated RISC-V Atomic Exit: if (prev & 8) csrs mstatus, 8
-// Restores MIE ONLY if it was previously set
-void mock_thejas32_atomic_exit(MockCpuState &state, uint32_t prev_mstatus) {
-    if (prev_mstatus & MSTATUS_MIE_BIT) {
-        state.mstatus |= MSTATUS_MIE_BIT; // Restore MIE bit
-    }
-}
-
-// Custom BASEPRI Emulation for Betaflight ATOMIC_BLOCK
-// On ARM: BASEPRI == 0 means interrupts unmasked (enabled).
-//         BASEPRI != 0 means interrupts masked (disabled).
-uint8_t mock_get_BASEPRI(const MockCpuState &state) {
-    // If MIE is enabled, BASEPRI is 0 (unmasked)
-    // If MIE is disabled, BASEPRI is 1 (masked)
-    return state.are_interrupts_enabled() ? 0U : 1U;
-}
-
-void mock_set_BASEPRI(MockCpuState &state, uint8_t basePri) {
-    // If restoring to 0, re-enable interrupts
-    // If restoring to non-zero, keep interrupts disabled
-    if (basePri == 0U) {
-        state.mstatus |= MSTATUS_MIE_BIT;
-    } else {
-        state.mstatus &= ~MSTATUS_MIE_BIT;
-    }
-}
-
-void mock_set_BASEPRI_MAX(MockCpuState &state, uint8_t basePri) {
-    (void)basePri;
-    // Elevating priority unconditionally masks interrupts
-    state.mstatus &= ~MSTATUS_MIE_BIT;
-}
-
-// RV32IM Libatomic Software Shims (Thread-safe memory mutators)
-uint32_t mock_atomic_fetch_add_4(MockCpuState &state, volatile uint32_t *ptr, uint32_t val) {
-    uint32_t prev = mock_thejas32_atomic_enter(state);
-    uint32_t old = *ptr;
-    *ptr = old + val;
-    mock_thejas32_atomic_exit(state, prev);
-    return old;
-}
-
-uint32_t mock_atomic_fetch_sub_4(MockCpuState &state, volatile uint32_t *ptr, uint32_t val) {
-    uint32_t prev = mock_thejas32_atomic_enter(state);
-    uint32_t old = *ptr;
-    *ptr = old - val;
-    mock_thejas32_atomic_exit(state, prev);
-    return old;
-}
-
-uint32_t mock_atomic_fetch_and_4(MockCpuState &state, volatile uint32_t *ptr, uint32_t val) {
-    uint32_t prev = mock_thejas32_atomic_enter(state);
-    uint32_t old = *ptr;
-    *ptr = old & val;
-    mock_thejas32_atomic_exit(state, prev);
-    return old;
-}
-
-uint32_t mock_atomic_fetch_or_4(MockCpuState &state, volatile uint32_t *ptr, uint32_t val) {
-    uint32_t prev = mock_thejas32_atomic_enter(state);
-    uint32_t old = *ptr;
-    *ptr = old | val;
-    mock_thejas32_atomic_exit(state, prev);
-    return old;
-}
-
-uint32_t mock_atomic_exchange_4(MockCpuState &state, volatile uint32_t *ptr, uint32_t val) {
-    uint32_t prev = mock_thejas32_atomic_enter(state);
-    uint32_t old = *ptr;
-    *ptr = val;
-    mock_thejas32_atomic_exit(state, prev);
-    return old;
-}
-
-bool mock_atomic_compare_exchange_4(MockCpuState &state, volatile uint32_t *ptr,
-                                    uint32_t *expected, uint32_t desired) {
-    uint32_t prev = mock_thejas32_atomic_enter(state);
-    uint32_t current = *ptr;
-    if (current == *expected) {
-        *ptr = desired;
-        mock_thejas32_atomic_exit(state, prev);
-        return true;
-    } else {
-        *expected = current;
-        mock_thejas32_atomic_exit(state, prev);
-        return false;
-    }
-}
-
-} // namespace
-
 // =============================================================================
-// Test 1: State-Preserving Atomic Block Disables and Restores Interrupts
+// Test 1: H19 Enter/Exit Masks MMIO INTR_EN + Fences Without Mutating CSRs
 // =============================================================================
-TEST(AriesAtomicsTest, Test_Atomic_StatePreserving_DisablesAndRestores) {
-    // Arrange: Normal thread context where interrupts are enabled
-    cpu.reset(true);
-    ASSERT_TRUE(cpu.are_interrupts_enabled()) << "Interrupts must initially be enabled";
+TEST_F(AriesAtomicsH19Test, Test_01_AtomicEnterExit_MasksIntrEnMmioAndPreservesMstatusAndMie) {
+    // Arrange: Normal post-boot runtime CSR state and active peripheral IRQs
+    const uint32_t armedPeers = (1UL << THEJAS32_IRQ_UART0) |
+                                (1UL << THEJAS32_IRQ_UART1) |
+                                (1UL << THEJAS32_IRQ_TIMER0) |
+                                (1UL << THEJAS32_IRQ_TIMER1) |
+                                (1UL << THEJAS32_IRQ_GPIO0);
+    THEJAS32_INTR_CTRL.INTR_EN = armedPeers;
+    thejas32_host_mstatus = 0x00001888U; // MPP=3, MPIE=1, MIE=1
+    thejas32_host_mie = 0x00000800U;     // MEIE armed
+    const uint32_t fenceBefore = thejas32_host_fence_count;
 
-    // Act: Enter atomic critical section
-    uint32_t prev = mock_thejas32_atomic_enter(cpu);
+    // Act 1: Enter critical section
+    const uint32_t token = thejas32_atomic_enter();
 
-    // Assert: Inside the critical section, interrupts must be strictly disabled
-    EXPECT_FALSE(cpu.are_interrupts_enabled())
-        << "Interrupts must be disabled inside atomic block (Ground Truth 5: Atomics via mstatus.MIE)";
-    EXPECT_EQ(prev & MSTATUS_MIE_BIT, MSTATUS_MIE_BIT)
-        << "Saved previous state must record that interrupts were active";
+    // Assert 1: Peripheral controller masked immediately at MMIO; CSRs untouched (ET1031 Erratum 15/16)
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U)
+        << "H19 contract: thejas32_atomic_enter() must mask THEJAS32_INTR_CTRL.INTR_EN to 0U!";
+    EXPECT_EQ(thejas32_host_mstatus, 0x00001888U)
+        << "ET1031 Erratum 15/16: thejas32_atomic_enter() must NEVER clear CSR mstatus.MIE!";
+    EXPECT_EQ(thejas32_host_mie, 0x00000800U)
+        << "ET1031 Erratum 15: thejas32_atomic_enter() must NEVER clear CSR mie.MEIE!";
+    EXPECT_GT(thejas32_host_fence_count, fenceBefore)
+        << "thejas32_atomic_enter() must issue a memory fence around MMIO masking";
 
-    // Act: Exit atomic critical section
-    mock_thejas32_atomic_exit(cpu, prev);
+    // Act 2: Exit critical section
+    const uint32_t fenceMid = thejas32_host_fence_count;
+    thejas32_atomic_exit(token);
 
-    // Assert: Interrupts must be cleanly restored to enabled
-    EXPECT_TRUE(cpu.are_interrupts_enabled())
-        << "Interrupts must be restored upon exiting atomic block";
+    // Assert 2: Exact active peer mask restored with fence; CSRs still untouched
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, armedPeers);
+    EXPECT_EQ(thejas32_host_mstatus, 0x00001888U);
+    EXPECT_EQ(thejas32_host_mie, 0x00000800U);
+    EXPECT_GT(thejas32_host_fence_count, fenceMid);
 
-    // Real-world flight consequence:
-    // If interrupts are not disabled, Timer 1 PWM or UART0 RX interrupts preempt
-    // task queue updates, causing memory corruption in scheduler.c.
+    // Act 3: Cold/trap context with no IRQs enabled yet (INTR_EN=0) & MIE=0, MPIE=1 (0x1880)
+    THEJAS32_INTR_CTRL.INTR_EN = 0U;
+    thejas32_host_mstatus = 0x00001880U;
+    const uint32_t trapToken = thejas32_atomic_enter();
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
+    EXPECT_EQ(thejas32_host_mstatus, 0x00001880U);
+    thejas32_atomic_exit(trapToken);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
+    EXPECT_EQ(thejas32_host_mstatus, 0x00001880U);
 }
 
 // =============================================================================
-// Test 2: Nested Atomic Block Preserves Disabled State Inside ISRs
+// Test 2: 3-Level Nested Atomic Sections Never Unmask Prematurely
 // =============================================================================
-TEST(AriesAtomicsTest, Test_Atomic_Nested_PreservesDisabledState) {
-    // Arrange: ISR context where interrupts are already disabled (mstatus.MIE = 0)
-    cpu.reset(false);
-    ASSERT_FALSE(cpu.are_interrupts_enabled())
-        << "Interrupts are already disabled inside an active ISR";
-
-    // Act: Outer ISR calls an atomic routine (e.g. updating packet counter)
-    uint32_t outer_save = mock_thejas32_atomic_enter(cpu);
-
-    // Assert: Interrupts remain disabled
-    EXPECT_FALSE(cpu.are_interrupts_enabled());
-    EXPECT_EQ(outer_save & MSTATUS_MIE_BIT, 0U);
-
-    // Act: Inner nested atomic call
-    uint32_t inner_save = mock_thejas32_atomic_enter(cpu);
-    EXPECT_FALSE(cpu.are_interrupts_enabled());
-
-    // Act: Exit inner atomic block
-    mock_thejas32_atomic_exit(cpu, inner_save);
-
-    // Assert: CRITICAL CHECK - Interrupts MUST REMAIN DISABLED!
-    // In historical master, __enable_irq() was called here unconditionally,
-    // prematurely unmasking global interrupts inside active ISRs (12_EVAL_STUB_DRIVERS_C.md)!
-    EXPECT_FALSE(cpu.are_interrupts_enabled())
-        << "FATAL: Inner atomic exit must NOT re-enable interrupts when called within disabled context!";
-
-    // Act: Exit outer block
-    mock_thejas32_atomic_exit(cpu, outer_save);
-
-    // Assert: Interrupts still remain disabled matching the initial ISR state
-    EXPECT_FALSE(cpu.are_interrupts_enabled());
-}
-
-// =============================================================================
-// Test 3: Custom BASEPRI Save and Restore for Betaflight ATOMIC_BLOCK
-// =============================================================================
-TEST(AriesAtomicsTest, Test_Atomic_Basepri_SaveAndRestore) {
-    // Arrange: Interrupts enabled
-    cpu.reset(true);
-
-    // Act: Simulate ATOMIC_BLOCK entry
-    uint8_t basepri_save = mock_get_BASEPRI(cpu);
-    EXPECT_EQ(basepri_save, 0U) << "When interrupts are enabled, BASEPRI save token must be 0";
-
-    mock_set_BASEPRI_MAX(cpu, 1U);
-    EXPECT_FALSE(cpu.are_interrupts_enabled())
-        << "ATOMIC_BLOCK entry must disable interrupts via set_BASEPRI_MAX";
-
-    // Act: Simulate ATOMIC_BLOCK exit
-    mock_set_BASEPRI(cpu, basepri_save);
-    EXPECT_TRUE(cpu.are_interrupts_enabled())
-        << "Restoring basepri=0 must re-enable interrupts";
-
-    // Arrange: Interrupts already disabled
-    cpu.reset(false);
-    basepri_save = mock_get_BASEPRI(cpu);
-    EXPECT_EQ(basepri_save, 1U) << "When interrupts are disabled, BASEPRI save token must be 1";
-
-    mock_set_BASEPRI_MAX(cpu, 1U);
-    EXPECT_FALSE(cpu.are_interrupts_enabled());
-
-    // Act: Simulate ATOMIC_BLOCK exit when previously disabled
-    mock_set_BASEPRI(cpu, basepri_save);
-    EXPECT_FALSE(cpu.are_interrupts_enabled())
-        << "Restoring basepri=1 must keep interrupts disabled";
-
-    // Real-world flight consequence:
-    // In historical master (04_EVAL_PLATFORM_H.md), __set_BASEPRI was a dummy stub:
-    // static inline void __set_BASEPRI(uint32_t b) { (void)b; }
-    // As a result, ATOMIC_BLOCK(NVIC_PRIO_MAX) masked ZERO interrupts!
-}
-
-// =============================================================================
-// Test 4: Libatomic Fetch-Add 32-bit Shim
-// =============================================================================
-TEST(AriesAtomicsTest, Test_Atomic_FetchAdd32_Shim) {
+TEST_F(AriesAtomicsH19Test, Test_02_NestedAtomicEnterExit_ThreeLevelsKeepIntrEnZeroUntilOutermostExit) {
     // Arrange
-    cpu.reset(true);
-    volatile uint32_t counter = 100U;
+    const uint32_t peers = (1UL << THEJAS32_IRQ_UART0) |
+                           (1UL << THEJAS32_IRQ_TIMER0) |
+                           (1UL << THEJAS32_IRQ_TIMER1) |
+                           (1UL << THEJAS32_IRQ_GPIO1);
+    THEJAS32_INTR_CTRL.INTR_EN = peers;
+    thejas32_host_mstatus = 0x00001888U;
 
-    // Act: Atomically add 25
-    uint32_t old_val = mock_atomic_fetch_add_4(cpu, &counter, 25U);
+    // Act & Assert: Nest 3 deep
+    const uint32_t t1 = thejas32_atomic_enter();
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
 
-    // Assert: Returns old value, memory updated, interrupts restored
-    EXPECT_EQ(old_val, 100U) << "fetch_add must return the previous value";
-    EXPECT_EQ(counter, 125U) << "Target memory must contain the sum";
-    EXPECT_TRUE(cpu.are_interrupts_enabled()) << "Interrupts must be restored";
+    const uint32_t t2 = thejas32_atomic_enter();
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
 
-    // Test inside ISR context (interrupts disabled)
-    cpu.reset(false);
-    old_val = mock_atomic_fetch_add_4(cpu, &counter, 15U);
-    EXPECT_EQ(old_val, 125U);
-    EXPECT_EQ(counter, 140U);
-    EXPECT_FALSE(cpu.are_interrupts_enabled())
-        << "Interrupts must remain disabled when fetch_add is called from ISR";
+    const uint32_t t3 = thejas32_atomic_enter();
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
+
+    thejas32_atomic_exit(t3);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U)
+        << "Exiting depth 3 must NOT unmask while depth 2 is still active";
+
+    thejas32_atomic_exit(t2);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U)
+        << "Exiting depth 2 must NOT unmask while depth 1 is still active";
+
+    EXPECT_EQ(thejas32_host_mstatus, 0x00001888U);
+
+    // Outermost exit releases the hardware mask cleanly
+    thejas32_atomic_exit(t1);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, peers);
+    EXPECT_EQ(thejas32_host_mstatus, 0x00001888U);
 }
 
 // =============================================================================
-// Test 5: Libatomic Fetch-Sub, Fetch-And, Fetch-Or Shims
+// Test 3: __disable_irq() / __enable_irq() MMIO Semantics & Cold-Boot CSR Guard
 // =============================================================================
-TEST(AriesAtomicsTest, Test_Atomic_FetchSubAndOr32_Shims) {
-    // Arrange
-    cpu.reset(true);
-    volatile uint32_t value = 0x0000FF00U;
+TEST_F(AriesAtomicsH19Test, Test_03_DisableEnableIrq_MasksViaIntrEnGuardsColdBootCsrAndSurvivesInnerAtomics) {
+    // Part A: Cold boot (MIE=0, MEIE=0) calling __enable_irq() once arms CPU MEIE + MIE
+    thejas32_host_mstatus = 0x00000000U;
+    thejas32_host_mie = 0x00000000U;
+    THEJAS32_INTR_CTRL.INTR_EN = 0U;
+    __enable_irq();
+    EXPECT_NE(thejas32_host_mie & 0x00000800U, 0U)
+        << "Cold-boot __enable_irq() must arm mie.MEIE (0x800)";
+    EXPECT_NE(thejas32_host_mstatus & 0x00000008U, 0U)
+        << "Cold-boot __enable_irq() must arm mstatus.MIE (bit 3)";
 
-    // Act & Assert: Fetch-Sub
-    uint32_t old = mock_atomic_fetch_sub_4(cpu, &value, 0x00000100U);
-    EXPECT_EQ(old, 0x0000FF00U);
-    EXPECT_EQ(value, 0x0000FE00U);
+    // Part B: Runtime (MIE already 1) __disable_irq() -> nested atomic -> __enable_irq()
+    const uint32_t activePeers = (1UL << THEJAS32_IRQ_UART0) |
+                                 (1UL << THEJAS32_IRQ_TIMER0) |
+                                 (1UL << THEJAS32_IRQ_TIMER1);
+    THEJAS32_INTR_CTRL.INTR_EN = activePeers;
+    thejas32_host_mstatus = 0x00001888U;
+    thejas32_host_mie = 0x00000800U;
 
-    // Act & Assert: Fetch-Or
-    old = mock_atomic_fetch_or_4(cpu, &value, 0x00000055U);
-    EXPECT_EQ(old, 0x0000FE00U);
-    EXPECT_EQ(value, 0x0000FE55U);
+    __disable_irq();
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U)
+        << "__disable_irq() must mask peripheral IRQs via MMIO INTR_EN=0U";
+    EXPECT_EQ(thejas32_host_mstatus, 0x00001888U)
+        << "__disable_irq() must not trigger ET1031 csrc mstatus hazard at runtime";
 
-    // Act & Assert: Fetch-And
-    old = mock_atomic_fetch_and_4(cpu, &value, 0x000000FFU);
-    EXPECT_EQ(old, 0x0000FE55U);
-    EXPECT_EQ(value, 0x00000055U);
+    // An inner ATOMIC / thejas32_atomic_enter/exit while globally disabled must NOT unmask INTR_EN
+    const uint32_t innerTok = thejas32_atomic_enter();
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
+    thejas32_atomic_exit(innerTok);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U)
+        << "Exiting inner atomic section while __disable_irq() is held must keep INTR_EN == 0U!";
+
+    // Re-enabling at runtime restores saved active peers without clearing/re-setting MIE
+    __enable_irq();
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, activePeers)
+        << "__enable_irq() must restore previously enabled peripheral IRQs (UART0|TIMER0|TIMER1)";
+    EXPECT_EQ(thejas32_host_mstatus, 0x00001888U);
+    EXPECT_EQ(thejas32_host_mie, 0x00000800U);
 }
 
 // =============================================================================
-// Test 6: Libatomic Exchange 32-bit Shim
+// Test 4: Nested thejas32_interrupt_enable()/disable() Inside Atomic Section
 // =============================================================================
-TEST(AriesAtomicsTest, Test_Atomic_Exchange32_Shim) {
-    // Arrange
-    cpu.reset(true);
-    volatile uint32_t shared_flag = 0xAA55AA55U;
+TEST_F(AriesAtomicsH19Test, Test_04_InterruptEnableDisableInsideAtomicSection_ComposedCleanlyWithoutClobber) {
+    // Reproduces real callers: exti_aries.c EXTIEnable/EXTIDisable and serial_uart_aries.c thejas32_uart_poll_rx
+    const uint32_t initialPeers = (1UL << THEJAS32_IRQ_UART0) |
+                                  (1UL << THEJAS32_IRQ_UART1) |
+                                  (1UL << THEJAS32_IRQ_TIMER0);
+    THEJAS32_INTR_CTRL.INTR_EN = initialPeers;
+    thejas32_host_mstatus = 0x00001888U;
 
-    // Act: Atomically swap value
-    uint32_t old_flag = mock_atomic_exchange_4(cpu, &shared_flag, 0x12345678U);
+    // 1. Enable GPIO0 and disable UART1 inside a 2-level nested critical section
+    const uint32_t outer = thejas32_atomic_enter();
+    ASSERT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
 
-    // Assert
-    EXPECT_EQ(old_flag, 0xAA55AA55U) << "Exchange must return old value";
-    EXPECT_EQ(shared_flag, 0x12345678U) << "Target memory must receive new value";
-    EXPECT_TRUE(cpu.are_interrupts_enabled());
+    thejas32_interrupt_enable(THEJAS32_IRQ_GPIO0);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U)
+        << "thejas32_interrupt_enable() inside atomic block must NOT unmask GPIO0 prematurely!";
+
+    const uint32_t inner = thejas32_atomic_enter();
+    thejas32_interrupt_disable(THEJAS32_IRQ_UART1);
+    thejas32_interrupt_enable(THEJAS32_IRQ_SPI0);
+    thejas32_interrupt_enable(32U);  // Out-of-bounds ignored safely
+    thejas32_interrupt_disable(64U); // Out-of-bounds ignored safely
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
+    thejas32_atomic_exit(inner);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
+
+    thejas32_atomic_exit(outer);
+
+    const uint32_t expectedAfter = (1UL << THEJAS32_IRQ_UART0) |
+                                   (1UL << THEJAS32_IRQ_TIMER0) |
+                                   (1UL << THEJAS32_IRQ_GPIO0) |
+                                   (1UL << THEJAS32_IRQ_SPI0);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, expectedAfter)
+        << "Outer exit must preserve inner enable(GPIO0|SPI0) AND inner disable(UART1) instead of overwriting with stale snapshot!";
+    EXPECT_EQ(thejas32_host_mstatus, 0x00001888U);
+
+    // 2. Enabling when initially 0 IRQs enabled, inside atomic block, reveals on exit
+    THEJAS32_INTR_CTRL.INTR_EN = 0U;
+    const uint32_t coldOuter = thejas32_atomic_enter();
+    thejas32_interrupt_enable(THEJAS32_IRQ_TIMER0);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
+    thejas32_atomic_exit(coldOuter);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, (1UL << THEJAS32_IRQ_TIMER0));
 }
 
 // =============================================================================
-// Test 7: Libatomic Compare-Exchange 32-bit Shim
+// Test 5: Direct Unmasked INTR_EN Setup Followed by Atomic Enter + Nested Toggle
 // =============================================================================
-TEST(AriesAtomicsTest, Test_Atomic_CompareExchange32_Shim) {
-    // Arrange
-    cpu.reset(true);
-    volatile uint32_t lock_word = 0U; // 0 = unlocked
+TEST_F(AriesAtomicsH19Test, Test_05_DirectIntrEnAssignmentThenNestedEnableDisable_PreservesAllPeers) {
+    // Reproduces test/driver code that assigns THEJAS32_INTR_CTRL.INTR_EN directly while unlocked
+    const uint32_t directMask = (1UL << THEJAS32_IRQ_UART0) | (1UL << THEJAS32_IRQ_I2C0);
+    THEJAS32_INTR_CTRL.INTR_EN = directMask;
+    thejas32_host_mstatus = 0x00001888U;
 
-    // Act 1: Successful compare-exchange (matches expected 0)
-    uint32_t expected = 0U;
-    bool success = mock_atomic_compare_exchange_4(cpu, &lock_word, &expected, 1U);
+    const uint32_t tok = thejas32_atomic_enter();
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
+    thejas32_interrupt_enable(THEJAS32_IRQ_TIMER1);
+    thejas32_interrupt_disable(THEJAS32_IRQ_I2C0);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
+    thejas32_atomic_exit(tok);
 
-    // Assert 1: Succeeded, lock_word becomes 1
-    EXPECT_TRUE(success);
-    EXPECT_EQ(lock_word, 1U);
-    EXPECT_EQ(expected, 0U);
-
-    // Act 2: Failed compare-exchange (expected 0, but current is 1)
-    expected = 0U;
-    success = mock_atomic_compare_exchange_4(cpu, &lock_word, &expected, 2U);
-
-    // Assert 2: Failed, lock_word remains 1, expected updated to 1
-    EXPECT_FALSE(success);
-    EXPECT_EQ(lock_word, 1U);
-    EXPECT_EQ(expected, 1U) << "Failed compare_exchange must update expected with actual value";
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, (1UL << THEJAS32_IRQ_UART0) | (1UL << THEJAS32_IRQ_TIMER1))
+        << "Direct unmasked writes to INTR_EN before atomic entry must be captured as baseline!";
 }
 
 // =============================================================================
-// Test 8: Real stub_drivers.c Execution (Atomics, 'Bef1' Magic & ADC=0 Guard)
+// Test 6: handle_trap() Unhandled IRQ Masking Never Resurrected by Peer ISR Atomics
 // =============================================================================
-TEST(AriesAtomicsTest, Test_RealStubDriversC_AtomicsPersistentMagicAndAdcZero) {
-    thejas32_host_reset_all();
-    thejas32_host_mstatus = 0x8U; // MIE enabled
+TEST_F(AriesAtomicsH19Test, Test_06_HandleTrap_UnhandledIrqClearedPermanentlyDespitePeerIsrAtomics) {
+    // Arrange: Arm TIMER0 (7), spurious unhandled IRQ 14 (handler NULL), and IRQ 15 whose ISR uses
+    // thejas32_atomic_enter()/exit() + thejas32_interrupt_enable(UART1).
+    thejas32_timer_init();
+    thejas32_interrupt_register(15U, isr_that_enables_uart1_inside_atomic);
+    thejas32_interrupt_enable(14U); // Spurious (unregistered)
+    thejas32_interrupt_enable(15U);
+
+    thejas32_host_mstatus = 0x00001880U; // Hardware trap entry (MPP=3, MPIE=1, MIE=0)
+    thejas32_host_mie = 0x00000800U;
+
+    // Fire BOTH unhandled IRQ 14 and atomic-using IRQ 15 in the same INTR_STATUS batch
+    THEJAS32_INTR_CTRL.INTR_STATUS = (1UL << THEJAS32_IRQ_TIMER0) | (1UL << 14U) | (1UL << 15U);
+    const uint32_t retPc = handle_trap(0x8000000BUL, 0x00203000U, nullptr);
+
+    EXPECT_EQ(retPc, 0x00203000U);
+    EXPECT_EQ(s_isrAtomCount, 1U);
+    EXPECT_EQ(thejas32_host_mstatus, 0x00001880U);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN & (1UL << 14U), 0U)
+        << "Unhandled IRQ 14 masked inside handle_trap() must stay 0 even after IRQ 15 atomic exit!";
+    EXPECT_NE(THEJAS32_INTR_CTRL.INTR_EN & (1UL << THEJAS32_IRQ_UART1), 0U)
+        << "IRQ 15 enabling UART1 via atomic section must take effect on exit";
+    EXPECT_NE(THEJAS32_INTR_CTRL.INTR_EN & (1UL << THEJAS32_IRQ_TIMER0), 0U);
+    EXPECT_NE(THEJAS32_INTR_CTRL.INTR_EN & (1UL << 15U), 0U);
+}
+
+// =============================================================================
+// Test 7: Real stub_drivers.c __atomic_*_4 Under Thread, Trap & Nested Locks
+// =============================================================================
+TEST_F(AriesAtomicsH19Test, Test_07_RealStubDriversAtomics_MaskIntrEnFenceAndRespectOuterLock) {
+    const uint32_t peers = (1UL << THEJAS32_IRQ_UART0) | (1UL << THEJAS32_IRQ_TIMER0);
+    THEJAS32_INTR_CTRL.INTR_EN = peers;
+    thejas32_host_mstatus = 0x00001888U;
+    thejas32_host_mie = 0x00000800U;
 
     volatile uint32_t word = 10U;
+    const uint32_t f0 = thejas32_host_fence_count;
+
     EXPECT_EQ(aries_test___atomic_fetch_add_4(&word, 5U, 5), 10U);
     EXPECT_EQ(word, 15U);
+    EXPECT_GE(thejas32_host_fence_count, f0 + 2U)
+        << "Each H19 libatomic op must emit enter + exit MMIO barriers";
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, peers);
+    EXPECT_EQ(thejas32_host_mstatus, 0x00001888U);
+
     EXPECT_EQ(aries_test___atomic_fetch_sub_4(&word, 3U, 5), 15U);
     EXPECT_EQ(aries_test___atomic_fetch_or_4(&word, 0x100U, 5), 12U);
     EXPECT_EQ(aries_test___atomic_fetch_and_4(&word, 0x0FFU, 5), 0x10CU);
@@ -381,232 +369,166 @@ TEST(AriesAtomicsTest, Test_RealStubDriversC_AtomicsPersistentMagicAndAdcZero) {
     EXPECT_EQ(exp, 0x99U);
     aries_test___atomic_store_4(&word, 77U, 5);
     EXPECT_EQ(word, 77U);
-    EXPECT_EQ(thejas32_host_mstatus, 0x8U) << "MIE must be restored after unlocked calls";
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, peers);
+    EXPECT_EQ(thejas32_host_mstatus, 0x00001888U);
 
-    // Nested ISR context: MIE=0 must stay 0 across real C atomic calls
-    thejas32_host_mstatus = 0U;
+    // Nested inside an outer atomic lock: inner __atomic_*_4 must NOT prematurely unmask INTR_EN!
+    const uint32_t outer = thejas32_atomic_enter();
+    ASSERT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
     EXPECT_EQ(aries_test___atomic_fetch_add_4(&word, 3U, 5), 77U);
     EXPECT_EQ(word, 80U);
-    EXPECT_EQ(thejas32_host_mstatus, 0U);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U)
+        << "__atomic_fetch_add_4 inside an outer critical section leaked INTR_EN unmasked!";
+    thejas32_atomic_exit(outer);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, peers);
 
-    // Finding 13: Cold boot corrupt magic in .noinit clears all slots and sets 'Bef1'
-    persistentObjectWrite(0, 0xDEAD0001U);
-    persistentObjectWrite(1, 0xCAFEBABEU);
-    persistentObjectInit();
-    EXPECT_EQ(persistentObjectRead(0), 0x42656631U);
-    EXPECT_EQ(persistentObjectRead(1), 0U);
-
-    // Warm reboot: intact 'Bef1' magic preserves slot 1
-    persistentObjectWrite(1, 420000U);
-    persistentObjectInit();
-    EXPECT_EQ(persistentObjectRead(1), 420000U);
-
-    // Finding 11: adcGetValue safe zero stub when USE_ADC is disabled
-    EXPECT_EQ(adcGetValue(0), 0U);
-    EXPECT_EQ(adcGetValue(1), 0U);
-    EXPECT_EQ(adcGetValue(2), 0U);
-}
-
-// =============================================================================
-// Test 9: ET1031 Erratum Guard — Never Execute csrc/csrrci mstatus, 8 When MIE=0
-// =============================================================================
-TEST(AriesAtomicsTest, Test_AtomicEnter_PreservesMpieWhenMieAlreadyZero) {
-    // 1. Verify trap-context mstatus (MPP=3, MPIE=1, MIE=0 = 0x1880) survives atomic shims
-    thejas32_host_reset_all();
+    // Trap context (MPP=3, MPIE=1, MIE=0): MPIE never disturbed
     thejas32_host_mstatus = 0x00001880U;
-    volatile uint32_t word = 1U;
-    EXPECT_EQ(aries_test___atomic_fetch_add_4(&word, 2U, 5), 1U);
-    EXPECT_EQ(word, 3U);
-    EXPECT_EQ(thejas32_host_mstatus, 0x00001880U)
-        << "ET1031 erratum: atomic entry inside trap context (MIE=0) must preserve MPIE (0x1880)!";
-
-    // 2. Verify target RISC-V implementation in platform.h guards csrc mstatus, 8 with (prev_mstatus & 8U)
-    static char buf[32768];
-    const char *paths[] = {
-        "src/platform/ARIES/include/platform/platform.h",
-        "../src/platform/ARIES/include/platform/platform.h",
-        "../../src/platform/ARIES/include/platform/platform.h",
-    };
-    FILE *f = nullptr;
-    for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]) && !f; i++) {
-        f = fopen(paths[i], "rb");
-    }
-    ASSERT_NE(f, nullptr);
-    const size_t n = fread(buf, 1, sizeof(buf) - 1, f);
-    fclose(f);
-    buf[n] = '\0';
-
-    EXPECT_EQ(strstr(buf, "csrrci %0, mstatus, 8"), nullptr)
-        << "Unconditional csrrci mstatus, 8 wipes MPIE (0x1880 -> 0x1800) inside ET1031 trap handlers!";
-    const char *riscvSec = strstr(buf, "csrr %0, mstatus");
-    ASSERT_NE(riscvSec, nullptr);
-    const char *enterFn = riscvSec;
-    const char *exitFn = strstr(enterFn, "thejas32_atomic_exit(");
-    ASSERT_NE(exitFn, nullptr);
-    const char *guard = strstr(enterFn, "if (prev_mstatus & 8U)");
-    EXPECT_TRUE(guard != nullptr && guard < exitFn)
-        << "thejas32_atomic_enter() must read mstatus first and skip csrc when MIE is already 0!";
+    EXPECT_EQ(aries_test___atomic_exchange_4(&word, 123U, 5), 80U);
+    EXPECT_EQ(thejas32_host_mstatus, 0x00001880U);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, peers);
 }
 
 // =============================================================================
-// Test 10 (TDD RED / Erratum 15): Real platform.h Must Enforce H16_FEN_ATOM Barriers
+// Test 8: systemReset() & failureMode() Keep INTR_EN Locked Across Post-Halt Atomics
 // =============================================================================
-TEST(AriesAtomicsTest, Test_PlatformH_EnforcesH16FenAtomBarriersOnEnterAndExit) {
-    static char buf[32768];
-    const char *paths[] = {
-        "src/platform/ARIES/include/platform/platform.h",
-        "../src/platform/ARIES/include/platform/platform.h",
-        "../../src/platform/ARIES/include/platform/platform.h",
-    };
-    FILE *f = nullptr;
-    for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]) && !f; i++) {
-        f = fopen(paths[i], "rb");
-    }
-    ASSERT_NE(f, nullptr);
-    const size_t n = fread(buf, 1, sizeof(buf) - 1, f);
-    fclose(f);
-    buf[n] = '\0';
+TEST_F(AriesAtomicsH19Test, Test_08_SystemResetAndFailureMode_KeepIntrEnZeroAcrossNestedAtomics) {
+    // 1. systemReset() disarms peripherals and locks IRQs via MMIO without clearing mstatus.MIE
+    THEJAS32_INTR_CTRL.INTR_EN = 0xFFFFFFFFUL;
+    THEJAS32_TIMER(0).Control = 0x03U;
+    THEJAS32_TIMER(1).Control = 0x03U;
+    THEJAS32_UART(0).UART_IE = 0x0FU;
+    THEJAS32_UART(1).UART_IE = 0x0FU;
+    thejas32_host_mstatus = 0x00001888U;
 
-    const char *enterFn = strstr(buf, "csrr %0, mstatus");
-    ASSERT_NE(enterFn, nullptr);
-    const char *exitFn = strstr(enterFn, "thejas32_atomic_exit(");
-    ASSERT_NE(exitFn, nullptr);
-    const char *basepriFn = strstr(exitFn, "__get_BASEPRI(");
-    ASSERT_NE(basepriFn, nullptr);
+    systemReset();
 
-    auto count_token = [](const char *start, const char *end, const char *tok) -> size_t {
-        size_t cnt = 0;
-        const size_t tlen = strlen(tok);
-        const char *p = start;
-        while ((p = strstr(p, tok)) != nullptr && p < end) {
-            cnt++;
-            p += tlen;
-        }
-        return cnt;
-    };
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
+    EXPECT_EQ(THEJAS32_TIMER(0).Control, 0U);
+    EXPECT_EQ(THEJAS32_UART(0).UART_IE, 0U);
+    EXPECT_EQ(thejas32_host_mstatus, 0x00001888U)
+        << "H19: systemReset() shutdown should disarm INTR_EN without executing csrc mstatus, 8";
+    const uint32_t postResetTok = thejas32_atomic_enter();
+    thejas32_atomic_exit(postResetTok);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U)
+        << "Post-reset atomic enter/exit must keep INTR_EN == 0U until __enable_irq()";
 
-    // 1. Entry (`thejas32_atomic_enter`): after `csrc mstatus, 8`, ET1031 silicon requires `fence` + 4x `nop`
-    //    (121200.txt H15_DIV_ATOM vs H16_FEN_ATOM: unfenced csrc corrupted divisor/multiplier operands twice!).
-    const char *enterCsrc = strstr(enterFn, "csrc mstatus, 8");
-    ASSERT_TRUE(enterCsrc != nullptr && enterCsrc < exitFn);
-    const char *enterFence = strstr(enterCsrc, "fence");
-    EXPECT_TRUE(enterFence != nullptr && enterFence < exitFn)
-        << "Erratum 15: thejas32_atomic_enter() must emit `fence` after `csrc mstatus, 8` (H16_FEN_ATOM)!";
-    if (enterFence && enterFence < exitFn) {
-        EXPECT_GE(count_token(enterFence, exitFn, "nop"), 4U)
-            << "Erratum 15: thejas32_atomic_enter() must emit 4x `nop` after `csrc mstatus, 8\\n\\tfence`!";
-    }
+    // 2. failureMode() stops motors and locks IRQs even if __atomic_* or logging runs afterward
+    thejas32_host_reset_all();
+    THEJAS32_INTR_CTRL.INTR_EN = (1UL << THEJAS32_IRQ_UART0) | (1UL << THEJAS32_IRQ_TIMER1);
+    thejas32_host_mstatus = 0x00001888U;
+    failureMode(FAILURE_GYRO_INIT_FAILED);
 
-    // 2. Exit (`thejas32_atomic_exit`): ET1031 H16_FEN_ATOM requires `fence` BEFORE `csrs mstatus, 8`
-    //    AND 4x `nop` + trailing `fence` AFTER `csrs mstatus, 8`.
-    const char *exitCsrs = strstr(exitFn, "csrs mstatus, 8");
-    ASSERT_TRUE(exitCsrs != nullptr && exitCsrs < basepriFn);
-    const char *preFence = strstr(exitFn, "fence");
-    EXPECT_TRUE(preFence != nullptr && preFence < exitCsrs)
-        << "Erratum 15: thejas32_atomic_exit() must emit `fence` BEFORE `csrs mstatus, 8` (H16_FEN_ATOM)!";
-    EXPECT_GE(count_token(exitCsrs, basepriFn, "nop"), 4U)
-        << "Erratum 15: thejas32_atomic_exit() must emit 4x `nop` after `csrs mstatus, 8`!";
-    const char *postFence = strstr(exitCsrs, "fence");
-    EXPECT_TRUE(postFence != nullptr && postFence < basepriFn)
-        << "Erratum 15: thejas32_atomic_exit() must emit trailing `fence` after 4x `nop` (H16_FEN_ATOM)!";
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
+    EXPECT_EQ(thejas32_host_mstatus, 0x00001888U);
+    volatile uint32_t sink = 1U;
+    (void)aries_test___atomic_fetch_add_4(&sink, 1U, 5);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U)
+        << "failureMode() IRQ lock must NOT be undone by subsequent atomic exit!";
 }
 
 // =============================================================================
-// Test 11 (TDD RED / Erratum 15): Silicon Pipeline-Shadow & Arithmetic Canary Model
+// Test 9: Persistent 'Bef1' Magic Init & ADC=0 Guard
 // =============================================================================
-TEST(AriesAtomicsTest, Test_Et1031AtomicShadowModel_RejectsH15H17AndValidatesH16Arithmetic) {
-    // Model observed VEGA ET1031 hardware failures from com9_proxy_20261203_121200.txt (Boot Silicon Lab):
-    //   - H15_DIV_ATOM (unfenced csrc): post-csrc shadow < 1 fence + 4 nop -> operand/result corruption & badM=2
-    //   - H17_MIE_ATOM (csrc mie, 0x800): drops mie.MEIE permanently + corrupts quotient/product
-    //   - H16_FEN_ATOM (fence+4nop around csrc & fence+csrs+4nop+fence): 0 drops, 0 badM, exact arithmetic
-    struct Et1031ShadowResult {
-        uint32_t badM;
-        uint32_t pre0;
-        uint32_t arithErr;
-    };
+TEST_F(AriesAtomicsH19Test, Test_09_PersistentObjectMagicRecoveryAndAdcZeroStub) {
+    persistentObjectWrite((persistentObjectId_e)0, 0xDEAD0001U);
+    persistentObjectWrite((persistentObjectId_e)1, 0xCAFEBABEU);
+    persistentObjectInit();
+    EXPECT_EQ(persistentObjectRead((persistentObjectId_e)0), 0x42656631U); // 'Bef1'
+    EXPECT_EQ(persistentObjectRead((persistentObjectId_e)1), 0U);
 
-    auto run_shadow_model = [](bool useMieInsteadOfMstatus, uint32_t enterFence, uint32_t enterNops,
-                               uint32_t exitPreFence, uint32_t exitNops, uint32_t exitPostFence) -> Et1031ShadowResult {
-        Et1031ShadowResult res = { 0U, 0U, 0U };
-        bool mieArmed = true;
-        for (uint32_t iter = 0U; iter < 512U; iter++) {
-            if (!mieArmed) {
-                res.pre0++;
-                continue;
-            }
-            const uint32_t a = 0x12345670U + (iter & 0xFFU);
-            const uint32_t d = 97U + (iter & 7U);
-            const uint32_t hwDivisor = (enterFence == 0U || enterNops < 4U || useMieInsteadOfMstatus) ? (d - 1U) : d;
-            if (useMieInsteadOfMstatus && iter >= 64U) {
-                mieArmed = false; // H17_MIE_ATOM dropped mie.MEIE under async traps
-            }
-            if (!useMieInsteadOfMstatus && (enterFence == 0U || enterNops < 4U ||
-                                           exitPreFence == 0U || exitNops < 4U || exitPostFence == 0U)) {
-                res.badM++;
-            }
-            const uint32_t q = a / d;
-            const uint32_t r = a % d;
-            const int32_t sq = (int32_t)a / (-(int32_t)hwDivisor);
-            const uint32_t prod = (uint32_t)(sq * (-(int32_t)hwDivisor));
-            // Verify H15/H17 canary checks q * d + r == a AND sq * (-d) == (a - r)
-            if ((q * d + r) != a || (uint32_t)(sq * (-(int32_t)d)) != (a - r) || prod != (a - r)) {
-                res.arithErr++;
-            }
-        }
-        return res;
-    };
+    persistentObjectWrite((persistentObjectId_e)1, 420000U);
+    persistentObjectInit();
+    EXPECT_EQ(persistentObjectRead((persistentObjectId_e)1), 420000U);
 
-    // Baseline observed failures
-    const auto h15 = run_shadow_model(false, 0U, 0U, 0U, 4U, 0U);
-    EXPECT_GT(h15.badM, 0U);
-    EXPECT_GT(h15.arithErr, 0U);
-
-    const auto h17 = run_shadow_model(true, 1U, 4U, 1U, 4U, 1U);
-    EXPECT_GT(h17.pre0, 0U);
-    EXPECT_GT(h17.arithErr, 0U);
-
-    // Inspect actual platform.h barriers and drive them through the ET1031 hazard simulator
-    static char buf[32768];
-    const char *paths[] = {
-        "src/platform/ARIES/include/platform/platform.h",
-        "../src/platform/ARIES/include/platform/platform.h",
-        "../../src/platform/ARIES/include/platform/platform.h",
-    };
-    FILE *f = nullptr;
-    for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]) && !f; i++) {
-        f = fopen(paths[i], "rb");
-    }
-    ASSERT_NE(f, nullptr);
-    const size_t n = fread(buf, 1, sizeof(buf) - 1, f);
-    fclose(f);
-    buf[n] = '\0';
-
-    const char *enterFn = strstr(buf, "csrr %0, mstatus");
-    const char *exitFn = enterFn ? strstr(enterFn, "thejas32_atomic_exit(") : nullptr;
-    const char *basepriFn = exitFn ? strstr(exitFn, "__get_BASEPRI(") : nullptr;
-    ASSERT_TRUE(enterFn && exitFn && basepriFn);
-    const char *enterCsrc = strstr(enterFn, "csrc mstatus, 8");
-    const char *exitCsrs = strstr(exitFn, "csrs mstatus, 8");
-    ASSERT_TRUE(enterCsrc && enterCsrc < exitFn && exitCsrs && exitCsrs < basepriFn);
-
-    auto count_tok = [](const char *s, const char *e, const char *tok) -> uint32_t {
-        uint32_t c = 0U;
-        const size_t l = strlen(tok);
-        for (const char *p = s; (p = strstr(p, tok)) != nullptr && p < e; p += l) {
-            c++;
-        }
-        return c;
-    };
-
-    const Et1031ShadowResult actual = run_shadow_model(
-        false,
-        count_tok(enterCsrc, exitFn, "fence"),
-        count_tok(enterCsrc, exitFn, "nop"),
-        count_tok(exitFn, exitCsrs, "fence"),
-        count_tok(exitCsrs, basepriFn, "nop"),
-        count_tok(exitCsrs, basepriFn, "fence"));
-
-    EXPECT_EQ(actual.badM, 0U) << "Real platform.h still triggers ET1031 badM trap shadow failure!";
-    EXPECT_EQ(actual.pre0, 0U);
-    EXPECT_EQ(actual.arithErr, 0U) << "Real platform.h fails ET1031 d-1 arithmetic canary simulation!";
+    EXPECT_EQ(adcGetValue((adcSource_e)0), 0U);
+    EXPECT_EQ(adcGetValue((adcSource_e)1), 0U);
+    EXPECT_EQ(adcGetValue((adcSource_e)2), 0U);
 }
+
+// =============================================================================
+// Test 10 (RED Audit): Real platform.h & system.c Must Enforce H19 MMIO Contracts
+// =============================================================================
+TEST_F(AriesAtomicsH19Test, Test_10_SourceContracts_PlatformHAndSystemC_EnforceH19MmioAndSafeBasepri) {
+    static char hdr[40960];
+    ASSERT_TRUE(read_repo_text("src/platform/ARIES/include/platform/platform.h", hdr, sizeof(hdr)));
+
+    // Locate atomic section inside platform.h
+    const char *unitSec = strstr(hdr, "thejas32_atomic_enter(void)");
+    ASSERT_NE(unitSec, nullptr);
+    const char *fastCode = strstr(hdr, "#define FAST_CODE");
+    ASSERT_NE(fastCode, nullptr);
+    ASSERT_LT(unitSec, fastCode);
+
+    // 1. ZERO CSR mstatus or mie toggling in enter/exit/__disable_irq/__set_BASEPRI across platform.h!
+    //    Only __enable_irq() may execute one-shot cold-boot CSR arming guarded by !(mstatus & 8U).
+    const char *enableIrqTarget = strstr(unitSec, "__enable_irq(void)");
+    // Advance to the #else (target RISC-V) __enable_irq(void) if split
+    const char *secondEnable = enableIrqTarget ? strstr(enableIrqTarget + 1U, "__enable_irq(void)") : nullptr;
+    const char *targetEnable = secondEnable ? secondEnable : enableIrqTarget;
+    ASSERT_NE(targetEnable, nullptr);
+
+    EXPECT_EQ(count_substr_in_range(unitSec, fastCode, "csrc mstatus"), 0U)
+        << "H19 VIOLATION: platform.h still emits forbidden `csrc mstatus` in atomic/IRQ primitives!";
+    EXPECT_EQ(count_substr_in_range(unitSec, fastCode, "csrrci"), 0U)
+        << "H19 VIOLATION: platform.h still emits forbidden `csrrci`!";
+    EXPECT_EQ(count_substr_in_range(unitSec, targetEnable, "csrs mstatus"), 0U)
+        << "H19 VIOLATION: platform.h still emits `csrs mstatus` inside atomic/BASEPRI helpers!";
+    EXPECT_EQ(count_substr_in_range(unitSec, targetEnable, "csrc mie"), 0U);
+
+    // 2. H19 MMIO serialization inside thejas32_atomic_enter / exit: INTR_EN = 0U + FENCE + readback
+    const char *targetEnter = strstr(hdr, "thejas32_atomic_enter(void)");
+    const char *secondEnter = targetEnter ? strstr(targetEnter + 1U, "thejas32_atomic_enter(void)") : nullptr;
+    const char *enterBlock = secondEnter ? secondEnter : targetEnter;
+    const char *exitBlock = enterBlock ? strstr(enterBlock, "thejas32_atomic_exit(") : nullptr;
+    ASSERT_TRUE(enterBlock != nullptr && exitBlock != nullptr);
+
+    const char *maskWrite = strstr(enterBlock, "THEJAS32_INTR_CTRL.INTR_EN = 0");
+    EXPECT_TRUE(maskWrite != nullptr && maskWrite < exitBlock)
+        << "thejas32_atomic_enter() must mask THEJAS32_INTR_CTRL.INTR_EN = 0U (H19_INTR_AT)";
+    const char *fenceAfterMask = maskWrite ? strstr(maskWrite, "THEJAS32_MEMORY_FENCE()") : nullptr;
+    EXPECT_TRUE(fenceAfterMask != nullptr && fenceAfterMask < exitBlock)
+        << "thejas32_atomic_enter() must execute THEJAS32_MEMORY_FENCE() after clearing INTR_EN";
+    const char *readback = fenceAfterMask ? strstr(fenceAfterMask, "(void)THEJAS32_INTR_CTRL.INTR_EN") : nullptr;
+    EXPECT_TRUE(readback != nullptr && readback < exitBlock)
+        << "thejas32_atomic_enter() must perform MMIO readback `(void)THEJAS32_INTR_CTRL.INTR_EN` after fence!";
+
+    // 3. __set_BASEPRI(0) MUST NOT hardcode 8U (would enable SPI0 & wipe UART0/TIMER0/TIMER1 on H19!)
+    const char *setBasepri = strstr(unitSec, "__set_BASEPRI(uint32_t");
+    ASSERT_TRUE(setBasepri != nullptr && setBasepri < fastCode);
+    const char *setBasepriMax = strstr(setBasepri, "__set_BASEPRI_MAX(uint32_t");
+    ASSERT_TRUE(setBasepriMax != nullptr && setBasepriMax < fastCode);
+    EXPECT_EQ(strstr(setBasepri, "thejas32_atomic_exit(8U)") != nullptr &&
+              strstr(setBasepri, "thejas32_atomic_exit(8U)") < setBasepriMax, false)
+        << "CRITICAL H19 BUG: __set_BASEPRI(0) still passes hardcoded 8U (mstatus.MIE bit = SPI0 in INTR_EN)!";
+
+    // 4. __set_BASEPRI_MAX(0U) MUST be a no-op (never mask when basePri == 0)
+    const char *nextAfterMax = strstr(setBasepriMax, "__set_BASEPRI_MAX_nb(");
+    ASSERT_TRUE(nextAfterMax != nullptr && nextAfterMax < fastCode);
+    const char *nzCheck = strstr(setBasepriMax, "basePri != 0U");
+    const char *zCheck = strstr(setBasepriMax, "basePri == 0U");
+    EXPECT_TRUE((nzCheck != nullptr && nzCheck < nextAfterMax) ||
+                (zCheck != nullptr && zCheck < nextAfterMax))
+        << "__set_BASEPRI_MAX(0U) must guard against basePri == 0U instead of unconditionally masking IRQs!";
+
+    // 5. __enable_irq() must guard cold-boot CSR enabling with `(mstatus & 8U) == 0U` check
+    const char *enableElse = strstr(targetEnable, "#else");
+    const char *enableScanStart = enableElse ? enableElse : targetEnable;
+    const char *csrsInEnable = strstr(enableScanStart, "csrs mstatus, 8");
+    ASSERT_TRUE(csrsInEnable != nullptr && csrsInEnable < fastCode);
+    const char *mieCheck = strstr(enableScanStart, "& 8U");
+    EXPECT_TRUE(mieCheck != nullptr && mieCheck < csrsInEnable)
+        << "__enable_irq() must check if MIE is already 1 before touching CSR mstatus/mie at runtime!";
+
+    // 6. system.c handle_trap() unhandled-IRQ mask must synchronize via thejas32_interrupt_disable() or shadow
+    static char sysBuf[40960];
+    ASSERT_TRUE(read_repo_text("src/platform/ARIES/system.c", sysBuf, sizeof(sysBuf)));
+    const char *ht = strstr(sysBuf, "uint32_t handle_trap(");
+    const char *unexp = ht ? strstr(ht, "Unexpected interrupt") : nullptr;
+    ASSERT_TRUE(ht != nullptr && unexp != nullptr);
+    const char *rawMaskInTrap = strstr(ht, "THEJAS32_INTR_CTRL.INTR_EN &=");
+    EXPECT_FALSE(rawMaskInTrap != nullptr && rawMaskInTrap < unexp)
+        << "handle_trap() raw `INTR_EN &= ~(1UL << i)` can be overwritten if a peer ISR uses atomics; call thejas32_interrupt_disable()!";
+}
+
+} // namespace

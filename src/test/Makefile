@@ -59,6 +59,7 @@ aries_linker_unittest_SRC := \
 aries_atomics_unittest_SRC := \
 		$(ARIES_UNIT_COMMON_SRC) \
 		$(ARIES_DIR)/io_aries.c \
+		$(ARIES_DIR)/system.c \
 		$(USER_DIR)/drivers/io.c \
 		$(ARIES_DIR)/stub_drivers.c
 

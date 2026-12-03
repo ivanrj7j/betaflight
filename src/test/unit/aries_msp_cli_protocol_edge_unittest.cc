@@ -830,7 +830,7 @@ TEST_F(AriesMspCliProtocolEdgeTest, Edge08_RealCliInteractive_CommentStripLineOv
     EXPECT_FALSE(cliMode);
     EXPECT_GE(s_mixerResetCount, 1U);
     EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
-    EXPECT_EQ(thejas32_host_mstatus & 0x8U, 0U);
+    EXPECT_EQ(thejas32_host_mstatus, 0x8U);
 }
 
 // =============================================================================

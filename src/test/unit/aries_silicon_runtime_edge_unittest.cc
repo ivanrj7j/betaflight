@@ -148,10 +148,14 @@ TEST_F(AriesSiliconRuntimeEdgeTest, Runtime05_SystemResetFullShutdown_DisablesMo
 
     EXPECT_EQ(THEJAS32_TIMER(1).Control, 0U);
     EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
-    EXPECT_EQ(thejas32_host_mstatus & 0x8U, 0U);
+    EXPECT_EQ(thejas32_host_mstatus, 0x8U)
+        << "H19: systemReset() disarms INTR_EN without clearing mstatus.MIE via csrc";
     EXPECT_EQ(*thejas32_gpio_data_ptr(1U), 0U);
     EXPECT_EQ(*thejas32_gpio_data_ptr(4U), 0U);
     EXPECT_EQ(thejas32_host_reset_count, 1U);
+    const uint32_t tok = thejas32_atomic_enter();
+    thejas32_atomic_exit(tok);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
 }
 
 // =============================================================================
@@ -245,7 +249,9 @@ TEST_F(AriesSiliconRuntimeEdgeTest, Runtime09_InterruptEnableDisable_AtomicRmw_T
     static char sysBuf[32768];
     ASSERT_TRUE(runtime_read_repo_file("src/platform/ARIES/system.c", sysBuf, sizeof(sysBuf)));
 
-    // 1. Source contract: thejas32_interrupt_enable & _disable must wrap INTR_EN RMW in atomic critical sections
+    // 1. Source contract: thejas32_interrupt_enable & _disable (directly or via shared helper)
+    //    must wrap IRQ bitmask updates in atomic critical sections with zero unguarded RMW.
+    const char *updFn = strstr(sysBuf, "thejas32_interrupt_update_bit(");
     const char *enFn = strstr(sysBuf, "void thejas32_interrupt_enable(");
     const char *disFn = strstr(sysBuf, "void thejas32_interrupt_disable(");
     ASSERT_NE(enFn, nullptr);
@@ -254,11 +260,16 @@ TEST_F(AriesSiliconRuntimeEdgeTest, Runtime09_InterruptEnableDisable_AtomicRmw_T
     const char *disEnd = strstr(disFn, "uint32_t handle_trap(");
     ASSERT_NE(disEnd, nullptr);
 
+    const char *helperAtomic = (updFn && updFn < enFn) ? strstr(updFn, "thejas32_atomic_enter") : nullptr;
     const char *enAtomic = strstr(enFn, "thejas32_atomic_enter");
+    const char *enHelper = strstr(enFn, "thejas32_interrupt_update_bit(");
     const char *disAtomic = strstr(disFn, "thejas32_atomic_enter");
-    EXPECT_TRUE(enAtomic != nullptr && enAtomic < disFn)
+    const char *disHelper = strstr(disFn, "thejas32_interrupt_update_bit(");
+    EXPECT_TRUE((enAtomic != nullptr && enAtomic < disFn) ||
+                (enHelper != nullptr && enHelper < disFn && helperAtomic != nullptr && helperAtomic < enFn))
         << "thejas32_interrupt_enable() performs unguarded INTR_EN |= RMW!";
-    EXPECT_TRUE(disAtomic != nullptr && disAtomic < disEnd)
+    EXPECT_TRUE((disAtomic != nullptr && disAtomic < disEnd) ||
+                (disHelper != nullptr && disHelper < disEnd && helperAtomic != nullptr && helperAtomic < enFn))
         << "thejas32_interrupt_disable() performs unguarded INTR_EN &= RMW!";
 
     // 2. Runtime behavior across thread mode (0x1888), nested trap mode (0x1880), all 32 IRQs, and invalid IDs
@@ -317,9 +328,15 @@ TEST_F(AriesSiliconRuntimeEdgeTest, Runtime10_SystemResetDisarmsTimer0AndBothUar
     EXPECT_EQ(THEJAS32_UART(0).UART_IE, 0U) << "systemReset() left UART0 UART_IE armed across warm reset!";
     EXPECT_EQ(THEJAS32_UART(1).UART_IE, 0U) << "systemReset() left UART1 UART_IE armed across warm reset!";
     EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
-    EXPECT_EQ(thejas32_host_mstatus & 0x8U, 0U);
+    EXPECT_EQ(thejas32_host_mstatus, 0x00001888U);
+    {
+        const uint32_t tok = thejas32_atomic_enter();
+        thejas32_atomic_exit(tok);
+        EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
+    }
 
     // Repeat for bootloader / ROM halt path
+    thejas32_host_reset_all();
     THEJAS32_INTR_CTRL.INTR_EN = 0xFFFFFFFFUL;
     THEJAS32_TIMER(0).Control = 0x03U;
     THEJAS32_TIMER(1).Control = 0x03U;
@@ -334,39 +351,89 @@ TEST_F(AriesSiliconRuntimeEdgeTest, Runtime10_SystemResetDisarmsTimer0AndBothUar
     EXPECT_EQ(THEJAS32_UART(0).UART_IE, 0U);
     EXPECT_EQ(THEJAS32_UART(1).UART_IE, 0U);
     EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
-    EXPECT_EQ(thejas32_host_mstatus & 0x8U, 0U);
+    EXPECT_EQ(thejas32_host_mstatus, 0x00001888U);
 }
 
 // =============================================================================
-// EDGE 11 (TDD RED): Real platform.h Atomic Enter/Exit Hazard Integrity Audit
+// EDGE 11 (TDD RED / H19): Real platform.h MMIO INTR_EN Atomic & Nesting Contract
 // =============================================================================
-TEST_F(AriesSiliconRuntimeEdgeTest, Runtime11_PlatformH_AtomicEnterExitContainsFullH16FencesAndNops)
+TEST_F(AriesSiliconRuntimeEdgeTest, Runtime11_H19_MmioIntrEnAtomics_PreserveCsrsAndComposeNestedUpdates)
 {
-    static char hdrBuf[32768];
+    static char hdrBuf[40960];
     ASSERT_TRUE(runtime_read_repo_file("src/platform/ARIES/include/platform/platform.h", hdrBuf, sizeof(hdrBuf)));
 
-    const char *enterFn = strstr(hdrBuf, "thejas32_atomic_enter(void)");
-    // Advance to the #else (non-UNIT_TEST RISC-V) definition
-    ASSERT_NE(enterFn, nullptr);
-    enterFn = strstr(enterFn + 1U, "thejas32_atomic_enter(void)");
-    ASSERT_NE(enterFn, nullptr);
+    // 1. Both host UNIT_TEST and RISC-V #else implementations in platform.h must mask INTR_EN = 0U,
+    //    never execute `csrc mstatus` / `csrrci`, and follow INTR_EN = 0U with FENCE + readback.
+    const char *firstEnter = strstr(hdrBuf, "thejas32_atomic_enter(void)");
+    ASSERT_NE(firstEnter, nullptr);
+    const char *secondEnter = strstr(firstEnter + 1U, "thejas32_atomic_enter(void)");
+    const char *enterFn = secondEnter ? secondEnter : firstEnter;
     const char *exitFn = strstr(enterFn, "thejas32_atomic_exit(");
     const char *basepriFn = exitFn ? strstr(exitFn, "__get_BASEPRI(") : nullptr;
     ASSERT_TRUE(exitFn && basepriFn);
 
-    const char *csrc = strstr(enterFn, "csrc mstatus, 8");
-    const char *csrs = strstr(exitFn, "csrs mstatus, 8");
-    ASSERT_TRUE(csrc && csrc < exitFn && csrs && csrs < basepriFn);
+    const char *csrcHit = strstr(enterFn, "csrc mstatus");
+    const char *csrsHit = strstr(enterFn, "csrs mstatus");
+    EXPECT_TRUE(csrcHit == nullptr || csrcHit > basepriFn);
+    EXPECT_TRUE(csrsHit == nullptr || csrsHit > basepriFn);
 
-    const char *enterFence = strstr(csrc, "fence");
-    EXPECT_TRUE(enterFence != nullptr && enterFence < exitFn)
-        << "thejas32_atomic_enter() misses post-csrc `fence` (Erratum 15 H16_FEN_ATOM)!";
-    const char *exitPreFence = strstr(exitFn, "fence");
-    EXPECT_TRUE(exitPreFence != nullptr && exitPreFence < csrs)
-        << "thejas32_atomic_exit() misses pre-csrs `fence` (H16_FEN_ATOM)!";
-    const char *exitPostFence = strstr(csrs, "fence");
-    EXPECT_TRUE(exitPostFence != nullptr && exitPostFence < basepriFn)
-        << "thejas32_atomic_exit() misses post-nop `fence` (H16_FEN_ATOM)!";
+    const char *intrZero = strstr(enterFn, "THEJAS32_INTR_CTRL.INTR_EN = 0");
+    EXPECT_TRUE(intrZero != nullptr && intrZero < exitFn)
+        << "thejas32_atomic_enter() must mask THEJAS32_INTR_CTRL.INTR_EN = 0U (H19_INTR_AT)!";
+    const char *enterFence = intrZero ? strstr(intrZero, "THEJAS32_MEMORY_FENCE()") : nullptr;
+    EXPECT_TRUE(enterFence != nullptr && enterFence < exitFn);
+    const char *enterReadback = enterFence ? strstr(enterFence, "(void)THEJAS32_INTR_CTRL.INTR_EN") : nullptr;
+    EXPECT_TRUE(enterReadback != nullptr && enterReadback < exitFn)
+        << "thejas32_atomic_enter() misses post-fence MMIO readback `(void)THEJAS32_INTR_CTRL.INTR_EN`!";
+
+    const char *exitFence = strstr(exitFn, "THEJAS32_MEMORY_FENCE()");
+    EXPECT_TRUE(exitFence != nullptr && exitFence < basepriFn);
+
+    // 2. Runtime execution: nested enable/disable inside critical section must stay masked until outer exit
+    const uint32_t initPeers = (1UL << THEJAS32_IRQ_UART0) | (1UL << THEJAS32_IRQ_TIMER0) | (1UL << THEJAS32_IRQ_UART1);
+    THEJAS32_INTR_CTRL.INTR_EN = initPeers;
+    thejas32_host_mstatus = 0x00001888U;
+    thejas32_host_mie = 0x00000800U;
+
+    const uint32_t tok = thejas32_atomic_enter();
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
+    EXPECT_EQ(thejas32_host_mstatus, 0x00001888U);
+    thejas32_interrupt_disable(THEJAS32_IRQ_UART1);
+    thejas32_interrupt_enable(THEJAS32_IRQ_TIMER1);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
+    thejas32_atomic_exit(tok);
+
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, (1UL << THEJAS32_IRQ_UART0) | (1UL << THEJAS32_IRQ_TIMER0) | (1UL << THEJAS32_IRQ_TIMER1));
+    EXPECT_EQ(thejas32_host_mstatus, 0x00001888U);
+    EXPECT_EQ(thejas32_host_mie, 0x00000800U);
+}
+
+// =============================================================================
+// EDGE 12 (TDD RED / H19): handle_trap Unhandled IRQ Mask Not Resurrected by Peer ISR Atomics
+// =============================================================================
+static void runtime12_atomic_uart_isr(void)
+{
+    uint32_t prev = thejas32_atomic_enter();
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
+    thejas32_interrupt_enable(THEJAS32_IRQ_SPI0);
+    thejas32_atomic_exit(prev);
+}
+
+TEST_F(AriesSiliconRuntimeEdgeTest, Runtime12_HandleTrap_UnhandledIrqClearedSafelyEvenWhenPeerIsrUsesAtomics)
+{
+    const uint32_t basePeers = (1UL << THEJAS32_IRQ_UART0) | (1UL << THEJAS32_IRQ_TIMER0);
+    thejas32_interrupt_register(15U, runtime12_atomic_uart_isr);
+    THEJAS32_INTR_CTRL.INTR_EN = basePeers | (1UL << 14U) | (1UL << 15U);
+    thejas32_host_mstatus = 0x00001880U;
+
+    THEJAS32_INTR_CTRL.INTR_STATUS = (1UL << 14U) | (1UL << 15U);
+    EXPECT_EQ(handle_trap(0x8000000BUL, 0x00202800U, nullptr), 0x00202800U);
+
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN & (1UL << 14U), 0U)
+        << "Unhandled IRQ 14 was re-enabled after peer IRQ 15 atomic exit!";
+    EXPECT_NE(THEJAS32_INTR_CTRL.INTR_EN & (1UL << THEJAS32_IRQ_SPI0), 0U);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN & (basePeers | (1UL << 15U)), basePeers | (1UL << 15U));
+    EXPECT_EQ(thejas32_host_mstatus, 0x00001880U);
 }
 
 } // namespace

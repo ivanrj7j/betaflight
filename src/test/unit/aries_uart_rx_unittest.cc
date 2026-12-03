@@ -1213,4 +1213,74 @@ TEST_F(AriesUartRxTest, Test_UARTRX_PollRxAndPlatformPollRx_NestedTrapSafeAndSup
     EXPECT_EQ(sp0->vTable->serialTotalRxWaiting(sp0), 0U);
 }
 
+// =============================================================================
+// TEST 24 (TDD RED / H19): UartPollRx Suppression & Idle Rearm Never Clobbered by atomic_exit
+// =============================================================================
+TEST_F(AriesUartRxTest, Test_H19_UartPollRx_SuppressionAndIdleRearmInsideAtomicSection_PreservesUart1State)
+{
+    thejas32_host_reset_all();
+    IOInitGlobal();
+    thejas32_timer_init(); // Arms TIMER0 in INTR_EN
+
+    serialPinConfig_t pinCfg = {};
+    pinCfg.ioTagTx[0] = DEFIO_TAG_E__PA30;
+    pinCfg.ioTagRx[0] = DEFIO_TAG_E__PA31;
+    pinCfg.ioTagTx[1] = DEFIO_TAG_E__PA16;
+    pinCfg.ioTagRx[1] = DEFIO_TAG_E__PA17;
+    uartPinConfigure(&pinCfg);
+
+    serialPort_t *sp0 = uartOpen(SERIAL_PORT_UART0, nullptr, nullptr, 115200U, MODE_RXTX, SERIAL_NOT_INVERTED);
+    serialPort_t *sp1 = uartOpen(SERIAL_PORT_UART1, uart1_storm_rx_callback, nullptr, 420000U, MODE_RXTX, SERIAL_NOT_INVERTED);
+    ASSERT_NE(sp0, nullptr);
+    ASSERT_NE(sp1, nullptr);
+
+    thejas32_host_mstatus = 0x00001888U;
+    thejas32_host_mie = 0x00000800U;
+    ASSERT_NE(THEJAS32_INTR_CTRL.INTR_EN & (1UL << THEJAS32_IRQ_UART0), 0U);
+    ASSERT_NE(THEJAS32_INTR_CTRL.INTR_EN & (1UL << THEJAS32_IRQ_UART1), 0U);
+    ASSERT_NE(THEJAS32_INTR_CTRL.INTR_EN & (1UL << THEJAS32_IRQ_TIMER0), 0U);
+
+    // 1. Trigger floating PA17 break/FE suppression INSIDE thejas32_uart_poll_rx()'s own
+    //    thejas32_atomic_enter()/exit() critical section while an outer lock observes INTR_EN == 0U
+    g_uart1StormRxCount = 0U;
+    for (uint32_t i = 0U; i < 24U; i++) {
+        THEJAS32_UART(1).UART_DR = 0x00U;
+        THEJAS32_UART(1).UART_LSR = (i & 1U) ? 0x1DU : 0x19U; // DR | BI | FE (| PE)
+        THEJAS32_UART(0).UART_LSR = 0x60U;
+        const uint32_t outer = thejas32_atomic_enter();
+        EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U)
+            << "H19: atomic enter must mask INTR_EN to 0U during UART poll!";
+        EXPECT_EQ(thejas32_host_mstatus, 0x00001888U)
+            << "H19: UART poll atomic enter must not toggle CSR mstatus.MIE!";
+        thejas32_uart_poll_rx();
+        EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U)
+            << "Inner exit inside thejas32_uart_poll_rx() must NOT unmask outer atomic lock!";
+        thejas32_atomic_exit(outer);
+    }
+
+    // Critical assertion: thejas32_atomic_exit() MUST NOT overwrite INTR_EN with pre-poll value
+    // and resurrect suppressed UART1 IRQ1!
+    EXPECT_EQ(THEJAS32_UART(1).UART_IE & 0xFFU, 0x00U);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN & (1UL << THEJAS32_IRQ_UART1), 0U)
+        << "thejas32_atomic_exit() resurrected suppressed UART1 IRQ1 after uartIrqHandler() disabled it!";
+    EXPECT_NE(THEJAS32_INTR_CTRL.INTR_EN & (1UL << THEJAS32_IRQ_UART0), 0U);
+    EXPECT_NE(THEJAS32_INTR_CTRL.INTR_EN & (1UL << THEJAS32_IRQ_TIMER0), 0U);
+    EXPECT_EQ(thejas32_host_mstatus, 0x00001888U);
+
+    // 2. Clean idle ticks trigger thejas32_interrupt_enable(THEJAS32_IRQ_UART1) inside poll_rx's
+    //    thejas32_atomic_enter()/exit(); UART1 must stay masked during outer lock and rearm upon exit.
+    for (uint32_t tick = 0U; tick < 10U; tick++) {
+        THEJAS32_UART(1).UART_LSR = 0x60U;
+        const uint32_t outer = thejas32_atomic_enter();
+        thejas32_uart_poll_rx();
+        EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U)
+            << "Idle re-arm inside critical section must keep INTR_EN == 0U until outer exit!";
+        thejas32_atomic_exit(outer);
+    }
+    EXPECT_EQ(THEJAS32_UART(1).UART_IE & 0xFFU, 0x01U);
+    EXPECT_NE(THEJAS32_INTR_CTRL.INTR_EN & (1UL << THEJAS32_IRQ_UART1), 0U)
+        << "thejas32_atomic_exit() dropped clean-idle re-armed UART1 enable bit!";
+    EXPECT_EQ(thejas32_host_mstatus, 0x00001888U);
+}
+
 } // namespace

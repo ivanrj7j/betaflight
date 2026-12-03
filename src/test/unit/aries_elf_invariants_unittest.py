@@ -218,33 +218,13 @@ class AriesElfInvariantsTest(unittest.TestCase):
                 self.assertGreaterEqual(s["addr"], 0x00202000, f"Section {sname} below SRAM origin")
                 self.assertLessEqual(s["addr"], 0x00240000, f"Section {sname} above SRAM limit (possible XIP leak)")
 
-    def test_05_trap_entry_async_mpie_and_atomic_exit_nop_shadow(self):
+    def test_05_trap_entry_async_mpie_repair_and_mret_release_barrier(self):
         objdump = find_riscv_tool("objdump")
         if not objdump:
             self.skipTest("RISC-V objdump tool not available in environment")
 
         proc = subprocess.run([objdump, "-d", ELF_PATH], capture_output=True, text=True, check=True)
-        # 1. Verify EVERY `csrs mstatus, 8` (0x30046073) across .text has >= 4 consecutive `nop` (0x00000013) instructions
-        elf_info = parse_elf32_header_and_sections(ELF_PATH)
-        text = elf_info["sections"][".text"]
-        raw = elf_info["raw"]
-        t_off = text["offset"]
-        t_size = text["size"]
-        csrs_sites = []
-        bad_shadows = []
-        for cursor in range(0, t_size - 4, 4):
-            word = struct.unpack("<I", raw[t_off + cursor : t_off + cursor + 4])[0]
-            if word == 0x30046073:  # csrs mstatus, 8
-                pc = text["addr"] + cursor
-                csrs_sites.append(pc)
-                if t_off + cursor + 20 <= len(raw):
-                    nops = struct.unpack("<4I", raw[t_off + cursor + 4 : t_off + cursor + 20])
-                    if nops != (0x00000013, 0x00000013, 0x00000013, 0x00000013):
-                        bad_shadows.append((hex(pc), [hex(w) for w in nops]))
-        self.assertGreater(len(csrs_sites), 5, "Expected multiple csrs mstatus, 8 sites in firmware .text")
-        self.assertEqual(bad_shadows, [], f"Missing 4x nop pipeline shadow after csrs mstatus, 8: {bad_shadows[:3]}")
-
-        # 2. Extract <trap_entry>: through mret and verify async IRQ (mcause < 0) skips csrw mepc & ensures MPIE (0x80)
+        # Extract <trap_entry>: through mret and verify async IRQ (mcause < 0) skips csrw mepc & ensures MPIE (0x80)
         m = re.search(r"^[0-9a-f]+ <trap_entry>:\n(.*?)(?=\n[0-9a-f]+ <|\Z)", proc.stdout, re.MULTILINE | re.DOTALL)
         self.assertIsNotNone(m, "<trap_entry> disassembly block not found")
         trap_lines = m.group(1).splitlines()
@@ -277,13 +257,16 @@ class AriesElfInvariantsTest(unittest.TestCase):
             f"<trap_entry> async IRQ epilogue does not ensure MPIE (bit 7 = 0x80) before mret:\n{epilogue_text}",
         )
 
-    def test_06_erratum15_h16_atomic_fences_and_trap_mret_release_barrier(self):
+    def test_06_erratum15_h19_mmio_intr_en_atomics_and_zero_runtime_csr_toggling(self):
         """
-        ET1031 Erratum 15 + Stage 2 Release Verification:
-          1. Every production `csrc mstatus, 8` (`0x30047073`) must be followed immediately by `fence` + 4x `nop`.
-          2. Every production `csrs mstatus, 8` (`0x30046073`) must have `fence` immediately BEFORE it AND 4x `nop` + `fence` AFTER it (`H16_FEN_ATOM`).
-          3. Zero bare `csrrci mstatus` (`rd != x0`) or production `csrc mie` (`H17_MIE_ATOM`) allowed.
-          4. Every `mret` (`0x30200073`) in `<trap_entry>` must be preceded immediately by `fence` + 4x `nop`.
+        ET1031 Erratum 15/16 + Stage 3 H19 Verification:
+          1. ZERO `csrc mstatus` / `csrrci mstatus` anywhere in production .text (excluding <labRunTimer1Case>).
+          2. ZERO `csrs mstatus, 8` (`0x30046073`) outside one-shot cold-boot <targetPreInit>/<__enable_irq>.
+          3. ZERO `csrc mie` / `csrrci mie` outside <handle_trap> and <labRunTimer1Case>.
+          4. Core driver functions linked into the ELF (e.g. `uartEnableTxInterrupt`, `thejas32_uart_poll_rx`,
+             `thejas32_interrupt_enable`, `thejas32_interrupt_disable`, `EXTIEnable`, `__atomic_fetch_add_4`)
+             must contain MMIO `0x20010` (`THEJAS32_INTR_CTRL`) access + `fence` and zero `mstatus` mutations.
+          5. Every `mret` (`0x30200073`) in `<trap_entry>` must be preceded immediately by `fence` + 4x `nop`.
         """
         objdump = find_riscv_tool("objdump")
         if not objdump:
@@ -299,62 +282,96 @@ class AriesElfInvariantsTest(unittest.TestCase):
         def is_fence(word: int) -> bool:
             return (word & 0xF00FFFFF) == 0x0000000F  # RV32I fence pred/succ
 
-        # Identify Boot Lab (<labRunTimer1Case>) and trap-handler (<handle_trap>) ranges:
-        # <labRunTimer1Case> intentionally benchmarks H15/H17 stress cases; <handle_trap> masks unexpected non-MEIE causes.
         proc = subprocess.run([objdump, "-d", ELF_PATH], capture_output=True, text=True, check=True)
-        excluded_ranges = []
-        for fn_name in ("labRunTimer1Case", "handle_trap"):
-            m_fn = re.search(rf"^([0-9a-f]+) <{fn_name}>:\n(.*?)(?=\n[0-9a-f]+ <|\Z)", proc.stdout, re.MULTILINE | re.DOTALL)
-            if m_fn:
-                fn_start = int(m_fn.group(1), 16)
-                fn_insns = re.findall(r"^\s*([0-9a-f]+):\s+[0-9a-f]{8}\s+", m_fn.group(2), re.MULTILINE)
-                if fn_insns:
-                    excluded_ranges.append((fn_name, fn_start, int(fn_insns[-1], 16) + 4))
+        fn_blocks = {}
+        for m_fn in re.finditer(r"^([0-9a-f]+) <([^>]+)>:\n(.*?)(?=\n[0-9a-f]+ <|\Z)", proc.stdout, re.MULTILINE | re.DOTALL):
+            fn_name = m_fn.group(2)
+            fn_start = int(m_fn.group(1), 16)
+            fn_insns = re.findall(r"^\s*([0-9a-f]+):\s+([0-9a-f]{8})\s+(.*)$", m_fn.group(3), re.MULTILINE)
+            if fn_insns:
+                fn_end = int(fn_insns[-1][0], 16) + 4
+                fn_blocks[fn_name] = (fn_start, fn_end, m_fn.group(3))
 
-        def in_excluded(pc: int, name_filter=None) -> bool:
-            for fn_name, s, e in excluded_ranges:
-                if (name_filter is None or fn_name == name_filter) and (s <= pc < e):
-                    return True
-            return False
+        def in_fn(pc: int, name: str) -> bool:
+            blk = fn_blocks.get(name)
+            return blk is not None and (blk[0] <= pc < blk[1])
 
-        bad_csrc = []
-        bad_csrs = []
-        forbidden_csr = []
-        csrc_count = 0
-        csrs_count = 0
+        forbidden_csrc_mstatus = []
+        unexpected_csrs_mstatus = []
+        cold_boot_csrs_sites = []
+        forbidden_mie_clr = []
 
-        for cursor in range(4, t_size - 24, 4):
+        for cursor in range(0, t_size, 4):
             pc = t_addr + cursor
-            if in_excluded(pc, "labRunTimer1Case"):
+            if in_fn(pc, "labRunTimer1Case"):
                 continue
             word = struct.unpack("<I", raw[t_off + cursor : t_off + cursor + 4])[0]
 
-            # csrrci mstatus, zimm (rd != 0)
-            if (word & 0xFFFFF07F) == 0x30007073 and (word & 0x00000F80) != 0:
-                forbidden_csr.append((hex(pc), "csrrci_mstatus_rd_nonzero", hex(word)))
-            # csrc mie, rs1 outside <handle_trap> unexpected-IRQ mask (H17_MIE_ATOM regression guard)
-            if not in_excluded(pc, "handle_trap"):
-                if (word & 0xFFF0707F) == 0x30403073 or (word & 0xFFF0707F) == 0x30407073:
-                    forbidden_csr.append((hex(pc), "csrc/csrrci_mie", hex(word)))
+            # Any csrc mstatus (0x30047073, 0x30003073) or csrrci mstatus (0x30007073) is FORBIDDEN in production .text
+            if word == 0x30047073 or (word & 0xFFF0707F) in (0x30003073, 0x30007073):
+                forbidden_csrc_mstatus.append((hex(pc), hex(word)))
 
-            if word == 0x30047073:  # csrc mstatus, 8
-                csrc_count += 1
-                after = struct.unpack("<5I", raw[t_off + cursor + 4 : t_off + cursor + 24])
-                if not (is_fence(after[0]) and after[1:] == (0x00000013,) * 4):
-                    bad_csrc.append((hex(pc), [hex(w) for w in after]))
+            # At most one guarded cold-boot csrs mstatus, 8 (0x30046073) inside <main>/<targetPreInit>/<__enable_irq>
+            if word == 0x30046073:
+                if not (in_fn(pc, "targetPreInit") or in_fn(pc, "__enable_irq") or in_fn(pc, "main")):
+                    unexpected_csrs_mstatus.append((hex(pc), hex(word)))
+                else:
+                    # Verify a preceding `csrr rd, mstatus` (0x30002073 masked) guard exists within 28 bytes
+                    win_start = max(0, cursor - 28)
+                    pre_words = [
+                        struct.unpack("<I", raw[t_off + p : t_off + p + 4])[0]
+                        for p in range(win_start, cursor, 4)
+                    ]
+                    if not any((w & 0xFFF0707F) == 0x30002073 for w in pre_words):
+                        unexpected_csrs_mstatus.append((hex(pc), "unguarded_csrs_mstatus"))
+                    else:
+                        cold_boot_csrs_sites.append(hex(pc))
 
-            if word == 0x30046073:  # csrs mstatus, 8
-                csrs_count += 1
-                prev_w = struct.unpack("<I", raw[t_off + cursor - 4 : t_off + cursor])[0]
-                after = struct.unpack("<5I", raw[t_off + cursor + 4 : t_off + cursor + 24])
-                if not (is_fence(prev_w) and after[:4] == (0x00000013,) * 4 and is_fence(after[4])):
-                    bad_csrs.append((hex(pc), hex(prev_w), [hex(w) for w in after]))
+            # csrc/csrrci mie outside <handle_trap> is FORBIDDEN
+            if not in_fn(pc, "handle_trap"):
+                if (word & 0xFFF0707F) in (0x30403073, 0x30407073):
+                    forbidden_mie_clr.append((hex(pc), hex(word)))
 
-        self.assertEqual(forbidden_csr, [], f"Forbidden CSR atomic patterns detected in production code: {forbidden_csr[:3]}")
-        self.assertGreater(csrc_count, 5, "Expected compiled csrc mstatus, 8 sites in firmware ELF")
-        self.assertGreater(csrs_count, 5, "Expected compiled csrs mstatus, 8 sites in firmware ELF")
-        self.assertEqual(bad_csrc, [], f"Missing `fence; 4x nop` after `csrc mstatus, 8` (Erratum 15): {bad_csrc[:3]}")
-        self.assertEqual(bad_csrs, [], f"Missing `fence` before or `4x nop; fence` after `csrs mstatus, 8`: {bad_csrs[:3]}")
+        self.assertEqual(
+            forbidden_csrc_mstatus,
+            [],
+            f"ET1031 Erratum 15/16: Found forbidden `csrc/csrrci mstatus` in production .text ({len(forbidden_csrc_mstatus)} total): {forbidden_csrc_mstatus[:5]}",
+        )
+        self.assertEqual(
+            unexpected_csrs_mstatus,
+            [],
+            f"ET1031 Erratum 15/16: Found unguarded/runtime `csrs mstatus, 8` ({len(unexpected_csrs_mstatus)} total): {unexpected_csrs_mstatus[:5]}",
+        )
+        self.assertLessEqual(
+            len(cold_boot_csrs_sites),
+            1,
+            f"Expected at most 1 cold-boot `csrs mstatus, 8` arm site, found {cold_boot_csrs_sites}",
+        )
+        self.assertEqual(
+            forbidden_mie_clr,
+            [],
+            f"ET1031 Erratum 15: Found forbidden `csrc/csrrci mie` outside <handle_trap>: {forbidden_mie_clr[:5]}",
+        )
+
+        # Verify critical atomic/driver symbols actually use MMIO INTR_EN (0x20010 page) + fence and 0 mstatus CSR ops
+        checked_prefixes = (
+            "thejas32_interrupt_update_bit",
+            "uartEnableTxInterrupt",
+            "thejas32_uart_poll_rx",
+            "thejas32_interrupt_enable",
+            "EXTIEnable",
+            "__atomic_fetch_add_4",
+        )
+        present = [
+            name for name in fn_blocks
+            if any(name == p or name.startswith(p + ".") for p in checked_prefixes)
+        ]
+        self.assertGreaterEqual(len(present), 2, f"Expected core ARIES interrupt/atomic symbols in ELF, got {present}")
+        for fn_name in present:
+            asm_body = fn_blocks[fn_name][2]
+            self.assertNotIn("mstatus", asm_body, f"<{fn_name}> still touches CSR mstatus instead of H19 MMIO INTR_EN!")
+            self.assertIn("0x20010", asm_body, f"<{fn_name}> missing MMIO THEJAS32_INTR_CTRL base (0x20010000) for H19 masking!")
+            self.assertIn("fence", asm_body, f"<{fn_name}> missing `fence` serialization around H19 INTR_EN write!")
 
         # Every mret instruction inside <trap_entry> must be immediately preceded by `fence; 4x nop`
         m_trap = re.search(r"^[0-9a-f]+ <trap_entry>:\n(.*?)(?=\n[0-9a-f]+ <|\Z)", proc.stdout, re.MULTILINE | re.DOTALL)

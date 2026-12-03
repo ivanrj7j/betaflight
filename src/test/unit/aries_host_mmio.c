@@ -6,6 +6,7 @@
 #include "aries_host_mmio.h"
 
 thejas32_intr_ctrl_t thejas32_host_intr_ctrl;
+thejas32_intr_lock_state_t thejas32_intr_state;
 thejas32_uart_reg_t  thejas32_host_uart[3];
 thejas32_timer_reg_t thejas32_host_timer[3];
 thejas32_spi_reg_t   thejas32_host_spi[4];
@@ -23,6 +24,7 @@ uint32_t thejas32_host_reset_count;
 void thejas32_host_reset_all(void)
 {
     memset(&thejas32_host_intr_ctrl, 0, sizeof(thejas32_host_intr_ctrl));
+    memset(&thejas32_intr_state, 0, sizeof(thejas32_intr_state));
     memset(thejas32_host_uart, 0, sizeof(thejas32_host_uart));
     memset(thejas32_host_timer, 0, sizeof(thejas32_host_timer));
     memset(thejas32_host_spi, 0, sizeof(thejas32_host_spi));

@@ -233,16 +233,22 @@ TEST_F(AriesBusGpioTrapEdgeTest, Edge07_AtomicBlockNestingAndEarlyReturn_Preserv
     }
     EXPECT_EQ(atomic_BASEPRI, 0U);
 
-    // Part B: THEJAS32 CSR mstatus.MIE nested critical sections preserve outer MIE = 0
-    thejas32_host_mstatus = 0x8U; // Outer MIE = 1
+    // Part B: H19 MMIO INTR_EN nested critical sections keep INTR_EN == 0 until outermost exit & never touch mstatus.MIE
+    const uint32_t activePeers = (1UL << THEJAS32_IRQ_UART0) | (1UL << THEJAS32_IRQ_TIMER0);
+    THEJAS32_INTR_CTRL.INTR_EN = activePeers;
+    thejas32_host_mstatus = 0x8U; // Outer MIE = 1 remains untouched by H19
     uint32_t outer = thejas32_atomic_enter();
-    EXPECT_EQ(thejas32_host_mstatus & 0x8U, 0U);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
+    EXPECT_EQ(thejas32_host_mstatus, 0x8U);
     uint32_t inner = thejas32_atomic_enter();
-    EXPECT_EQ(thejas32_host_mstatus & 0x8U, 0U);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
+    EXPECT_EQ(thejas32_host_mstatus, 0x8U);
     thejas32_atomic_exit(inner);
-    EXPECT_EQ(thejas32_host_mstatus & 0x8U, 0U); // Inner exit MUST KEEP MIE = 0!
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U); // Inner exit MUST KEEP INTR_EN = 0!
+    EXPECT_EQ(thejas32_host_mstatus, 0x8U);
     thejas32_atomic_exit(outer);
-    EXPECT_EQ(thejas32_host_mstatus & 0x8U, 0x8U);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, activePeers);
+    EXPECT_EQ(thejas32_host_mstatus, 0x8U);
 }
 
 // =============================================================================
@@ -344,8 +350,11 @@ TEST_F(AriesBusGpioTrapEdgeTest, Edge12_MissingGyroDetect_ReturnsMpuNoneAndFailu
     thejas32_host_mstatus = 0x8U;
     failureMode(FAILURE_GYRO_INIT_FAILED);
     EXPECT_EQ(THEJAS32_TIMER(1).Control, 0U);
-    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN & (1UL << THEJAS32_IRQ_TIMER1), 0U);
-    EXPECT_EQ(thejas32_host_mstatus & 0x8U, 0U);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
+    EXPECT_EQ(thejas32_host_mstatus, 0x8U);
+    const uint32_t tok = thejas32_atomic_enter();
+    thejas32_atomic_exit(tok);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
 }
 
 // =============================================================================

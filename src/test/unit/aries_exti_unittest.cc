@@ -890,3 +890,62 @@ TEST_F(AriesExtiTest, Test_EXTI_DormantBeforeEnableIgnoresIrq10AndDisableStopsSu
     // Real-world flight consequence:
     // Early DRDY toggles before gyro calibration finishes must not invoke uninitialized sensor callbacks.
 }
+
+// =============================================================================
+// E7 (TDD RED / H19): EXTIEnable & EXTIDisable Inside Outer Atomic Block
+// =============================================================================
+TEST_F(AriesExtiTest, Test_H19_ExtiEnableDisableInsideOuterAtomicBlock_StaysMaskedUntilOuterExit)
+{
+    // Arrange: UART0 & TIMER0 live, mstatus=0x1888, PA0/PA20 configured
+    thejas32_host_reset_all();
+    IOInitGlobal();
+    EXTIInit();
+
+    const uint32_t baseline = (1UL << THEJAS32_IRQ_UART0) | (1UL << THEJAS32_IRQ_TIMER0);
+    THEJAS32_INTR_CTRL.INTR_EN = baseline;
+    thejas32_host_mstatus = 0x00001888U;
+
+    IO_t pa0 = IOGetByTag((uint8_t)(64U + 0U));
+    IO_t pa20 = IOGetByTag((uint8_t)(64U + 20U));
+    ASSERT_NE(pa0, nullptr);
+    ASSERT_NE(pa20, nullptr);
+    extiCallbackRec_t rec0, rec20;
+    EXTIHandlerInit(&rec0, [](extiCallbackRec_t *) { callback_invocation_log.push_back(0); });
+    EXTIHandlerInit(&rec20, [](extiCallbackRec_t *) { callback_invocation_log.push_back(20); });
+    EXTIConfig(pa0, &rec0, 0, IOCFG_IPD, BETAFLIGHT_EXTI_TRIGGER_RISING);
+    EXTIConfig(pa20, &rec20, 0, IOCFG_IPD, BETAFLIGHT_EXTI_TRIGGER_RISING);
+
+    // Act 1: Enable PA0 and PA20 INSIDE an outer atomic lock
+    const uint32_t outer1 = thejas32_atomic_enter();
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U)
+        << "H19: Outer atomic enter must mask INTR_EN to 0U!";
+    EXPECT_EQ(thejas32_host_mstatus, 0x00001888U)
+        << "H19: Atomic enter must NOT mutate CSR mstatus.MIE!";
+
+    EXTIEnable(pa0);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U)
+        << "EXTIEnable() inside outer atomic lock unmasked GPIO0 prematurely!";
+
+    EXTIEnable(pa20);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U)
+        << "EXTIEnable() inside outer atomic lock unmasked GPIO1 prematurely!";
+
+    thejas32_atomic_exit(outer1);
+
+    // Assert 1: Upon outer exit, BOTH GPIO0 and GPIO1 must be enabled alongside peers
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, baseline | (1UL << THEJAS32_IRQ_GPIO0) | (1UL << THEJAS32_IRQ_GPIO1))
+        << "Outer atomic exit clobbered EXTIEnable() bits with stale pre-enable snapshot!";
+    EXPECT_EQ(thejas32_host_mstatus, 0x00001888U);
+
+    // Act 2: Disable PA0 INSIDE an outer atomic lock
+    const uint32_t outer2 = thejas32_atomic_enter();
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
+    EXTIDisable(pa0);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
+    thejas32_atomic_exit(outer2);
+
+    // Assert 2: GPIO0 stays disabled (not resurrected by outer2 exit) while GPIO1 + baseline survive
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, baseline | (1UL << THEJAS32_IRQ_GPIO1))
+        << "Outer atomic exit resurrected disabled GPIO0 bit!";
+    EXPECT_EQ(thejas32_host_mstatus, 0x00001888U);
+}

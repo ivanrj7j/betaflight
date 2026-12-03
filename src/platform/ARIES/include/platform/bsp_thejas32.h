@@ -74,6 +74,17 @@ void thejas32_interrupt_register(uint8_t irq_number, thejas32_irq_handler_t hand
 void thejas32_interrupt_enable(uint8_t irq_number);
 void thejas32_interrupt_disable(uint8_t irq_number);
 
+/* Re-entrant MMIO INTR_EN critical-section state (H19_INTR_AT, Erratum 15/16) */
+typedef struct {
+    volatile uint32_t lock_depth;
+    volatile uint32_t saved_en;
+    volatile uint32_t mirror_en;
+    volatile uint32_t seq;
+    volatile uint8_t  global_disabled;
+} thejas32_intr_lock_state_t;
+
+extern thejas32_intr_lock_state_t thejas32_intr_state;
+
 // -----------------------------------------------------------------------------
 // UART Registers (16550 compatible, Base: 0x10000100 + (0x100 * n))
 // -----------------------------------------------------------------------------

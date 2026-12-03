@@ -442,7 +442,7 @@ TEST_F(AriesMspCliFullProtocolTest, Test_RealMspSerial_RebootCharObeys100msQuiet
     mspSerialProcess(MSP_EVALUATE_NON_MSP_DATA, mspFcProcessCommand, mspFcProcessReply);
     // After 100 ms guard, MSP_PENDING_BOOTLOADER_ROM calls systemResetToBootloader(BOOTLOADER_REQUEST_ROM)
     EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
-    EXPECT_EQ(thejas32_host_mstatus & 0x8U, 0U);
+    EXPECT_EQ(thejas32_host_mstatus, 0x8U);
 }
 
 } // namespace

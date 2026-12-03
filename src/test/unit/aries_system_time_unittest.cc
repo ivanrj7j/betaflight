@@ -548,11 +548,11 @@ TEST(AriesSystemTimeTest, Test_RealSystemC_TimebaseTrapDispatchAndReset) {
     EXPECT_EQ(handle_trap(2U, 0x00202100U, nullptr), 0x00202104U);
     EXPECT_EQ(thejas32_host_panic_count, 1U);
 
-    // 4. systemReset zeroes INTR_EN and clears MIE before jumping
+    // 4. systemReset zeroes INTR_EN (and preserves mstatus without csrc) before jumping
     thejas32_host_mstatus = 0x8U;
     systemReset();
     EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
-    EXPECT_EQ(thejas32_host_mstatus & 0x8U, 0U);
+    EXPECT_EQ(thejas32_host_mstatus, 0x8U);
     EXPECT_EQ(thejas32_host_reset_count, 1U);
 
     // 5. targetPreInit globally enables machine external interrupts (MEIE + MIE)
@@ -684,9 +684,9 @@ TEST(AriesSystemTimeTest, Test_BootloaderReset_RomRequestDoesNotReuseFirmwareRes
     // Act: BOOTLOADER_REQUEST_ROM (0)
     systemResetToBootloader(0U);
 
-    // Assert: Must disable all IRQs + MIE, AND must NOT silently invoke firmware reset (0x00202000)
+    // Assert: Must disable all IRQs via INTR_EN=0 without csrc mstatus, AND must NOT invoke 0x00202000 reset
     EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
-    EXPECT_EQ(thejas32_host_mstatus & 0x8U, 0U);
+    EXPECT_EQ(thejas32_host_mstatus, 0x8U);
     EXPECT_EQ(thejas32_host_reset_count, 0U)
         << "BOOTLOADER_REQUEST_ROM must not masquerade as a 0x00202000 firmware soft reset!";
 
@@ -706,9 +706,9 @@ TEST(AriesSystemTimeTest, Test_BootloaderReset_FlashRequestShutsDownInterruptsAn
     // Act: BOOTLOADER_REQUEST_FLASH (1)
     systemResetToBootloader(1U);
 
-    // Assert: All interrupts disabled and firmware soft-reset executed cleanly
+    // Assert: All interrupts disabled via INTR_EN=0 and firmware soft-reset executed cleanly
     EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
-    EXPECT_EQ(thejas32_host_mstatus & 0x8U, 0U);
+    EXPECT_EQ(thejas32_host_mstatus, 0x8U);
     EXPECT_EQ(thejas32_host_reset_count, 1U);
 
     // Real-world flight consequence:

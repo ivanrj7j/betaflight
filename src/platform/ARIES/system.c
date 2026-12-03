@@ -308,6 +308,10 @@ static void handle_trap_panic(uint32_t mcause, uint32_t mepc, uint32_t *sp)
 // Peripheral interrupt registration table (32 entries for THEJAS32)
 static thejas32_irq_handler_t interrupt_table[32];
 
+#ifndef UNIT_TEST
+thejas32_intr_lock_state_t thejas32_intr_state;
+#endif
+
 void thejas32_interrupt_register(uint8_t irq_number, thejas32_irq_handler_t handler)
 {
     if (irq_number < 32) {
@@ -315,30 +319,36 @@ void thejas32_interrupt_register(uint8_t irq_number, thejas32_irq_handler_t hand
     }
 }
 
-void thejas32_interrupt_enable(uint8_t irq_number)
+static void thejas32_interrupt_update_bit(uint8_t irq_number, bool enable)
 {
     if (irq_number < 32U) {
+        const uint32_t bit = (1UL << irq_number);
         uint32_t prev = thejas32_atomic_enter();
-        THEJAS32_INTR_CTRL.INTR_EN |= (1UL << irq_number);
-        THEJAS32_MEMORY_FENCE();
+        if (enable) {
+            thejas32_intr_state.saved_en |= bit;
+        } else {
+            thejas32_intr_state.saved_en &= ~bit;
+        }
+        thejas32_intr_state.mirror_en = thejas32_intr_state.saved_en;
+        thejas32_intr_state.seq++;
         thejas32_atomic_exit(prev);
 #if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
-        ariesProbeNoteAtom(1U, prev, ((uint32_t)'I' << 24) | ((uint32_t)irq_number << 20) | ((uint32_t)(uintptr_t)__builtin_return_address(0) & 0xFFFFFU));
+        ariesProbeNoteAtom(enable ? 1U : 0U, prev,
+                           ((uint32_t)(enable ? 'I' : 'D') << 24) |
+                           ((uint32_t)irq_number << 20) |
+                           ((uint32_t)(uintptr_t)__builtin_return_address(0) & 0xFFFFFU));
 #endif
     }
 }
 
+void thejas32_interrupt_enable(uint8_t irq_number)
+{
+    thejas32_interrupt_update_bit(irq_number, true);
+}
+
 void thejas32_interrupt_disable(uint8_t irq_number)
 {
-    if (irq_number < 32U) {
-        uint32_t prev = thejas32_atomic_enter();
-        THEJAS32_INTR_CTRL.INTR_EN &= ~(1UL << irq_number);
-        THEJAS32_MEMORY_FENCE();
-        thejas32_atomic_exit(prev);
-#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
-        ariesProbeNoteAtom(0U, prev, ((uint32_t)'D' << 24) | ((uint32_t)irq_number << 20) | ((uint32_t)(uintptr_t)__builtin_return_address(0) & 0xFFFFFU));
-#endif
-    }
+    thejas32_interrupt_update_bit(irq_number, false);
 }
 
 /*
@@ -384,10 +394,10 @@ uint32_t handle_trap(uint32_t mcause, uint32_t mepc, uint32_t *sp)
                 if (i < 32 && interrupt_table[i]) {
                     interrupt_table[i]();
                 } else {
-                    // Finding 2: Defensively mask spurious/unhandled interrupt in INTR_EN
-                    // to prevent an immediate infinite re-trap upon mret.
+                    // Finding 2: Defensively mask spurious/unhandled interrupt cleanly via synchronized helper
+                    // so peer ISRs using atomics cannot resurrect the masked bit upon atomic exit.
                     if (i < 32) {
-                        THEJAS32_INTR_CTRL.INTR_EN &= ~(1UL << i);
+                        thejas32_interrupt_disable((uint8_t)i);
                     }
                 }
                 status &= ~(1UL << i);
@@ -460,6 +470,9 @@ static void thejas32_disarm_peripherals_for_reset(void)
 
     // Disable all peripheral interrupt lines in THEJAS32 interrupt controller
     // so no stale interrupt fires across soft reboot or flasher re-entry.
+    thejas32_intr_state.saved_en = 0U;
+    thejas32_intr_state.mirror_en = 0U;
+    thejas32_intr_state.seq++;
     THEJAS32_INTR_CTRL.INTR_EN = 0U;
     THEJAS32_MEMORY_FENCE();
 }
