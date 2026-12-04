@@ -123,12 +123,6 @@
 
 #include "tasks.h"
 
-// [HARDWARE-DEBUG-PROBE: DBG-01]
-#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
-#include "platform/aries_probe.h"
-#endif
-// [/HARDWARE-DEBUG-PROBE: DBG-01]
-
 // taskUpdateRxMain() has occasional peaks in execution time so normal moving average duration estimation doesn't work
 // Decay the estimated max task duration by 1/(1 << RX_TASK_DECAY_SHIFT) on every invocation
 #define RX_TASK_DECAY_SHIFT 6
@@ -149,27 +143,15 @@ static void taskMain(timeUs_t currentTimeUs)
 
 #if defined(USE_UART_POLLED_DRAIN)
     // Drain non-FIFO UART TX at 1 kHz (>= 1 KB/s) without arming flaky DW_apb_uart ETBEI
-#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
-    ariesProbeBreadcrumb('T', (uint32_t)currentTimeUs);
-#endif
     uartPollTx();
 #endif
 
 #ifdef USE_MOTOR
     // Keep disarmed motor test outputs active when no gyro is detected (TASK_PID is disabled).
     if (!sensors(SENSOR_GYRO)) {
-#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
-        ariesProbeBreadcrumb('M', (uint32_t)currentTimeUs);
-#endif
         writeDisarmedMotors();
     }
 #endif
-
-// [HARDWARE-DEBUG-PROBE: DBG-01]
-#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
-    ariesProbeTickMain();
-#endif
-// [/HARDWARE-DEBUG-PROBE: DBG-01]
 }
 
 static void taskHandleSerial(timeUs_t currentTimeUs)
@@ -184,11 +166,6 @@ static void taskHandleSerial(timeUs_t currentTimeUs)
 
     UNUSED(currentTimeUs);
 
-#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
-    ariesProbeBreadcrumb('H', (uint32_t)currentTimeUs);
-    ariesProbeCheckMieInline('H', __builtin_return_address(0));
-#endif
-
 #if defined(USE_VCP)
     DEBUG_SET(DEBUG_USB, 0, usbCableIsInserted());  //!< USB Cable Inserted
     DEBUG_SET(DEBUG_USB, 1, usbVcpIsConnected());   //!< USB VCP Connected
@@ -201,15 +178,8 @@ static void taskHandleSerial(timeUs_t currentTimeUs)
     bool evaluateMspData = ARMING_FLAG(ARMED) ? MSP_SKIP_NON_MSP_DATA : MSP_EVALUATE_NON_MSP_DATA;
     mspSerialProcess(evaluateMspData, mspFcProcessCommand, mspFcProcessReply);
 
-#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
-    ariesProbeCheckMieInline('h', __builtin_return_address(0));
-#endif
-
 #if defined(USE_UART_POLLED_DRAIN)
     uartPollTx();
-#endif
-#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
-    ariesProbeBreadcrumb('h', (uint32_t)currentTimeUs);
 #endif
 }
 

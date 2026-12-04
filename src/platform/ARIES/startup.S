@@ -145,13 +145,6 @@ trap_entry:
     /* Calculate and save original pre-trap stack pointer (x2) into frame[2] */
     addi t0, sp, 128
     SREG t0,  2*REGBYTES(sp)
-#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0)
-    /* [HARDWARE-DEBUG-PROBE: DBG-05] Count hardware vector entries into trap_entry */
-    la   t0, probeTrapEnterCnt
-    lw   t1, 0(t0)
-    addi t1, t1, 1
-    sw   t1, 0(t0)
-#endif
     SREG x7,  7*REGBYTES(sp)
     SREG x8,  8*REGBYTES(sp)
     SREG x9,  9*REGBYTES(sp)
@@ -188,40 +181,6 @@ trap_entry:
     /* Pass to C handler: handle_trap(mcause, mepc, sp) */
     jal handle_trap
 
-#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0)
-    /* [HARDWARE-DEBUG-PROBE: DBG-05] probeTrapMode bits:
-     *   bit 0 = 1 -> skip csrs mstatus, 0x1800 (matches VEGA SDK INTERRUPT_Handler_0)
-     *   bit 1 = 1 -> run fence + 4x nop immediately before mret
-     *   bit 2 = 1 -> skip csrw mepc, a0 on interrupts (mcause < 0, matches INTERRUPT_Handler_0)
-     *   bit 3 = 1 -> Erratum 14: repair mstatus.MPIE (0x80) if ET1031 latched MPIE=0 on async IRQ
-     */
-    bgez s1, .L_probe_write_mepc
-    la   t0, probeTrapMode
-    lbu  t0, 0(t0)
-    andi t1, t0, 4
-    bnez t1, .L_probe_skip_mepc
-.L_probe_write_mepc:
-    csrw mepc, a0
-.L_probe_skip_mepc:
-    la   t0, probeTrapMode
-    lbu  t0, 0(t0)
-    andi t1, t0, 8
-    beqz t1, .L_probe_check_mpp
-    bgez s1, .L_probe_check_mpp
-    csrr t1, mstatus
-    andi t1, t1, 0x80
-    bnez t1, .L_probe_check_mpp
-    li   t1, 0x1880
-    csrs mstatus, t1
-.L_probe_check_mpp:
-    andi t1, t0, 1
-    bnez t1, 1f
-    li   t1, 0x1800
-    csrs mstatus, t1
-1:
-    andi t0, t0, 2
-    bnez t0, .L_probe_restore_fence
-#else
     bgez s1, .L_rel_write_mepc
     /* Erratum 14: Async IRQs (mcause < 0) skip csrw mepc, a0 (H5_DIV_ATOM safe), but repair
      * mstatus.MPIE (bit 7 = 0x80) if ET1031 latched MPIE=0 on mret/IRQ overlap before restoring GPRs.
@@ -237,7 +196,6 @@ trap_entry:
     li   t0, 0x1800
     csrs mstatus, t0
 .L_rel_restore:
-#endif
 
     /* Restore context */
     LREG x1,  1*REGBYTES(sp)
@@ -281,48 +239,6 @@ trap_entry:
     nop
     mret
     nop
-
-#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0)
-.L_probe_restore_fence:
-    LREG x1,  1*REGBYTES(sp)
-    LREG x3,  3*REGBYTES(sp)
-    LREG x4,  4*REGBYTES(sp)
-    LREG x5,  5*REGBYTES(sp)
-    LREG x6,  6*REGBYTES(sp)
-    LREG x7,  7*REGBYTES(sp)
-    LREG x8,  8*REGBYTES(sp)
-    LREG x9,  9*REGBYTES(sp)
-    LREG x10, 10*REGBYTES(sp)
-    LREG x11, 11*REGBYTES(sp)
-    LREG x12, 12*REGBYTES(sp)
-    LREG x13, 13*REGBYTES(sp)
-    LREG x14, 14*REGBYTES(sp)
-    LREG x15, 15*REGBYTES(sp)
-    LREG x16, 16*REGBYTES(sp)
-    LREG x17, 17*REGBYTES(sp)
-    LREG x18, 18*REGBYTES(sp)
-    LREG x19, 19*REGBYTES(sp)
-    LREG x20, 20*REGBYTES(sp)
-    LREG x21, 21*REGBYTES(sp)
-    LREG x22, 22*REGBYTES(sp)
-    LREG x23, 23*REGBYTES(sp)
-    LREG x24, 24*REGBYTES(sp)
-    LREG x25, 25*REGBYTES(sp)
-    LREG x26, 26*REGBYTES(sp)
-    LREG x27, 27*REGBYTES(sp)
-    LREG x28, 28*REGBYTES(sp)
-    LREG x29, 29*REGBYTES(sp)
-    LREG x30, 30*REGBYTES(sp)
-    LREG x31, 31*REGBYTES(sp)
-    addi sp, sp, 128
-    fence
-    nop
-    nop
-    nop
-    nop
-    mret
-    nop
-#endif
 
     .size trap_entry, . - trap_entry
     /* Align end of startup object to 8 bytes with 32-bit NOPs so ld never inserts 0x0000 padding before main() */

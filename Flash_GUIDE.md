@@ -61,7 +61,7 @@ The bridge script needs **Python 3** and one small library called **`pyserial`**
 
 ## Step 4: Run the Python Bridge Script
 
-The browser cannot talk directly to the ARIES `COM` port reliably without the helper script [`com9_betaflight_proxy.py`](tempfiles/com9_betaflight_proxy.py) (also in [`scripts/com9_betaflight_proxy.py`](scripts/com9_betaflight_proxy.py)). This script bridges your board to the Betaflight website and records a log file automatically.
+The browser cannot talk directly to the ARIES `COM` port reliably without the helper script [`com9_betaflight_proxy.py`](scripts/com9_betaflight_proxy.py). This script bridges your board to the Betaflight website and records a log file automatically.
 
 1. Open Command Prompt in the folder where `com9_betaflight_proxy.py` is saved (for example, `cd` to that folder or type `cmd` in File Explorer's address bar).
 2. Run the script with your port:
