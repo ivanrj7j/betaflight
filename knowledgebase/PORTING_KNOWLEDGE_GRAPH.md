@@ -2,6 +2,8 @@
 
 This document synthesizes findings across all 25 hardware inspection logs, **14 retrospective logs from the previous porting attempt**, and **17 deep codebase evaluation nodes** into a unified, component-by-component architectural blueprint for porting Betaflight to the **ARIES v3.0** board powered by the **THEJAS32 SoC (VEGA ET1031 RISC-V RV32IM)**.
 
+> **Current Project Status (`2026-12-04`):** **Phases 01–20 COMPLETE** (`rebuild-after`). Currently in **Post-Beta Hardware Bringup & Debugging** on physical silicon — **motors verified on hardware; next target: GNSS**.
+
 It directly rectifies the historical planning and practical implementation mistakes documented in:
 * [PLANNING_MISTAKES_ANALYSIS.md](PLANNING_MISTAKES_ANALYSIS.md)
 * [HISTORICAL_PLANNING_MISTAKES_GRAPH.md](HISTORICAL_PLANNING_MISTAKES_GRAPH.md)

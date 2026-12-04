@@ -26,17 +26,14 @@ This skill provides the mandatory onboarding protocol and orientation runbook fo
 
 The repository has two distinct branches:
 * **`master`:** Historical failed codebase containing pre-silicon simulation fallacies (assumed 2 MB external XIP flash, 770 KB bloat, empty `BASEPRI` stubs, RVC instruction traps masked by Renode). **DO NOT TOUCH.**
-* **`rebuild`:** Active, verified working codebase designed for physical silicon reality ($< 248\text{ KB}$ SRAM execution, `0x00202000` base, 0 RVC instructions, `#define CONFIG_IN_RAM`, Timer 1 non-blocking PWM).
+* **`rebuild` / `rebuild-after`:** Active, verified working codebase designed for physical silicon reality ($< 248\text{ KB}$ SRAM execution, `0x00202000` base, 0 RVC instructions, `#define CONFIG_IN_RAM`, Timer 1 non-blocking PWM). **Phases 01–20 are complete; current work is Post-Beta Hardware Bringup on `rebuild-after` (motors verified on hardware; next target: GNSS).**
 
 ### Onboarding Step 1: Verify Active Branch
 Run:
 ```bash
 git branch --show-current
 ```
-* If the output is not `rebuild`, immediately switch:
-  ```bash
-  git checkout rebuild
-  ```
+* Confirm the output is `rebuild-after` (current post-beta bringup branch) or `rebuild`. Never work on `master`.
 
 ---
 
@@ -77,7 +74,7 @@ Every agent must memorize and respect these physical hardware constraints:
 
 When joining a session or starting a new task, follow this exact procedure:
 
-1. **Verify Git Branch:** Ensure `git branch --show-current` reports `rebuild`.
+1. **Verify Git Branch & Milestone:** Ensure `git branch --show-current` reports `rebuild-after` (or `rebuild`). Note that **Phases 01–20 are complete** and the project is in **Post-Beta Hardware Bringup** (motors verified; next target: **GNSS**).
 2. **Review Knowledge Base Index & Gaps:** Open [`knowledgebase/INDEX.md`](../../../knowledgebase/INDEX.md), [`PORTING_KNOWLEDGE_GRAPH.md`](../../../knowledgebase/PORTING_KNOWLEDGE_GRAPH.md), and check [`CRITICAL_KNOWLEDGE_GAPS_AND_ASSUMPTIONS.md`](../../../knowledgebase/CRITICAL_KNOWLEDGE_GAPS_AND_ASSUMPTIONS.md) to avoid making assumptions on pending hardware confirmations.
 3. **Check Target Drivers:** Inspect files in `src/platform/ARIES/` and corresponding evaluation notes in [`knowledgebase/codebase_evaluations/`](../../../knowledgebase/codebase_evaluations).
 4. **Consult Before Modifying:** If tasked with altering any peripheral, driver, or build setting, use the `knowledge-search` skill first. When investigating an unexplained hardware failure or handshake/serial timeout, activate the [`hardware-debug`](../hardware-debug/SKILL.md) skill first to prove the root cause on silicon before writing permanent TDD tests and fixes.
