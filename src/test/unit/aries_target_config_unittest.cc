@@ -288,6 +288,31 @@ static bool tcfg_read_repo_file(const char *relPath, char *buf, size_t bufSize)
     return false;
 }
 
+static bool tcfg_read_repo_text(const char *relPath, std::string *out)
+{
+    static const char *const prefixes[] = { "../../", "../", "./", "../../../" };
+    for (size_t i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]); i++) {
+        char path[512];
+        snprintf(path, sizeof(path), "%s%s", prefixes[i], relPath);
+        FILE *f = fopen(path, "rb");
+        if (f) {
+            if (fseek(f, 0, SEEK_END) == 0) {
+                long sz = ftell(f);
+                rewind(f);
+                if (sz > 0) {
+                    out->assign((size_t)sz, '\0');
+                    const size_t n = fread(&(*out)[0], 1, (size_t)sz, f);
+                    out->resize(n);
+                    fclose(f);
+                    return n > 0U;
+                }
+            }
+            fclose(f);
+        }
+    }
+    return false;
+}
+
 static bool tcfg_repo_file_exists(const char *relPath)
 {
     static const char *const prefixes[] = { "../../", "../", "./", "../../../" };
@@ -353,21 +378,75 @@ TEST_F(AriesTargetConfigTest, Test_TargetFlags_NoDeadPwmGateMacroOrUnusedTimerDe
     // Dead gating macros and stale header notes create misleading assumptions about ESC timing.
 }
 
-// F6: bootstrap_diag.c free of stale 16-byte TX FIFO text, mismatched THEJAS_LOG claim & fake GPIO ISR
-TEST_F(AriesTargetConfigTest, Test_BootstrapDiag_NoStale16ByteFifoTextOrMockedGpioIsrOrLogMismatch)
+// F6 (Audit 2): Clean post-debug repo — no standalone probe/diag files, no hooks in 10 active files,
+// retained timer_def.h & writeDisarmedMotors(), ARIES_DEV_LOGGING ?= 0, no tracked .pyc, valid Flash_GUIDE.md link
+TEST_F(AriesTargetConfigTest, Test_Audit2Cleanup_NoTemporaryProbeFilesHooksBytecodeOrStaleGuideLinks)
 {
-    static char diagBuf[65536];
-    ASSERT_TRUE(tcfg_read_repo_file("src/platform/ARIES/bootstrap_diag.c", diagBuf, sizeof(diagBuf)));
+    // 1. Standalone temporary debug files must be deleted; required timer_def.h must remain
+    EXPECT_FALSE(tcfg_repo_file_exists("src/platform/ARIES/aries_probe.c"))
+        << "Audit 2: temporary src/platform/ARIES/aries_probe.c must be deleted!";
+    EXPECT_FALSE(tcfg_repo_file_exists("src/platform/ARIES/include/platform/aries_probe.h"))
+        << "Audit 2: temporary src/platform/ARIES/include/platform/aries_probe.h must be deleted!";
+    EXPECT_FALSE(tcfg_repo_file_exists("src/platform/ARIES/bootstrap_diag.c"))
+        << "Audit 2: orphaned src/platform/ARIES/bootstrap_diag.c must be deleted!";
+    EXPECT_TRUE(tcfg_repo_file_exists("src/platform/ARIES/timer_def.h"))
+        << "Audit 2: src/platform/ARIES/timer_def.h is required by timer.h and must be retained!";
 
-    EXPECT_EQ(strstr(diagBuf, "Clamped to 16 Bytes"), nullptr)
-        << "Stale TX FIFO 'Clamped to 16 Bytes' diagnostic text disagrees with Erratum 1 (FCR=0x00)!";
-    EXPECT_EQ(strstr(diagBuf, "THEJAS_LOG expanded to ((void)0)"), nullptr)
-        << "Diagnostic output falsely reports THEJAS_LOG as ((void)0) when logging is active!";
-    EXPECT_EQ(strstr(diagBuf, "thejas32_gpio0_isr()"), nullptr)
-        << "bootstrap_diag.c must not invoke thejas32_gpio0_isr() in software to fake HW EXTI!";
+    // 2. All 10 active files must contain zero temporary probe hooks/identifiers
+    static const char *const auditedFiles[] = {
+        "src/main/scheduler/scheduler.c",
+        "src/main/msp/msp_serial.c",
+        "src/main/fc/tasks.c",
+        "src/main/cli/cli.c",
+        "src/main/io/serial.c",
+        "src/platform/ARIES/startup.S",
+        "src/platform/ARIES/system.c",
+        "src/platform/ARIES/serial_uart_aries.c",
+        "src/platform/ARIES/pwm_motor_aries.c",
+        "src/platform/ARIES/mk/ARIES.mk",
+    };
+    static const char *const forbiddenTokens[] = {
+        "aries_probe",
+        "ARIES_PROBE_DEBUG",
+        "ariesProbe",
+        "gProbe",
+    };
+    for (size_t i = 0; i < sizeof(auditedFiles) / sizeof(auditedFiles[0]); i++) {
+        std::string content;
+        ASSERT_TRUE(tcfg_read_repo_text(auditedFiles[i], &content)) << "Failed reading " << auditedFiles[i];
+        for (size_t j = 0; j < sizeof(forbiddenTokens) / sizeof(forbiddenTokens[0]); j++) {
+            EXPECT_EQ(content.find(forbiddenTokens[j]), std::string::npos)
+                << auditedFiles[i] << " still contains forbidden Audit 2 debug token: " << forbiddenTokens[j];
+        }
+    }
 
-    // Real-world flight consequence:
-    // Misleading bench telemetry hides Erratum 1 hardware behavior and falsely signs off unverified EXTI wiring.
+    // 3. Genuine IMU-less motor bring-up feature must NOT be over-pruned
+    std::string tasksContent, mixerContent;
+    ASSERT_TRUE(tcfg_read_repo_text("src/main/fc/tasks.c", &tasksContent));
+    ASSERT_TRUE(tcfg_read_repo_text("src/main/flight/mixer.c", &mixerContent));
+    EXPECT_NE(tasksContent.find("writeDisarmedMotors()"), std::string::npos);
+    EXPECT_NE(mixerContent.find("writeDisarmedMotors"), std::string::npos);
+    EXPECT_NE(mixerContent.find("syncDisarmedMotors"), std::string::npos);
+
+    // 4. ARIES.mk production logging default must be ARIES_DEV_LOGGING ?= 0 (matching aries_cli_entry_unittest)
+    std::string mkContent;
+    ASSERT_TRUE(tcfg_read_repo_text("src/platform/ARIES/mk/ARIES.mk", &mkContent));
+    EXPECT_NE(mkContent.find("ARIES_DEV_LOGGING ?= 0"), std::string::npos)
+        << "ARIES.mk must default ARIES_DEV_LOGGING ?= 0 for production release builds!";
+    EXPECT_EQ(mkContent.find("ARIES_DEV_LOGGING ?= 1"), std::string::npos);
+
+    // 5. Repo script & .gitignore hygiene: no tracked .pyc bytecode & valid Flash_GUIDE link
+    std::string gitignoreContent, flashGuideContent;
+    ASSERT_TRUE(tcfg_read_repo_text(".gitignore", &gitignoreContent));
+    EXPECT_NE(gitignoreContent.find("__pycache__/"), std::string::npos);
+    EXPECT_NE(gitignoreContent.find("*.pyc"), std::string::npos);
+    EXPECT_FALSE(tcfg_repo_file_exists("scripts/__pycache__/com9_betaflight_proxy.cpython-310.pyc"))
+        << "Audit 2: compiled bytecode .pyc must be deleted and untracked from scripts/__pycache__/!";
+
+    ASSERT_TRUE(tcfg_read_repo_text("Flash_GUIDE.md", &flashGuideContent));
+    EXPECT_NE(flashGuideContent.find("scripts/com9_betaflight_proxy.py"), std::string::npos);
+    EXPECT_EQ(flashGuideContent.find("tempfiles/com9_betaflight_proxy.py"), std::string::npos)
+        << "Flash_GUIDE.md must not link to gitignored tempfiles/com9_betaflight_proxy.py!";
 }
 
 // F8: Production target invariants (UART_TX_BUFFER_SIZE >= 512, PERSISTENT, !USE_ADC, !USE_IMMEDIATE_CLI, LOG=0)
@@ -446,6 +525,29 @@ TEST_F(AriesTargetConfigTest, Test_TargetConfig_Led0GreenActiveLowAndLd1Polarity
 
     // Real-world flight consequence:
     // Mislabeling active-LOW RGB LD1 pins hides why leaving PA23/PA24 driven LOW turns onboard LD1 Purple.
+}
+
+// F10 (Audit 1 High-2 & Medium-3): UART_TX_BUFFER_SIZE >= 1024 B & USE_STACK_CHECK Enabled
+TEST_F(AriesTargetConfigTest, Test_TargetConfig_TxBuffer1024AndUseStackCheckEnabled) {
+    // 1. High-2: UART_TX_BUFFER_SIZE must exceed max MSP frame (MSP_PORT_OUTBUF_SIZE 512 + 9 B header = 521 B)
+    size_t configuredTxBuf = 0U;
+#ifdef UART_TX_BUFFER_SIZE
+    configuredTxBuf = (size_t)UART_TX_BUFFER_SIZE;
+#endif
+    EXPECT_GE(configuredTxBuf, 1024U)
+        << "Audit 1 High-2: UART_TX_BUFFER_SIZE=512 cannot hold a 518-521 B max MSP reply; bump to >= 1024!";
+
+    // 2. Medium-3: USE_STACK_CHECK must be enabled to monitor 8 KB stack watermark above .noinit eepromData
+    bool useStackCheck = false;
+#ifdef USE_STACK_CHECK
+    useStackCheck = true;
+#endif
+    EXPECT_TRUE(useStackCheck)
+        << "Audit 1 Medium-3: USE_STACK_CHECK must be defined in target.h to guard .stack/.noinit boundary!";
+
+    // Real-world flight consequence:
+    // Undersized 512 B UART TX rings corrupt max-length MSP frames, and unmonitored stacks give no warning
+    // before overwriting persistent .noinit EEPROM state.
 }
 
 } // namespace

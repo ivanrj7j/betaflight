@@ -38,8 +38,10 @@
 #include "unittest_macros.h"
 #include "gtest/gtest.h"
 
+#define ARIES_HOST_REAL_BASEPRI 1
 extern "C" {
 #include "../main/platform.h"
+#include "build/atomic.h"
 #include "drivers/adc.h"
 #include "drivers/io.h"
 #include "drivers/persistent.h"
@@ -529,6 +531,205 @@ TEST_F(AriesAtomicsH19Test, Test_10_SourceContracts_PlatformHAndSystemC_EnforceH
     const char *rawMaskInTrap = strstr(ht, "THEJAS32_INTR_CTRL.INTR_EN &=");
     EXPECT_FALSE(rawMaskInTrap != nullptr && rawMaskInTrap < unexp)
         << "handle_trap() raw `INTR_EN &= ~(1UL << i)` can be overwritten if a peer ISR uses atomics; call thejas32_interrupt_disable()!";
+}
+
+static int atomic_early_return_helper(bool doReturn)
+{
+    ATOMIC_BLOCK(1U) {
+        EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U)
+            << "ATOMIC_BLOCK inside helper must mask real MMIO INTR_EN == 0U";
+        if (doReturn) {
+            return 77;
+        }
+    }
+    return 0;
+}
+
+// =============================================================================
+// Test 11 (Audit 1 Critical-2): Real ATOMIC_BLOCK Inside __disable_irq() Must Not Leak lock_depth
+// =============================================================================
+TEST_F(AriesAtomicsH19Test, Test_11_RealBasepriAtomicBlock_InsideDisableIrq_DoesNotLeakLockDepthAndRestoresIntrEn) {
+    // Arrange: Arm UART0 + TIMER0 + TIMER1 and normal runtime MIE=1 CSR state
+    const uint32_t peers = (1UL << THEJAS32_IRQ_UART0) |
+                           (1UL << THEJAS32_IRQ_TIMER0) |
+                           (1UL << THEJAS32_IRQ_TIMER1);
+    THEJAS32_INTR_CTRL.INTR_EN = peers;
+    thejas32_host_mstatus = 0x00001888U;
+    thejas32_host_mie = 0x00000800U;
+
+    // Act 1: Globally disable IRQs, then enter & exit both ATOMIC_BLOCK and ATOMIC_BLOCK_NB
+    __disable_irq();
+    ASSERT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
+    ASSERT_EQ(thejas32_intr_state.global_disabled, 1U);
+    ASSERT_EQ(thejas32_intr_state.lock_depth, 0U);
+
+    // Note: Test_12 verifies standalone ATOMIC_BLOCK actually routes to platform.h instead of mock atomic_BASEPRI.
+    ATOMIC_BLOCK(NVIC_BUILD_PRIORITY(1, 0)) {
+        EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
+        EXPECT_EQ(thejas32_intr_state.lock_depth, 0U)
+            << "Audit 1 Critical-2: __set_BASEPRI_MAX inside __disable_irq() must NOT increment lock_depth!";
+        ATOMIC_BLOCK(1U) {
+            EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
+            EXPECT_EQ(thejas32_intr_state.lock_depth, 0U);
+        }
+        ATOMIC_BLOCK_NB(2U) {
+            EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
+            EXPECT_EQ(thejas32_intr_state.lock_depth, 0U);
+        }
+    }
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
+    EXPECT_EQ(thejas32_intr_state.lock_depth, 0U)
+        << "Audit 1 Critical-2: lock_depth leaked across ATOMIC_BLOCK exit inside __disable_irq()!";
+
+    // Act 2: Re-enable IRQs
+    __enable_irq();
+
+    // Assert: INTR_EN restores exact peer mask cleanly; CSRs untouched
+    EXPECT_EQ(thejas32_intr_state.global_disabled, 0U);
+    EXPECT_EQ(thejas32_intr_state.lock_depth, 0U);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, peers)
+        << "Audit 1 Critical-2: Leaked lock_depth permanently prevented __enable_irq() from restoring INTR_EN!";
+    EXPECT_EQ(thejas32_host_mstatus, 0x00001888U);
+    EXPECT_EQ(thejas32_host_mie, 0x00000800U);
+
+    // Real-world flight consequence:
+    // Any driver using ATOMIC_BLOCK (e.g. SPI bus or telemetry) while __disable_irq() is active
+    // permanently bricks UART0/Timer0/Timer1 interrupts once __enable_irq() returns.
+}
+
+// =============================================================================
+// Test 12 (Audit 1 Critical-2): Real ATOMIC_BLOCK Exercises platform.h (Not UNIT_TEST Stub)
+// =============================================================================
+TEST_F(AriesAtomicsH19Test, Test_12_RealBasepriAtomicBlock_UnlockedNestedEarlyReturnAndDisableComposition) {
+    // Arrange
+    const uint32_t peers = (1UL << THEJAS32_IRQ_UART0) |
+                           (1UL << THEJAS32_IRQ_TIMER0) |
+                           (1UL << THEJAS32_IRQ_SPI0);
+    THEJAS32_INTR_CTRL.INTR_EN = peers;
+    thejas32_host_mstatus = 0x00001888U;
+    thejas32_host_mie = 0x00000800U;
+
+    // Act: Enter real ATOMIC_BLOCK -> nested ATOMIC_BLOCK -> early return -> inner enter/exit -> inner __disable_irq/__enable_irq
+    ATOMIC_BLOCK(NVIC_BUILD_PRIORITY(0, 1)) {
+        EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U)
+            << "Audit 1 Critical-2: ATOMIC_BLOCK() is masked by UNIT_TEST atomic_BASEPRI instead of testing real platform.h!";
+        EXPECT_EQ(thejas32_intr_state.lock_depth, 1U);
+
+        EXPECT_EQ(atomic_early_return_helper(true), 77);
+        EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
+        EXPECT_EQ(thejas32_intr_state.lock_depth, 1U);
+
+        const uint32_t tok = thejas32_atomic_enter();
+        EXPECT_EQ(thejas32_intr_state.lock_depth, 2U);
+        thejas32_atomic_exit(tok);
+        EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
+        EXPECT_EQ(thejas32_intr_state.lock_depth, 1U);
+
+        __disable_irq();
+        __enable_irq();
+        EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U)
+            << "__enable_irq() inside an active ATOMIC_BLOCK must keep INTR_EN == 0U until outer ATOMIC_BLOCK exits!";
+    }
+
+    // Assert: Outermost ATOMIC_BLOCK exit cleanly restores INTR_EN and clears lock_depth
+    EXPECT_EQ(thejas32_intr_state.lock_depth, 0U);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, peers);
+    EXPECT_EQ(thejas32_host_mstatus, 0x00001888U);
+
+    // Also verify ATOMIC_BLOCK(0U) is a safe no-op when unlocked
+    ATOMIC_BLOCK(0U) {
+        EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, peers);
+        EXPECT_EQ(thejas32_intr_state.lock_depth, 0U);
+    }
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, peers);
+
+    // Real-world flight consequence:
+    // Stubbing BASEPRI under UNIT_TEST hides real IRQ-masking composition defects across host test runs.
+}
+
+// =============================================================================
+// Test 13 (Audit 1 Critical-1 & Critical-2): Pre-Unlock Fence Order & Bare-Metal __errno/__getreent
+// =============================================================================
+TEST_F(AriesAtomicsH19Test, Test_13_PreUnlockFenceOrderAndBaremetalReentErrnoContract) {
+    // Part A (Critical-2): In platform.h, THEJAS32_MEMORY_FENCE() MUST execute BEFORE restoring INTR_EN
+    // in both thejas32_atomic_exit() and __enable_irq(), and __set_BASEPRI_MAX must check global_disabled.
+    static char hdr[40960];
+    ASSERT_TRUE(read_repo_text("src/platform/ARIES/include/platform/platform.h", hdr, sizeof(hdr)));
+
+    const char *exitFn = strstr(hdr, "thejas32_atomic_exit(uint32_t");
+    const char *disFn = strstr(hdr, "__disable_irq(void)");
+    ASSERT_TRUE(exitFn != nullptr && disFn != nullptr && exitFn < disFn);
+
+    const char *exitFence = strstr(exitFn, "THEJAS32_MEMORY_FENCE()");
+    const char *exitUnlock = strstr(exitFn, "THEJAS32_INTR_CTRL.INTR_EN = thejas32_intr_state.saved_en");
+    ASSERT_TRUE(exitUnlock != nullptr && exitUnlock < disFn);
+    EXPECT_TRUE(exitFence != nullptr && exitFence < exitUnlock)
+        << "Audit 1 Critical-2: thejas32_atomic_exit() must emit THEJAS32_MEMORY_FENCE() BEFORE writing INTR_EN = saved_en!";
+
+    const char *enFn = strstr(hdr, "__enable_irq(void)");
+    const char *fastCode = strstr(hdr, "#define FAST_CODE");
+    ASSERT_TRUE(enFn != nullptr && fastCode != nullptr && enFn < fastCode);
+    const char *enFence = strstr(enFn, "THEJAS32_MEMORY_FENCE()");
+    const char *enUnlock = strstr(enFn, "THEJAS32_INTR_CTRL.INTR_EN = thejas32_intr_state.saved_en");
+    ASSERT_TRUE(enUnlock != nullptr && enUnlock < fastCode);
+    EXPECT_TRUE(enFence != nullptr && enFence < enUnlock)
+        << "Audit 1 Critical-2: __enable_irq() must emit THEJAS32_MEMORY_FENCE() BEFORE writing INTR_EN = saved_en!";
+
+    const char *setMaxFn = strstr(hdr, "__set_BASEPRI_MAX(uint32_t");
+    const char *setMaxNbFn = strstr(hdr, "__set_BASEPRI_MAX_nb(uint32_t");
+    ASSERT_TRUE(setMaxFn != nullptr && setMaxNbFn != nullptr && setMaxFn < setMaxNbFn);
+    const char *gdGuard = strstr(setMaxFn, "global_disabled");
+    EXPECT_TRUE(gdGuard != nullptr && gdGuard < setMaxNbFn)
+        << "Audit 1 Critical-2: __set_BASEPRI_MAX() must check global_disabled == 0U!";
+
+    // Part B (Critical-1): system.c must provide non-NULL bare-metal __getreent() and __errno()
+    // overriding libnosys.a(getreent.o) NULL return (which causes mcause=7 store fault at 0x00000000).
+    static char sysBuf[40960];
+    ASSERT_TRUE(read_repo_text("src/platform/ARIES/system.c", sysBuf, sizeof(sysBuf)));
+    EXPECT_NE(strstr(sysBuf, "__getreent(void)"), nullptr)
+        << "Audit 1 Critical-1: system.c must implement non-NULL bare-metal __getreent() (ref: ESP32/system.c)!";
+    EXPECT_NE(strstr(sysBuf, "__errno(void)"), nullptr)
+        << "Audit 1 Critical-1: system.c must implement bare-metal __errno() pointing into static .bss storage!";
+
+    // Real-world flight consequence:
+    // Without a pre-unlock fence, RVWMO/compiler reordering can expose uninitialized critical-section state
+    // to an ISR; without __getreent/__errno, sqrtf(x<0) or CLI strtoull overflow traps at address 0x0.
+}
+
+// =============================================================================
+// Test 14 (Audit 1 High-3): systemReset() & Bootloader Reset Disarm Timer 2 Alongside Timer 0/1 & UARTs
+// =============================================================================
+TEST_F(AriesAtomicsH19Test, Test_14_SystemResetAndBootloader_DisarmTimer2AlongsideTimer0AndUarts) {
+    // Arrange: Arm Timer 0, Timer 1, Timer 2 (e.g., deadman watchdog), UART0, UART1, and INTR_EN
+    THEJAS32_INTR_CTRL.INTR_EN = 0xFFFFFFFFUL;
+    THEJAS32_TIMER(0).Control = 0x03U;
+    THEJAS32_TIMER(1).Control = 0x03U;
+    THEJAS32_TIMER(2).Control = 0x03U;
+    THEJAS32_TIMER(2).LoadCount = 150000000UL;
+    THEJAS32_UART(0).UART_IE = 0x01U;
+    THEJAS32_UART(1).UART_IE = 0x01U;
+    thejas32_host_mstatus = 0x00001888U;
+
+    // Act 1: Soft system reset
+    systemReset();
+
+    // Assert 1: Timer 2 stopped & cleared alongside Timer 0, Timer 1, UARTs, and INTR_EN
+    EXPECT_EQ(THEJAS32_TIMER(2).Control, 0U)
+        << "Audit 1 High-3: systemReset() omitted disarming THEJAS32_TIMER(2)!";
+    EXPECT_EQ(THEJAS32_TIMER(0).Control, 0U);
+    EXPECT_EQ(THEJAS32_TIMER(1).Control, 0U);
+    EXPECT_EQ(THEJAS32_UART(0).UART_IE, 0U);
+    EXPECT_EQ(THEJAS32_UART(1).UART_IE, 0U);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
+
+    // Act 2: Re-arm Timer 2 and invoke bootloader reset
+    THEJAS32_TIMER(2).Control = 0x03U;
+    systemResetToBootloader(BOOTLOADER_REQUEST_ROM);
+    EXPECT_EQ(THEJAS32_TIMER(2).Control, 0U)
+        << "Audit 1 High-3: systemResetToBootloader() must also disarm THEJAS32_TIMER(2)!";
+
+    // Real-world flight consequence:
+    // Leaving Timer 2 active across a soft reboot fires IRQ 9 prematurely before the fresh image installs handlers.
 }
 
 } // namespace

@@ -719,6 +719,9 @@ TEST_F(AriesPwmMotorTest, Test_RealPwmMotorAriesC_InitSortScheduleAndTimer1Isr)
 
 extern "C" {
 #include "drivers/system.h"
+uint8_t thejas32_pwm_diag_get_motor_count(void);
+uint8_t thejas32_pwm_diag_get_motor_pin(uint8_t index);
+uint32_t thejas32_pwm_diag_get_pulse_cycles(uint8_t index);
 }
 
 namespace {
@@ -1183,4 +1186,70 @@ TEST_F(AriesPwmMotorTest, Test_PWM_ActiveFramePreemptionAndSimultaneousUart0Coll
     // Shortest deadline (motor 0 = 1320 us on PA1) fell LOW while slower pins stay HIGH
     EXPECT_EQ(thejas32_host_gpio_data[0][1], 0U);
     EXPECT_NE(thejas32_host_gpio_data[0][2], 0U);
+}
+
+// A10 (Audit 1 Medium-1): Sparse / missing intermediate motor pin tag MUST pack contiguously without dead slot 1 hole
+TEST_F(AriesPwmMotorTest, Test_MotorInit_SparseInvalidMotorTag_PacksContiguouslyWithoutDeadHole)
+{
+    thejas32_host_reset_all();
+    IOInitGlobal();
+    thejas32_host_mcycle_set(0ULL);
+
+    motorDevConfig_t cfg = {};
+    cfg.motorPwmRate = 400U;
+    cfg.motorProtocol = MOTOR_PROTOCOL_PWM;
+    cfg.ioTags[0] = (ioTag_t)((1U << 6) | 1U); // PA1
+    cfg.ioTags[1] = (ioTag_t)0xFFU; // Invalid/unmapped tag -> IOGetByTag returns NULL
+    cfg.ioTags[2] = (ioTag_t)((1U << 6) | 3U); // PA3
+    cfg.ioTags[3] = (ioTag_t)((1U << 6) | 4U); // PA4
+
+    motorDevice_t dev = {};
+    ASSERT_TRUE(motorPwmDevInit(&dev, &cfg, 1000U));
+    ASSERT_EQ(dev.count, 3U);
+    ASSERT_EQ(thejas32_pwm_diag_get_motor_count(), 3U);
+
+    // Every active slot 0..2 must map to PA1, PA3, PA4 (zero pin=0 / pulse_cycles=0 gaps!)
+    EXPECT_EQ(thejas32_pwm_diag_get_motor_pin(0U), 1U);
+    EXPECT_EQ(thejas32_pwm_diag_get_motor_pin(1U), 3U);
+    EXPECT_EQ(thejas32_pwm_diag_get_motor_pin(2U), 4U);
+    for (uint8_t idx = 0U; idx < 3U; idx++) {
+        EXPECT_GE(thejas32_pwm_diag_get_pulse_cycles(idx), 100000UL)
+            << "Audit 1 Medium-1: Sparse motor slot " << (unsigned)idx << " left pulse_cycles uninitialized (0)!";
+    }
+
+    ASSERT_TRUE(dev.vTable->enable());
+    dev.vTable->writeInt(0U, 1200U);
+    dev.vTable->writeInt(1U, 1400U);
+    dev.vTable->writeInt(2U, 1600U);
+    dev.vTable->updateComplete();
+
+    // Timer 1 must arm for shortest valid pulse (1200 us = 120000 cycles), NOT 0 from an empty hole
+    EXPECT_EQ(THEJAS32_TIMER(1).LoadCount, 120000UL);
+    EXPECT_NE(thejas32_host_gpio_data[0][1], 0U);
+    EXPECT_EQ(thejas32_host_gpio_data[0][2], 0U); // Unmapped PA2 stays untouched LOW
+    EXPECT_NE(thejas32_host_gpio_data[0][3], 0U);
+    EXPECT_NE(thejas32_host_gpio_data[0][4], 0U);
+
+    // Step all 3 falling-edge ISRs to completion
+    THEJAS32_INTR_CTRL.INTR_STATUS = (1UL << THEJAS32_IRQ_TIMER1);
+    handle_trap(0x8000000BUL, 0x00203F00U, nullptr);
+    handle_trap(0x8000000BUL, 0x00203F00U, nullptr);
+    handle_trap(0x8000000BUL, 0x00203F00U, nullptr);
+    EXPECT_EQ(THEJAS32_TIMER(1).Control, 0U);
+    EXPECT_EQ(thejas32_host_gpio_data[0][1], 0U);
+    EXPECT_EQ(thejas32_host_gpio_data[0][3], 0U);
+    EXPECT_EQ(thejas32_host_gpio_data[0][4], 0U);
+
+    // Verify shutdown also drops packed PA4 cleanly
+    thejas32_host_mcycle_set(5000ULL * 100ULL);
+    dev.vTable->updateComplete();
+    EXPECT_NE(thejas32_host_gpio_data[0][4], 0U);
+    dev.vTable->shutdown();
+    EXPECT_EQ(thejas32_host_gpio_data[0][1], 0U);
+    EXPECT_EQ(thejas32_host_gpio_data[0][3], 0U);
+    EXPECT_EQ(thejas32_host_gpio_data[0][4], 0U);
+
+    // Real-world flight consequence:
+    // A sparse slot hole leaves a dead 0-cycle entry inside 0..aries_motor_count-1, stranding PA4
+    // un-updated during flight and leaving PA4 latched HIGH across emergency motor shutdown.
 }

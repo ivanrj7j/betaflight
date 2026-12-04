@@ -18,6 +18,24 @@
 #include "drivers/system.h"
 #include "drivers/persistent.h"
 
+#ifndef UNIT_TEST
+#include <reent.h>
+
+// Bare-metal single-core newlib reentrant state in .bss; overrides libnosys.a(getreent.o) NULL stub
+// so sqrtf(x < 0) and CLI strtoll/strtoull never store errno (EDOM/ERANGE) to address 0x00000000.
+static struct _reent thejas32_reent;
+
+struct _reent *__getreent(void)
+{
+    return &thejas32_reent;
+}
+
+int *__errno(void)
+{
+    return &thejas32_reent._errno;
+}
+#endif
+
 uint32_t SystemCoreClock = 100000000U; // 100 MHz
 
 /*
@@ -465,6 +483,8 @@ static void thejas32_disarm_peripherals_for_reset(void)
 
     THEJAS32_TIMER(0).Control = 0U;
     (void)THEJAS32_TIMER(0).EOI;
+    THEJAS32_TIMER(2).Control = 0U;
+    (void)THEJAS32_TIMER(2).EOI;
     THEJAS32_UART(0).UART_IE = 0U;
     THEJAS32_UART(1).UART_IE = 0U;
 

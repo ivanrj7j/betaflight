@@ -110,8 +110,8 @@ SECTIONS
     .bss (NOLOAD) : {
         . = ALIGN(4);
         _sbss = .;
+        *(.sbss .sbss.* .scommon)
         *(.bss .bss.*)
-        *(.sbss .sbss.*)
         *(.gnu.linkonce.b.*)
         *(COMMON)
         . = ALIGN(4);
@@ -132,10 +132,12 @@ SECTIONS
 
     /*
      * Dedicated Execution Stack Section:
-     * 8 KB (0x2000 bytes) reserved headroom for deep nested interrupts (Timer 0, Timer 1, UART RX)
-     * and soft-float trigonometric calculations. 16-byte aligned per RV32 ABI.
+     * Reserves a >= 32 B guard band above .noinit (eepromData) before 8 KB (0x2000 bytes)
+     * stack headroom for nested interrupts and soft-float math. 16-byte aligned per RV32 ABI.
      */
     .stack (NOLOAD) : {
+        . = ALIGN(16);
+        . = . + 32;
         . = ALIGN(16);
         _sstack = .;
         . = . + 0x2000;
@@ -149,7 +151,7 @@ SECTIONS
     _end = .;
     _stack_size = _estack - _sstack;
     PROVIDE(_Min_Stack_Size = 0x2000);
-    PROVIDE(__global_pointer$ = _sdata + 0x800);
+    PROVIDE(__global_pointer$ = _sbss + 0x400);
     PROVIDE(__bss_start = _sbss);
     PROVIDE(__bss_end = _ebss);
 
@@ -157,6 +159,7 @@ SECTIONS
      * Compile-Time SRAM & Stack Budget Guardrails:
      * Prevents image overflow into the 0x0023E800..0x0023FFFF ROM bootloader region.
      */
+    ASSERT(_sstack >= (_enoinit + 32), "FATAL: Stack guard band above .noinit collapsed below 32 bytes!")
     ASSERT(_stack_size >= 0x2000, "FATAL: Reserved stack size fell below 8 KB minimum!")
     ASSERT(_end <= (ORIGIN(RAM) + LENGTH(RAM)), "FATAL: Total firmware image + stack exceeds 242 KB bootloader-safe SRAM!")
 }

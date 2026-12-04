@@ -399,10 +399,11 @@ bool motorPwmDevInit(motorDevice_t *device, const motorDevConfig_t *motorDevConf
         IOConfigGPIO(io, IOCFG_OUT_PP);
         IOLo(io); // Idle initial state (0V)
 
-        aries_motors[i].io = io;
-        aries_motors[i].pin = (uint8_t)IO_Pin(io);
-        aries_motors[i].pulse_cycles = 1000UL * CYCLES_PER_US; // Default 1000 us idle
-        aries_motors[i].enabled = true;
+        const uint8_t slot = aries_motor_count;
+        aries_motors[slot].io = io;
+        aries_motors[slot].pin = (uint8_t)IO_Pin(io);
+        aries_motors[slot].pulse_cycles = 1000UL * CYCLES_PER_US; // Default 1000 us idle
+        aries_motors[slot].enabled = true;
         aries_motor_count++;
     }
 

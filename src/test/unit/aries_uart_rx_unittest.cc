@@ -1149,30 +1149,28 @@ TEST_F(AriesUartRxTest, Test_UART_ReconfigureFlushesStaleFlasherRxAndGuardsBusyT
 }
 
 // =============================================================================
-// TEST 23 (TDD Step 1 / Hurdle A13): PollRx & PlatformPollRx Nested Trap + Probe Guard
+// TEST 23 (TDD Step 1 / Hurdle A13 + Audit 2): PollRx & PlatformPollRx Clean Signature & Nested Safety
 // =============================================================================
-TEST_F(AriesUartRxTest, Test_UARTRX_PollRxAndPlatformPollRx_NestedTrapSafeAndSuppressesFalseProbeMieLost) {
-    // 1. Source contract: both thejas32_uart_poll_rx() and uartPlatformPollRx() hold MIE=0 across
-    //    uartIrqHandler() -> uartIngestRxByte() -> millis(). Under ARIES_PROBE_DEBUG > 0, they MUST
-    //    suppress gProbeFastArmed across the atomic window (mirroring ariesProbeRecordCsr) so millis()
-    //    cannot trip a false MIE_LOST alarm at ms=81,205 and mask later real drops.
+TEST_F(AriesUartRxTest, Test_UARTRX_PollRxAndPlatformPollRx_NestedTrapSafeAndCleanSignature) {
+    // 1. Source contract (decoupled from temporary gProbeFastArmed):
+    //    serial_uart_aries.c must strip aries_probe.h / ariesProbe* / gProbe* scaffolding and restore
+    //    the clean 2-argument uartIngestRxByte(uartPort_t *s, uint8_t rxChar) helper.
     static char srcBuf[32768];
     ASSERT_TRUE(uart_rx_read_repo_file("src/platform/ARIES/serial_uart_aries.c", srcBuf, sizeof(srcBuf)));
 
+    EXPECT_EQ(strstr(srcBuf, "aries_probe.h"), nullptr)
+        << "Audit 2: serial_uart_aries.c must not include temporary aries_probe.h!";
+    EXPECT_EQ(strstr(srcBuf, "gProbeFastArmed"), nullptr)
+        << "Audit 2: serial_uart_aries.c must remove temporary gProbeFastArmed guards!";
+    EXPECT_EQ(strstr(srcBuf, "ariesProbe"), nullptr)
+        << "Audit 2: serial_uart_aries.c must remove all ariesProbe* instrumentation calls!";
+    EXPECT_NE(strstr(srcBuf, "static inline void uartIngestRxByte(uartPort_t *s, uint8_t rxChar)"), nullptr)
+        << "Audit 2: uartIngestRxByte() must be restored to its clean 2-argument signature!";
+
     const char *pollRxFn = strstr(srcBuf, "void thejas32_uart_poll_rx(");
-    const char *pollRxEnd = strstr(srcBuf, "void uartPollRx(");
     const char *platPollFn = strstr(srcBuf, "void uartPlatformPollRx(");
     ASSERT_NE(pollRxFn, nullptr);
-    ASSERT_NE(pollRxEnd, nullptr);
     ASSERT_NE(platPollFn, nullptr);
-    ASSERT_LT(pollRxFn, pollRxEnd);
-
-    const char *pollFastGuard = strstr(pollRxFn, "gProbeFastArmed");
-    EXPECT_TRUE(pollFastGuard != nullptr && pollFastGuard < pollRxEnd)
-        << "thejas32_uart_poll_rx() must suppress gProbeFastArmed around uartIrqHandler() -> millis()!";
-    const char *platFastGuard = strstr(platPollFn, "gProbeFastArmed");
-    EXPECT_NE(platFastGuard, nullptr)
-        << "uartPlatformPollRx() must suppress gProbeFastArmed around uartIrqHandler() -> millis()!";
 
     // 2. Runtime behavior across BOTH normal (0x1888) and nested-trap (0x1880) MIE contexts + interleaved ISR
     thejas32_host_reset_all();

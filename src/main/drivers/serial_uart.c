@@ -482,12 +482,18 @@ static void uartWrite(serialPort_t *instance, uint8_t ch)
         return;
     }
 
-    uartPort->port.txBuffer[uartPort->port.txBufferHead] = ch;
+    if (uartPort->port.txBufferSize == 0) {
+        return;
+    }
 
-    if (uartPort->port.txBufferHead + 1 >= uartPort->port.txBufferSize) {
-        uartPort->port.txBufferHead = 0;
-    } else {
-        uartPort->port.txBufferHead++;
+    uint32_t nextHead = uartPort->port.txBufferHead + 1;
+    if (nextHead >= uartPort->port.txBufferSize) {
+        nextHead = 0;
+    }
+
+    if (nextHead != uartPort->port.txBufferTail) {
+        uartPort->port.txBuffer[uartPort->port.txBufferHead] = ch;
+        uartPort->port.txBufferHead = nextHead;
     }
 
 #ifdef USE_DMA
@@ -530,19 +536,33 @@ static void uartWriteBuf(serialPort_t *instance, const void *data, int count)
         return;
     }
 
-    while (count > 0) {
+    if (count <= 0 || uartPort->port.txBufferSize == 0) {
+        return;
+    }
+
+    uint32_t freeBytes = uartTotalTxBytesFree(instance);
+    while (count > 0 && freeBytes > 0) {
         // Calculate the available space to the end of the buffer
         const int spaceToEnd = uartPort->port.txBufferSize - uartPort->port.txBufferHead;
-        // Determine the amount to copy in this iteration
-        const int chunkSize = MIN(spaceToEnd, count);
-        // Copy the chunk
-        memcpy((void *)&uartPort->port.txBuffer[uartPort->port.txBufferHead], bytePtr, chunkSize);
+        // Clamp to both buffer wrap and remaining free ring capacity (never collide head == tail)
+        int chunkSize = MIN(spaceToEnd, count);
+        if ((uint32_t)chunkSize > freeBytes) {
+            chunkSize = (int)freeBytes;
+        }
+        for (int i = 0; i < chunkSize; i++) {
+            uartPort->port.txBuffer[uartPort->port.txBufferHead + i] = bytePtr[i];
+        }
         // Advance source pointer
         bytePtr += chunkSize;
-        // Advance head, wrapping if necessary
-        uartPort->port.txBufferHead = (uartPort->port.txBufferHead + chunkSize) % uartPort->port.txBufferSize;
-        // Decrease remaining count
+        // Advance head, wrapping if necessary without integer division
+        uint32_t newHead = uartPort->port.txBufferHead + (uint32_t)chunkSize;
+        if (newHead >= uartPort->port.txBufferSize) {
+            newHead = 0;
+        }
+        uartPort->port.txBufferHead = newHead;
+        // Decrease remaining count and free budget
         count -= chunkSize;
+        freeBytes -= (uint32_t)chunkSize;
     }
 }
 

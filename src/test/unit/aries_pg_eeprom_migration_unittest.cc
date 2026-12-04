@@ -15,6 +15,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdio.h>
 #include <string.h>
 #include <vector>
 
@@ -336,6 +337,101 @@ TEST_F(AriesPgEepromMigrationTest, Pg12_Spi3ThreeRetryExhaustion_AbortsWithWrite
     EXPECT_FALSE(nor.verifyWithRetries(0x0000U, data, sizeof(data), 3));
     ASSERT_FALSE(nor.cmdTrace.empty());
     EXPECT_EQ(nor.cmdTrace.back(), 0x04U);
+}
+
+namespace {
+static bool pg_mig_read_repo_file(const char *relPath, char *buf, size_t bufSize)
+{
+    static const char *const prefixes[] = { "../../", "../", "./", "../../../" };
+    for (size_t i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]); i++) {
+        char path[512];
+        snprintf(path, sizeof(path), "%s%s", prefixes[i], relPath);
+        FILE *f = fopen(path, "rb");
+        if (f) {
+            size_t n = fread(buf, 1, bufSize - 1U, f);
+            buf[n] = '\0';
+            fclose(f);
+            return n > 0U;
+        }
+    }
+    return false;
+}
+} // namespace
+
+// =============================================================================
+// EDGE 13 (Audit 1 High-1): isEEPROMStructureValid() Exact Config Size & Truncated Tail Guard
+// =============================================================================
+TEST_F(AriesPgEepromMigrationTest, Pg13_IsEepromStructureValid_ExactConfigSizeAndTruncatedFooterCrcRejected)
+{
+    // Part A: Write full PG table and independently compute exact byte span (header + records + 2B footer + 2B CRC)
+    writeConfigToEEPROM();
+    ASSERT_TRUE(isEEPROMStructureValid());
+
+    size_t exactSpan = 2U; // configHeader_t (eepromConfigVersion + magic_be)
+    while (exactSpan + 2U <= EEPROM_SIZE) {
+        uint16_t recSize = 0U;
+        memcpy(&recSize, &eepromData[exactSpan], sizeof(recSize));
+        if (recSize == 0U) {
+            break;
+        }
+        ASSERT_GE(recSize, 6U);
+        exactSpan += recSize;
+    }
+    exactSpan += 2U + 2U; // 2B configFooter_t + 2B uint16_t storedCrc
+
+    EXPECT_EQ((size_t)getEEPROMConfigSize(), exactSpan)
+        << "Audit 1 High-1: config_eeprom.c used `sizeof(storedCrc)` (pointer size) instead of `sizeof(*storedCrc)` (2B)!";
+
+    // Part B: Exact 8192-byte EEPROM layout ending right at eepromData[8191] (footer @ 8188..8189, CRC @ 8190..8191)
+    memset(eepromData, 0, sizeof(eepromData));
+    eepromData[0] = EEPROM_CONF_VERSION;
+    eepromData[1] = 0xBEU;
+    // Single synthetic record spanning [2 .. 8187] (size = 8186 bytes >= 6)
+    const uint16_t fillRecSize = 8186U;
+    memcpy(&eepromData[2], &fillRecSize, sizeof(fillRecSize));
+    // Footer terminator 0x0000 already zero at [8188..8189]
+    uint16_t crc = 0xFFFFU;
+    crc = crc16_ccitt_update(crc, eepromData, 8190U);
+    const uint16_t invBeCrc = (uint16_t)(~(((crc & 0xFFU) << 8) | (crc >> 8)));
+    memcpy(&eepromData[8190], &invBeCrc, sizeof(invBeCrc));
+
+    EXPECT_TRUE(isEEPROMStructureValid());
+    EXPECT_EQ((size_t)getEEPROMConfigSize(), 8192U)
+        << "Exact 8192-byte EEPROM image must report getEEPROMConfigSize() == 8192, not >8192!";
+
+    // Part C: Verify post-loop bounds check exists in config_eeprom.c BEFORE probing truncated [8189/8190/8191] tails
+    static char eeBuf[32768];
+    ASSERT_TRUE(pg_mig_read_repo_file("src/main/config/config_eeprom.c", eeBuf, sizeof(eeBuf)));
+    const char *valFn = strstr(eeBuf, "bool isEEPROMStructureValid(");
+    const char *sizeFn = strstr(eeBuf, "uint16_t getEEPROMConfigSize(");
+    ASSERT_TRUE(valFn != nullptr && sizeFn != nullptr && valFn < sizeFn);
+    const char *ptrInc = strstr(valFn, "sizeof(*storedCrc)");
+    ASSERT_TRUE(ptrInc != nullptr && ptrInc < sizeFn)
+        << "Audit 1 High-1: isEEPROMStructureValid() must advance `p += sizeof(*storedCrc)`!";
+    const char *footerDecl = strstr(valFn, "const configFooter_t *footer");
+    ASSERT_TRUE(footerDecl != nullptr && footerDecl < sizeFn);
+    // Bounds check guarding footer + storedCrc (4 bytes) must precede footer/storedCrc dereferences
+    const char *loopGuard = strstr(valFn, "sizeof(configFooter_t) + sizeof(uint16_t)");
+    if (!loopGuard) {
+        loopGuard = strstr(valFn, "sizeof(*footer) + sizeof(*storedCrc)");
+    }
+    ASSERT_TRUE(loopGuard != nullptr && loopGuard < footerDecl)
+        << "Audit 1 High-1: isEEPROMStructureValid() must guard remaining bytes >= 4 before reading footer & storedCrc!";
+
+    // Once guarded, dynamically probe truncated tails leaving only 3, 2, or 1 bytes before __config_end (must return false)
+    const uint16_t truncRecSizes[] = { 8187U, 8188U, 8189U }; // ends at 8189 (3B left), 8190 (2B left), 8191 (1B left)
+    for (size_t k = 0; k < sizeof(truncRecSizes) / sizeof(truncRecSizes[0]); k++) {
+        memset(eepromData, 0, sizeof(eepromData));
+        eepromData[0] = EEPROM_CONF_VERSION;
+        eepromData[1] = 0xBEU;
+        memcpy(&eepromData[2], &truncRecSizes[k], sizeof(uint16_t));
+        EXPECT_FALSE(isEEPROMStructureValid())
+            << "Truncated EEPROM ending with " << (8192U - (2U + truncRecSizes[k])) << " bytes left must return false!";
+    }
+
+    // Real-world flight consequence:
+    // Because eepromData directly abuts .stack at 0x00237e10, missing post-loop bounds checks read
+    // stack bytes as footer/CRC on corrupt .noinit SRAM, and sizeof(storedCrc) overcounts config size.
 }
 
 } // namespace

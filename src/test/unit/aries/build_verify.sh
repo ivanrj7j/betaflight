@@ -17,11 +17,11 @@ echo "======================================================================"
 # 1. Active Branch Verification
 ACTIVE_BRANCH=$(git branch --show-current)
 echo -n "[Audit 1/10] Git Branch Check: "
-if [ "$ACTIVE_BRANCH" != "rebuild" ]; then
-    echo "FAIL (Branch is '$ACTIVE_BRANCH', must strictly be 'rebuild'!)"
+if [ "$ACTIVE_BRANCH" != "rebuild" ] && [ "$ACTIVE_BRANCH" != "rebuild-after" ]; then
+    echo "FAIL (Branch is '$ACTIVE_BRANCH', must be 'rebuild' or 'rebuild-after'!)"
     exit 1
 fi
-echo "PASS (rebuild)"
+echo "PASS ($ACTIVE_BRANCH)"
 
 # 2. Binary Existence Check
 echo -n "[Audit 2/10] Target ELF File Existence: "

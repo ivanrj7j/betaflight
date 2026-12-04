@@ -1073,37 +1073,38 @@ TEST_F(AriesUartTxDrainTest, Test_UARTTX_BufferWrapAndConcurrentIsrThreadRace_No
 
     serialPort_t *sp0 = uartOpen(SERIAL_PORT_UART0, nullptr, nullptr, 115200U, MODE_RXTX, SERIAL_NOT_INVERTED);
     ASSERT_NE(sp0, nullptr);
-    ASSERT_EQ(sp0->txBufferSize, 512U);
+    ASSERT_GE(sp0->txBufferSize, 512U);
 
-    // Pre-advance ring pointers near index 500 so first writes immediately straddle 511 -> 0
+    // Pre-advance ring pointers near index (txBufferSize - 12) so first writes immediately straddle end -> 0
+    const size_t wrapStride = sp0->txBufferSize - 12U;
     THEJAS32_UART(0).UART_LSR = 0x00U;
-    std::vector<uint8_t> dummy(500U, 0xAAU);
-    sp0->vTable->writeBuf(sp0, dummy.data(), 500);
+    std::vector<uint8_t> dummy(wrapStride, 0xAAU);
+    sp0->vTable->writeBuf(sp0, dummy.data(), (int)dummy.size());
     THEJAS32_UART(0).UART_LSR = 0x60U;
     while (!sp0->vTable->isSerialTransmitBufferEmpty(sp0)) {
         uartPollTx();
     }
-    EXPECT_EQ(sp0->txBufferHead, 500U);
-    EXPECT_EQ(sp0->txBufferTail, 500U);
+    EXPECT_EQ(sp0->txBufferHead, wrapStride);
+    EXPECT_EQ(sp0->txBufferTail, wrapStride);
 
-    // Stream 10 x 500-byte bursts (5,000 bytes, ~10 full wraparounds) and verify bounded drain & exact stream
+    // Stream 10 x wrapStride bursts (~10 full wraparounds) and verify bounded drain & exact stream
     std::vector<uint8_t> expected;
     std::vector<uint8_t> observed;
-    expected.reserve(5000U);
-    observed.reserve(5000U);
+    expected.reserve(10U * wrapStride);
+    observed.reserve(10U * wrapStride);
 
     uint32_t seq = 0U;
+    std::vector<uint8_t> blk(wrapStride);
     for (int burst = 0; burst < 10; burst++) {
         THEJAS32_UART(0).UART_LSR = 0x00U;
-        uint8_t blk[500];
-        for (int i = 0; i < 500; i++) {
+        for (size_t i = 0; i < wrapStride; i++) {
             blk[i] = (uint8_t)((seq++ * 37U + (uint32_t)burst) & 0xFFU);
             expected.push_back(blk[i]);
         }
-        sp0->vTable->writeBuf(sp0, blk, 500);
+        sp0->vTable->writeBuf(sp0, blk.data(), (int)blk.size());
 
         THEJAS32_UART(0).UART_LSR = 0x60U;
-        for (int pass = 0; pass < 40 && !sp0->vTable->isSerialTransmitBufferEmpty(sp0); pass++) {
+        for (int pass = 0; pass < 100 && !sp0->vTable->isSerialTransmitBufferEmpty(sp0); pass++) {
             const uint32_t tailBefore = sp0->txBufferTail;
             uartPollTx();
             const uint32_t tailAfter = sp0->txBufferTail;
@@ -1176,4 +1177,126 @@ TEST_F(AriesUartTxDrainTest, TxDrain_NonFifoRxInterruptsDrainQueuedTxOneBytePerP
     EXPECT_EQ(drainedViaIsr.size(), sizeof(tail));
     EXPECT_EQ(memcmp(drainedViaIsr.data(), tail, sizeof(tail)), 0);
     EXPECT_TRUE(sp0->vTable->isSerialTransmitBufferEmpty(sp0));
+}
+
+// =============================================================================
+// B12 (Audit 1 High-2): Max 521-Byte MSP Frame Fits Single TX Ring Without Wrap
+// =============================================================================
+TEST_F(AriesUartTxDrainTest, Test_UARTTX_MaxMspFrame521Bytes_FitsSingleTxBufferWithoutWrapOrTruncation)
+{
+    // Arrange: Max MSP reply = MSP_PORT_OUTBUF_SIZE (512) + 9 B header/CRC = 521 B
+    thejas32_host_reset_all();
+    IOInitGlobal();
+    serialPinConfig_t pinCfg = {};
+    pinCfg.ioTagTx[0] = DEFIO_TAG_E__PA30;
+    pinCfg.ioTagRx[0] = DEFIO_TAG_E__PA31;
+    uartPinConfigure(&pinCfg);
+
+    serialPort_t *sp0 = uartOpen(SERIAL_PORT_UART0, nullptr, nullptr, 115200U, MODE_RXTX, SERIAL_NOT_INVERTED);
+    ASSERT_NE(sp0, nullptr);
+    ASSERT_GE(sp0->txBufferSize, 1024U)
+        << "Audit 1 High-2: UART_TX_BUFFER_SIZE=512 (511 B capacity) cannot hold a 518-521 B max MSP frame!";
+
+    uint8_t frame[521];
+    for (size_t i = 0; i < sizeof(frame); i++) {
+        frame[i] = (uint8_t)((i * 7U + 3U) & 0xFFU);
+    }
+
+    // Act: Hold THR busy so entire 521 B frame sits queued in software TX ring
+    THEJAS32_UART(0).UART_LSR = 0x00U;
+    sp0->vTable->beginWrite(sp0);
+    sp0->vTable->writeBuf(sp0, frame, (int)sizeof(frame));
+    sp0->vTable->endWrite(sp0);
+
+    // Assert: Ring non-empty, exact free space remaining, and full 521 B sequence drains intact
+    EXPECT_FALSE(sp0->vTable->isSerialTransmitBufferEmpty(sp0));
+    EXPECT_EQ(sp0->vTable->serialTotalTxFree(sp0), sp0->txBufferSize - 1U - sizeof(frame));
+
+    std::vector<uint8_t> drained;
+    uint32_t tail = sp0->txBufferTail;
+    while (tail != sp0->txBufferHead) {
+        drained.push_back((uint8_t)sp0->txBuffer[tail]);
+        tail = (tail + 1U) % sp0->txBufferSize;
+    }
+    ASSERT_EQ(drained.size(), sizeof(frame));
+    EXPECT_EQ(memcmp(drained.data(), frame, sizeof(frame)), 0);
+
+    // Real-world flight consequence:
+    // A 512 B ring holds at most 511 B; any 518-521 B MSP reply wraps head over tail and corrupts/drops the packet.
+}
+
+// =============================================================================
+// B13 (Audit 1 High-2): uartWrite() & uartWriteBuf() Never Overrun Saturated TX Ring
+// =============================================================================
+TEST_F(AriesUartTxDrainTest, Test_UARTTX_WriteAndWriteBuf_FullRingSaturationNeverCollidesHeadWithTail)
+{
+    // Arrange: Open UART0 and pre-position tail/head near wrap boundary (txBufferSize - 64)
+    thejas32_host_reset_all();
+    IOInitGlobal();
+    serialPinConfig_t pinCfg = {};
+    pinCfg.ioTagTx[0] = DEFIO_TAG_E__PA30;
+    pinCfg.ioTagRx[0] = DEFIO_TAG_E__PA31;
+    uartPinConfigure(&pinCfg);
+
+    serialPort_t *sp0 = uartOpen(SERIAL_PORT_UART0, nullptr, nullptr, 115200U, MODE_RXTX, SERIAL_NOT_INVERTED);
+    ASSERT_NE(sp0, nullptr);
+    const uint32_t capacity = sp0->txBufferSize - 1U;
+
+    const size_t preAdvance = sp0->txBufferSize - 64U;
+    std::vector<uint8_t> warm(preAdvance, 0x11U);
+    THEJAS32_UART(0).UART_LSR = 0x00U;
+    sp0->vTable->writeBuf(sp0, warm.data(), (int)warm.size());
+    THEJAS32_UART(0).UART_LSR = 0x60U;
+    while (!sp0->vTable->isSerialTransmitBufferEmpty(sp0)) {
+        uartPollTx();
+    }
+
+    // Queue (capacity - 10) known bytes while THR is busy
+    THEJAS32_UART(0).UART_LSR = 0x00U;
+    const size_t initialCount = capacity - 10U;
+    std::vector<uint8_t> initial(initialCount);
+    for (size_t i = 0; i < initialCount; i++) {
+        initial[i] = (uint8_t)((i + 1U) & 0xFFU);
+    }
+    sp0->vTable->writeBuf(sp0, initial.data(), (int)initial.size());
+    ASSERT_EQ(sp0->vTable->serialTotalTxFree(sp0), 10U);
+
+    // Act 1: Attempt uartWriteBuf() with 64 bytes (> 10 free) -> must accept only 10 bytes and NOT wrap head over tail
+    uint8_t overflowBurst[64];
+    for (size_t i = 0; i < sizeof(overflowBurst); i++) {
+        overflowBurst[i] = (uint8_t)(0xA0U + (i & 0x1FU));
+    }
+    sp0->vTable->writeBuf(sp0, overflowBurst, (int)sizeof(overflowBurst));
+
+    // Assert 1: Buffer stays full (NOT collapsed to head == tail == empty) and 0 free bytes remain
+    EXPECT_FALSE(sp0->vTable->isSerialTransmitBufferEmpty(sp0))
+        << "Audit 1 High-2: uartWriteBuf() wrapped txBufferHead over txBufferTail, collapsing queued TX to empty!";
+    EXPECT_EQ(sp0->vTable->serialTotalTxFree(sp0), 0U);
+
+    // Act 2: Attempt 16 single-byte uartWrite() calls while completely full -> must not overwrite or collide head == tail
+    for (uint8_t b = 0U; b < 16U; b++) {
+        sp0->vTable->serialWrite(sp0, (uint8_t)(0xF0U + b));
+    }
+
+    // Assert 2: Still non-empty with full capacity preserved intact in exact FIFO order
+    EXPECT_FALSE(sp0->vTable->isSerialTransmitBufferEmpty(sp0))
+        << "Audit 1 High-2: uartWrite() overwrote txBufferTail on saturated ring!";
+    EXPECT_EQ(sp0->vTable->serialTotalTxFree(sp0), 0U);
+
+    std::vector<uint8_t> expected;
+    expected.insert(expected.end(), initial.begin(), initial.end());
+    expected.insert(expected.end(), overflowBurst, overflowBurst + 10U);
+
+    std::vector<uint8_t> actual;
+    uint32_t tail = sp0->txBufferTail;
+    while (tail != sp0->txBufferHead) {
+        actual.push_back((uint8_t)sp0->txBuffer[tail]);
+        tail = (tail + 1U) % sp0->txBufferSize;
+    }
+    ASSERT_EQ(actual.size(), expected.size());
+    EXPECT_EQ(actual, expected);
+
+    // Real-world flight consequence:
+    // Without capacity checks in uartWriteBuf()/uartWrite(), a burst exceeding free ring space
+    // wraps head onto tail, wiping all queued MSP/CLI bytes and corrupting remaining telemetry.
 }

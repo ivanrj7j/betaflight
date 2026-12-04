@@ -350,6 +350,9 @@ bool isEEPROMStructureValid(void)
     p += sizeof(*header);
 
     for (;;) {
+        if ((const uint8_t *)&__config_end - p < (ptrdiff_t)(sizeof(configFooter_t) + sizeof(uint16_t))) {
+            return false;
+        }
         const configRecord_t *record = (const configRecord_t *)p;
 
         if (record->size == 0) {
@@ -367,6 +370,10 @@ bool isEEPROMStructureValid(void)
         p += record->size;
     }
 
+    if ((const uint8_t *)&__config_end - p < (ptrdiff_t)(sizeof(configFooter_t) + sizeof(uint16_t))) {
+        return false;
+    }
+
     const configFooter_t *footer = (const configFooter_t *)p;
     crc = crc16_ccitt_update(crc, footer, sizeof(*footer));
     p += sizeof(*footer);
@@ -374,7 +381,7 @@ bool isEEPROMStructureValid(void)
     // include stored CRC in the CRC calculation
     const uint16_t *storedCrc = (const uint16_t *)p;
     crc = crc16_ccitt_update(crc, storedCrc, sizeof(*storedCrc));
-    p += sizeof(storedCrc);
+    p += sizeof(*storedCrc);
 
     eepromConfigSize = p - (const uint8_t*)&__config_start;
 
@@ -409,6 +416,9 @@ static const configRecord_t *findEEPROM(const pgRegistry_t *reg, configRecordFla
     const uint8_t *p = (const uint8_t*)&__config_start;
     p += sizeof(configHeader_t);             // skip header
     while (true) {
+        if ((const uint8_t *)&__config_end - p < (ptrdiff_t)sizeof(configFooter_t)) {
+            break;
+        }
         const configRecord_t *record = (const configRecord_t *)p;
         if (record->size == 0
             || p + record->size >= (const uint8_t*)&__config_end

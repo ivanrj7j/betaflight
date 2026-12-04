@@ -105,13 +105,13 @@ __attribute__((always_inline)) static inline uint32_t thejas32_atomic_enter(void
 
 __attribute__((always_inline)) static inline void thejas32_atomic_exit(uint32_t prev_depth)
 {
+    // Release fence before lowering lock_depth / re-arming INTR_EN (RVWMO + compiler barrier)
+    THEJAS32_MEMORY_FENCE();
     if (prev_depth < thejas32_intr_state.lock_depth) {
         thejas32_intr_state.lock_depth = prev_depth;
     }
     if (thejas32_intr_state.lock_depth == 0U && thejas32_intr_state.global_disabled == 0U) {
         THEJAS32_INTR_CTRL.INTR_EN = thejas32_intr_state.saved_en;
-        THEJAS32_MEMORY_FENCE();
-    } else {
         THEJAS32_MEMORY_FENCE();
     }
 }
@@ -130,7 +130,7 @@ __attribute__((always_inline)) static inline void __disable_irq(void)
     }
 }
 
-#ifndef UNIT_TEST
+#if !defined(UNIT_TEST) || defined(ARIES_HOST_REAL_BASEPRI)
 __attribute__((always_inline)) static inline uint8_t __get_BASEPRI(void)
 {
     return (thejas32_intr_state.lock_depth != 0U || thejas32_intr_state.global_disabled != 0U) ? 1U : 0U;
@@ -141,9 +141,13 @@ __attribute__((always_inline)) static inline void __set_BASEPRI(uint32_t basePri
     if (basePri == 0U) {
         if (thejas32_intr_state.lock_depth > 0U) {
             thejas32_atomic_exit(0U);
+        } else {
+            THEJAS32_MEMORY_FENCE();
         }
-    } else if (thejas32_intr_state.lock_depth == 0U) {
+    } else if (thejas32_intr_state.lock_depth == 0U && thejas32_intr_state.global_disabled == 0U) {
         (void)thejas32_atomic_enter();
+    } else {
+        THEJAS32_MEMORY_FENCE();
     }
 }
 
@@ -154,8 +158,10 @@ __attribute__((always_inline)) static inline void __set_BASEPRI_nb(uint32_t base
 
 __attribute__((always_inline)) static inline void __set_BASEPRI_MAX(uint32_t basePri)
 {
-    if (basePri != 0U && thejas32_intr_state.lock_depth == 0U) {
+    if (basePri != 0U && thejas32_intr_state.lock_depth == 0U && thejas32_intr_state.global_disabled == 0U) {
         (void)thejas32_atomic_enter();
+    } else {
+        THEJAS32_MEMORY_FENCE();
     }
 }
 
@@ -191,6 +197,8 @@ __attribute__((always_inline)) static inline void __enable_irq(void)
     }
 #endif
     if (thejas32_intr_state.global_disabled != 0U) {
+        // Release fence before clearing global_disabled and restoring MMIO INTR_EN
+        THEJAS32_MEMORY_FENCE();
         thejas32_intr_state.global_disabled = 0U;
         if (thejas32_intr_state.lock_depth == 0U) {
             THEJAS32_INTR_CTRL.INTR_EN = thejas32_intr_state.saved_en;

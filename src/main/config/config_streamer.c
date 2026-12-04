@@ -116,7 +116,16 @@ static int write_word(config_streamer_t *c, config_streamer_buffer_type_t *buffe
     flashPageProgramContinue(buffers, bufferSizes, 1);
 
 #elif defined(CONFIG_IN_RAM) || defined(CONFIG_IN_SDCARD) || defined(CONFIG_IN_MEMORY_MAPPED_FLASH)
-    if (c->address == (uintptr_t)&eepromData[0]) {
+    const uintptr_t ramStart = (uintptr_t)&eepromData[0];
+    const uintptr_t ramEnd = ramStart + sizeof(eepromData);
+    if (c->address < ramStart ||
+        c->address > ramEnd ||
+        (ramEnd - c->address) < CONFIG_STREAMER_BUFFER_SIZE ||
+        c->size < (int)CONFIG_STREAMER_BUFFER_SIZE) {
+        return CONFIG_RESULT_ADDRESS_INVALID;
+    }
+
+    if (c->address == ramStart) {
         memset(eepromData, 0, sizeof(eepromData));
     }
 
@@ -128,6 +137,7 @@ static int write_word(config_streamer_t *c, config_streamer_buffer_type_t *buffe
     do {
       *dest_addr++ = *src_addr++;
     } while (--row_index != 0);
+    c->size -= (int)CONFIG_STREAMER_BUFFER_SIZE;
 
 #elif defined(CONFIG_IN_FLASH) || defined(CONFIG_IN_FILE)
 

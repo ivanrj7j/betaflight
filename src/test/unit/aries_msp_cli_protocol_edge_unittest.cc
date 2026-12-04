@@ -335,6 +335,7 @@ extern "C" {
     uint32_t getSysTickExeTimeUs(void) { return 300U; }
     uint32_t stackTotalSize(void) { return 0x2000U; }
     uint32_t stackHighMem(void) { return 0x0023FFF0U; }
+    uint32_t stackUsedSize(void) { return 0x200U; }
     void getTargetName(char *dst, int maxLen) { strncpy(dst, TARGET_BOARD_IDENTIFIER, (size_t)maxLen); }
     const char *getMcuTypeName(void) { return "THEJAS32"; }
     const char *getBoardName(void) { return "ARIESV3"; }

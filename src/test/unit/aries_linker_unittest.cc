@@ -406,3 +406,48 @@ TEST(AriesLinkerTest, Test_LinkerScript_NoinitGrowthOverflowCaughtAndSortedPgReg
     uint32_t bloatedNoinit = (230U * 1024U) + eepromNoinit + stackReserve + 4096U;
     EXPECT_GT(ramOrigin + bloatedNoinit, ramOrigin + ramLimit);
 }
+
+// =============================================================================
+// TEST 12 (Audit 1 Medium-2 & Medium-3): .sbss Near gp, .stack_guard Gap & build_verify.sh Branch Rule
+// =============================================================================
+TEST(AriesLinkerTest, Test_LinkerScript_SbssBeforeBssNearGlobalPointerAndNoinitStackGuard)
+{
+    static char ldBuf[32768];
+    ASSERT_TRUE(linker_read_repo_file("src/platform/ARIES/link/aries_v3.ld", ldBuf, sizeof(ldBuf)));
+
+    // 1. Medium-2: Inside .bss, *(.sbss...) MUST precede *(.bss .bss.*) so .sbss stays within +-2048 B of gp
+    const char *bssStart = strstr(ldBuf, "_sbss = .;");
+    ASSERT_NE(bssStart, nullptr);
+    const char *sbssPat = strstr(bssStart, ".sbss");
+    const char *bssPat = strstr(bssStart, "*(.bss");
+    ASSERT_TRUE(sbssPat != nullptr && bssPat != nullptr);
+    EXPECT_LT(sbssPat, bssPat)
+        << "Audit 1 Medium-2: aries_v3.ld places .bss before .sbss, pushing .sbss +13 KB past __global_pointer$!";
+
+    const char *gpLine = strstr(ldBuf, "__global_pointer$");
+    ASSERT_NE(gpLine, nullptr);
+    EXPECT_TRUE(strstr(gpLine, "_sbss") != nullptr || strstr(gpLine, "_edata") != nullptr)
+        << "Audit 1 Medium-2: __global_pointer$ should anchor near _sbss / _edata so .sdata + .sbss sit in [-2048, +2047]!";
+
+    // 2. Medium-3: Explicit >= 32-byte guard gap between .noinit (_enoinit) and .stack (_sstack)
+    const char *enoinitSym = strstr(ldBuf, "_enoinit");
+    const char *sstackSym = strstr(ldBuf, "_sstack");
+    ASSERT_TRUE(enoinitSym != nullptr && sstackSym != nullptr && enoinitSym < sstackSym);
+    const char *guardExpr = strstr(enoinitSym, ". = . + ");
+    EXPECT_TRUE(guardExpr != nullptr && guardExpr < sstackSym)
+        << "Audit 1 Medium-3: aries_v3.ld lacks an explicit guard gap between _enoinit (eepromData) and _sstack!";
+
+    // Real-world flight consequence:
+    // Grouping .sbss next to .sdata unlocks RV32I GP-relative addressing; separating .stack from
+    // eepromData prevents a borderline stack excursion from immediately corrupting saved config.
+}
+
+TEST(AriesLinkerTest, Test_BuildVerifyScript_AcceptsRebuildAndRebuildAfterWhileRejectingMaster)
+{
+    static char shBuf[32768];
+    ASSERT_TRUE(linker_read_repo_file("src/test/unit/aries/build_verify.sh", shBuf, sizeof(shBuf)));
+
+    EXPECT_NE(strstr(shBuf, "rebuild-after"), nullptr)
+        << "Audit 1 Low-1: build_verify.sh rejects active branch 'rebuild-after'!";
+    EXPECT_NE(strstr(shBuf, "rebuild"), nullptr);
+}

@@ -347,23 +347,27 @@ TEST(AriesStartupTest, Test_StartupS_ReleaseEpilogueHasFenceAnd4NopsBeforeMret) 
     fclose(f);
     sBuf[n] = '\0';
 
-    const char *relRestore = strstr(sBuf, ".L_rel_restore:");
-    const char *probeRestoreFence = strstr(sBuf, ".L_probe_restore_fence:");
-    ASSERT_NE(relRestore, nullptr);
-    ASSERT_NE(probeRestoreFence, nullptr);
-    ASSERT_LT(relRestore, probeRestoreFence);
+    // Decoupled from temporary probe labels (Audit 2): verify unified trap_entry epilogue without .L_probe_restore_fence:
+    const char *trapEntry = strstr(sBuf, "trap_entry:");
+    ASSERT_NE(trapEntry, nullptr);
+    EXPECT_EQ(strstr(sBuf, ".L_probe_restore_fence:"), nullptr)
+        << "Audit 2: duplicate .L_probe_restore_fence epilogue must be stripped from startup.S!";
+    EXPECT_EQ(strstr(sBuf, "ARIES_PROBE_DEBUG"), nullptr)
+        << "Audit 2: temporary ARIES_PROBE_DEBUG branches must be stripped from startup.S!";
 
-    // Every mret in the shared / release restore path before .L_probe_restore_fence must execute `fence` + 4x `nop`
-    // right after `addi sp, sp, 128` (mirroring probe tm=15 .L_probe_restore_fence verified on silicon).
+    const char *relRestore = strstr(trapEntry, ".L_rel_restore:");
+    ASSERT_NE(relRestore, nullptr);
+
+    // Every mret in the unified restore path must execute `fence` + 4x `nop` right after `addi sp, sp, 128`
     const char *relAddi = strstr(relRestore, "addi sp, sp, 128");
     const char *relMret = strstr(relRestore, "mret");
-    ASSERT_TRUE(relAddi != nullptr && relAddi < probeRestoreFence);
-    ASSERT_TRUE(relMret != nullptr && relMret < probeRestoreFence);
+    ASSERT_NE(relAddi, nullptr);
+    ASSERT_NE(relMret, nullptr);
     ASSERT_LT(relAddi, relMret);
 
     const char *fenceBeforeMret = strstr(relAddi, "fence");
     EXPECT_TRUE(fenceBeforeMret != nullptr && fenceBeforeMret < relMret)
-        << "Erratum 14/15: startup.S #else release epilogue jumps directly from `addi sp, sp, 128` into `mret` without `fence`!";
+        << "Erratum 14/15: startup.S unified epilogue jumps directly from `addi sp, sp, 128` into `mret` without `fence`!";
 
     size_t nopCount = 0U;
     const char *scan = fenceBeforeMret ? fenceBeforeMret : relAddi;
@@ -372,11 +376,45 @@ TEST(AriesStartupTest, Test_StartupS_ReleaseEpilogueHasFenceAnd4NopsBeforeMret) 
         scan += 3U;
     }
     EXPECT_GE(nopCount, 4U)
-        << "Erratum 14/15: startup.S #else release epilogue needs 4x `nop` between `fence` and `mret`!";
+        << "Erratum 14/15: startup.S unified epilogue needs 4x `nop` between `fence` and `mret`!";
+}
 
-    // Probe .L_probe_restore_fence must keep the same invariant too
-    const char *probeAddi = strstr(probeRestoreFence, "addi sp, sp, 128");
-    const char *probeMret = strstr(probeRestoreFence, "mret");
-    ASSERT_TRUE(probeAddi != nullptr && probeMret != nullptr && probeAddi < probeMret);
-    EXPECT_NE(strstr(probeAddi, "fence"), nullptr);
+// =============================================================================
+// Test 9 (Audit 1 Medium-3): startup.S Paints .stack (_sstack.._estack) With 0xA5A5A5A5 Before main()
+// =============================================================================
+TEST(AriesStartupTest, Test_StartupS_PaintsStackWatermark0xA5A5A5A5BeforeMain) {
+    static char sBuf[32768];
+    const char *paths[] = {
+        "src/platform/ARIES/startup.S",
+        "../src/platform/ARIES/startup.S",
+        "../../src/platform/ARIES/startup.S",
+    };
+    FILE *f = nullptr;
+    for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]) && !f; i++) {
+        f = fopen(paths[i], "rb");
+    }
+    ASSERT_NE(f, nullptr);
+    const size_t n = fread(sBuf, 1, sizeof(sBuf) - 1, f);
+    fclose(f);
+    sBuf[n] = '\0';
+
+    const char *bssDone = strstr(sBuf, "bss_done:");
+    const char *callMain = strstr(sBuf, "call main");
+    ASSERT_TRUE(bssDone != nullptr && callMain != nullptr && bssDone < callMain);
+
+    const char *sstackLoad = strstr(bssDone, "_sstack");
+    const char *estackLoad = strstr(bssDone, "_estack");
+    const char *watermark = strstr(bssDone, "0xA5A5A5A5");
+    if (!watermark) {
+        watermark = strstr(bssDone, "0xa5a5a5a5");
+    }
+    EXPECT_TRUE(sstackLoad != nullptr && sstackLoad < callMain)
+        << "Audit 1 Medium-3: startup.S must initialize stack watermark from _sstack before call main!";
+    EXPECT_TRUE(estackLoad != nullptr && estackLoad < callMain)
+        << "Audit 1 Medium-3: startup.S must bound stack watermark fill to _estack!";
+    EXPECT_TRUE(watermark != nullptr && watermark < callMain)
+        << "Audit 1 Medium-3: startup.S must fill .stack with 0xA5A5A5A5 (STACK_FILL_CHAR 0xa5) for USE_STACK_CHECK!";
+
+    // Real-world flight consequence:
+    // Without 0xA5 stack painting prior to main(), USE_STACK_CHECK cannot detect high-water stack excursions toward .noinit.
 }

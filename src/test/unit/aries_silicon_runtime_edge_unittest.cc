@@ -211,34 +211,22 @@ TEST_F(AriesSiliconRuntimeEdgeTest, Runtime08_AsyncTrapEntryRepairsClearedMpie_A
     const char *csrwMepc = strstr(syncBranch, "csrw mepc, a0");
     EXPECT_TRUE(csrwMepc != nullptr && csrwMepc < restoreLabel);
 
-    // 2. Async IRQ (mcause < 0) in BOTH ARIES_PROBE_DEBUG > 0 and release paths must repair MPIE (0x80)
-    //    before bulk LREG/mret while bypassing csrw mepc, a0 (matching H5_DIV_ATOM drops=0 behavior).
-    const char *probeSkip = strstr(afterHandleTrap, ".L_probe_skip_mepc:");
-    const char *elseBlock = strstr(afterHandleTrap, "#else");
-    const char *relRestore = strstr(afterHandleTrap, ".L_rel_restore:");
-    ASSERT_NE(probeSkip, nullptr);
-    ASSERT_NE(elseBlock, nullptr);
-    ASSERT_NE(relRestore, nullptr);
-    ASSERT_LT(probeSkip, elseBlock);
-    ASSERT_LT(elseBlock, relRestore);
+    // 2. Unified async IRQ (mcause < 0) release epilogue must repair MPIE (0x80) without probe scaffolding
+    EXPECT_EQ(strstr(afterHandleTrap, ".L_probe_skip_mepc:"), nullptr)
+        << "Audit 2: temporary .L_probe_skip_mepc probe label must be removed from startup.S!";
+    EXPECT_EQ(strstr(afterHandleTrap, "probeTrapMode"), nullptr)
+        << "Audit 2: temporary probeTrapMode symbol must be removed from startup.S!";
+    EXPECT_EQ(strstr(afterHandleTrap, "ARIES_PROBE_DEBUG"), nullptr)
+        << "Audit 2: ARIES_PROBE_DEBUG conditionals must be removed from startup.S!";
 
-    // Release path (#else .. .L_rel_restore) must ensure MPIE (bit 7 = 0x80) is set on async IRQs
-    const char *relCheck = strstr(elseBlock, "bgez s1");
-    ASSERT_TRUE(relCheck != nullptr && relCheck < relRestore);
+    const char *relCheck = strstr(afterHandleTrap, "bgez s1");
+    ASSERT_TRUE(relCheck != nullptr && relCheck < restoreLabel);
     const char *relMpie = strstr(relCheck, "0x80");
     if (!relMpie || relMpie > restoreLabel) {
         relMpie = strstr(relCheck, "0x1880");
     }
     EXPECT_TRUE(relMpie != nullptr && relMpie < restoreLabel)
-        << "Erratum 14: startup.S async IRQ release path must repair cleared mstatus.MPIE (0x80/0x1880) before mret!";
-
-    // Probe path (.L_probe_skip_mepc .. #else) must also ensure MPIE=1 when probeTrapMode bit 0 allows repair
-    const char *probeMpie = strstr(probeSkip, "0x80");
-    if (!probeMpie || probeMpie > elseBlock) {
-        probeMpie = strstr(probeSkip, "0x1880");
-    }
-    EXPECT_TRUE(probeMpie != nullptr && probeMpie < elseBlock)
-        << "Erratum 14: startup.S ARIES_PROBE_DEBUG async IRQ epilogue must repair mstatus.MPIE (0x80/0x1880)!";
+        << "Erratum 14: startup.S async IRQ epilogue must repair cleared mstatus.MPIE (0x80/0x1880) before mret!";
 }
 
 // =============================================================================

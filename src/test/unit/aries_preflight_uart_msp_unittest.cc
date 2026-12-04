@@ -202,10 +202,9 @@ TEST_F(AriesPreflightUartMspTest, Preflight_03_PollTxAtomicTailGuard_SafeUnderCo
     thejas32_host_mstatus = 0x8U;
     THEJAS32_UART(0).UART_LSR = 0x00U;
 
-    // Pre-wrap tail near end of 512-byte ring
-    uint8_t fill[480];
-    memset(fill, 0x22U, sizeof(fill));
-    sp0->vTable->writeBuf(sp0, fill, 480);
+    // Pre-wrap tail near end of TX ring
+    std::vector<uint8_t> fill(sp0->txBufferSize - 32U, 0x22U);
+    sp0->vTable->writeBuf(sp0, fill.data(), (int)fill.size());
     THEJAS32_UART(0).UART_LSR = 0x60U;
     while (!sp0->vTable->isSerialTransmitBufferEmpty(sp0)) {
         uartPollTx();

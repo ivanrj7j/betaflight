@@ -845,7 +845,10 @@ FAST_CODE void scheduler(void)
         }
     }
 
-#if !defined(UNIT_TEST)
+#if defined(UNIT_TEST)
+    readSchedulerLocals(selectedTask, selectedTaskDynamicPriority);
+    UNUSED(taskExecutionTimeUs);
+#else
     DEBUG_SET(DEBUG_SCHEDULER, 2, micros() - schedulerStartTimeUs - taskExecutionTimeUs);  //!< Scheduler Overhead [unit:us]
 #if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0)
     ariesProbeBreadcrumb('s', scheduleCount);

@@ -103,6 +103,17 @@ zero_bss_loop:
     j zero_bss_loop
 bss_done:
 
+    /* 6b. Paint .stack (_sstack.._estack) with 0xA5A5A5A5 watermark for USE_STACK_CHECK */
+    la t0, _sstack
+    la t1, _estack
+    li t2, 0xA5A5A5A5
+stack_fill_loop:
+    beq t0, t1, stack_fill_done
+    sw t2, 0(t0)
+    addi t0, t0, 4
+    j stack_fill_loop
+stack_fill_done:
+
     /* 7. Call main entry point */
     call main
 

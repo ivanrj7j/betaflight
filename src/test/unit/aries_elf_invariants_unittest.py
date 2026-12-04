@@ -117,7 +117,7 @@ def parse_map_symbols(map_path: str):
     symbols = {}
     with open(map_path, "r", encoding="utf-8", errors="replace") as f:
         content = f.read()
-    for match in re.finditer(r"^\s*0x([0-9a-fA-F]+)\s+([_a-zA-Z][_a-zA-Z0-9]*)\s*=", content, re.MULTILINE):
+    for match in re.finditer(r"^\s*0x([0-9a-fA-F]+)\s+(?:PROVIDE\s*\(\s*)?([_a-zA-Z][_a-zA-Z0-9$]*)\s*=", content, re.MULTILINE):
         symbols[match.group(2)] = int(match.group(1), 16)
     return symbols, content
 
@@ -303,8 +303,6 @@ class AriesElfInvariantsTest(unittest.TestCase):
 
         for cursor in range(0, t_size, 4):
             pc = t_addr + cursor
-            if in_fn(pc, "labRunTimer1Case"):
-                continue
             word = struct.unpack("<I", raw[t_off + cursor : t_off + cursor + 4])[0]
 
             # Any csrc mstatus (0x30047073, 0x30003073) or csrrci mstatus (0x30007073) is FORBIDDEN in production .text
@@ -353,7 +351,7 @@ class AriesElfInvariantsTest(unittest.TestCase):
             f"ET1031 Erratum 15: Found forbidden `csrc/csrrci mie` outside <handle_trap>: {forbidden_mie_clr[:5]}",
         )
 
-        # Verify critical atomic/driver symbols actually use MMIO INTR_EN (0x20010 page) + fence and 0 mstatus CSR ops
+        # Verify critical atomic/driver symbols actually use MMIO INTR_EN (0x20010 page) + fence BEFORE unlock and 0 mstatus CSR ops
         checked_prefixes = (
             "thejas32_interrupt_update_bit",
             "uartEnableTxInterrupt",
@@ -372,6 +370,16 @@ class AriesElfInvariantsTest(unittest.TestCase):
             self.assertNotIn("mstatus", asm_body, f"<{fn_name}> still touches CSR mstatus instead of H19 MMIO INTR_EN!")
             self.assertIn("0x20010", asm_body, f"<{fn_name}> missing MMIO THEJAS32_INTR_CTRL base (0x20010000) for H19 masking!")
             self.assertIn("fence", asm_body, f"<{fn_name}> missing `fence` serialization around H19 INTR_EN write!")
+            # Critical-2: When restoring INTR_EN (sw reg, 8(intr_base)), at least one `fence` must precede an unlock store
+            insns = re.findall(r"^\s*([0-9a-f]+):\s+([0-9a-f]{8})\s+(.*)$", asm_body, re.MULTILINE)
+            intr_stores = [i for i, (_, _, asm) in enumerate(insns) if re.search(r"\bsw\s+\w+,8\(", asm)]
+            fences = [i for i, (_, w, _) in enumerate(insns) if is_fence(int(w, 16))]
+            if len(intr_stores) >= 2:
+                # At least one fence must appear before the final unlock sw ...,8(...)
+                self.assertTrue(
+                    any(f_idx < intr_stores[-1] for f_idx in fences),
+                    f"<{fn_name}> missing pre-unlock `fence` before final INTR_EN restore store!",
+                )
 
         # Every mret instruction inside <trap_entry> must be immediately preceded by `fence; 4x nop`
         m_trap = re.search(r"^[0-9a-f]+ <trap_entry>:\n(.*?)(?=\n[0-9a-f]+ <|\Z)", proc.stdout, re.MULTILINE | re.DOTALL)
@@ -392,6 +400,101 @@ class AriesElfInvariantsTest(unittest.TestCase):
             if not (is_fence(pre5[0]) and pre5[1:5] == [0x00000013] * 4):
                 bad_mrets.append((hex(trap_words[idx][0]), [asm for _, _, asm in trap_words[idx - 5 : idx + 1]]))
         self.assertEqual(bad_mrets, [], f"<trap_entry> mret lacks preceding `fence; 4x nop` barrier: {bad_mrets}")
+
+    def test_07_baremetal_reent_errno_no_libnosys_null_sink(self):
+        """
+        Audit 1 Critical-1:
+          libnosys.a(getreent.o) returns NULL (0x00000000), turning soft-float sqrtf(x<0)
+          or CLI strtoll/strtoull overflow into mcause=7 Store Access Faults at 0x0.
+        """
+        _, map_text = parse_map_symbols(MAP_PATH)
+        self.assertEqual(map_text.count("getreent.o"), 0, "libnosys.a(getreent.o) NULL __getreent stub must not be linked!")
+
+        # Verify __getreent exists and lies in .text (not returning 0)
+        objdump = find_riscv_tool("objdump")
+        if not objdump:
+            self.skipTest("RISC-V objdump tool not available in environment")
+        proc = subprocess.run([objdump, "-d", ELF_PATH], capture_output=True, text=True, check=True)
+        m_reent = re.search(r"^[0-9a-f]+ <__getreent>:\n(.*?)(?=\n[0-9a-f]+ <|\Z)", proc.stdout, re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(m_reent, "<__getreent> missing from linked ELF")
+        reent_asm = m_reent.group(1)
+        self.assertIsNone(
+            re.search(r"\b(?:li\s+a0,0|addi\s+a0,zero,0)\b", reent_asm),
+            f"<__getreent> still returns NULL (0x00000000):\n{reent_asm}",
+        )
+        m_errno = re.search(r"^[0-9a-f]+ <__errno>:\n(.*?)(?=\n[0-9a-f]+ <|\Z)", proc.stdout, re.MULTILINE | re.DOTALL)
+        if m_errno:
+            self.assertIsNone(
+                re.search(r"\b(?:li\s+a0,0|addi\s+a0,zero,0)\b", m_errno.group(1)),
+                f"<__errno> returns NULL (0x00000000):\n{m_errno.group(1)}",
+            )
+
+    def test_08_global_pointer_covers_sdata_and_sbss_within_12bit_range(self):
+        """
+        Audit 1 Medium-2:
+          Every .sdata and .sbss contribution in betaflight_ARIESV3.map must sit within
+          [-2048, +2047] bytes of __global_pointer$ for RV32I GP-relative relaxation.
+        """
+        symbols, map_text = parse_map_symbols(MAP_PATH)
+        self.assertIn("__global_pointer$", symbols)
+        gp = symbols["__global_pointer$"]
+
+        # Scan all linked .sdata and .sbss chunks (non-zero size) in .map
+        small_spans = []
+        for m in re.finditer(r"^\s+\.(sdata|sbss)\S*\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)\s+", map_text, re.MULTILINE):
+            sec, addr_s, size_s = m.group(1), m.group(2), m.group(3)
+            addr = int(addr_s, 16)
+            sz = int(size_s, 16)
+            if sz > 0:
+                small_spans.append((sec, addr, addr + sz - 1))
+
+        self.assertGreater(len(small_spans), 0, "Expected non-empty .sdata/.sbss sections in map")
+        out_of_range = [
+            (sec, hex(s), hex(e), s - gp, e - gp)
+            for (sec, s, e) in small_spans
+            if (s - gp) < -2048 or (e - gp) > 2047
+        ]
+        self.assertEqual(
+            out_of_range,
+            [],
+            f".sdata/.sbss outside RV32I 12-bit gp window around 0x{gp:08x}: {out_of_range[:5]}",
+        )
+
+    def test_09_stack_check_watermark_and_noinit_guard_band(self):
+        """
+        Audit 1 Medium-3:
+          Enforce >= 32 B guard band between _enoinit (eepromData) and _sstack,
+          0xA5A5A5A5 stack painting in <_start>, and USE_STACK_CHECK task symbols linked.
+        """
+        symbols, map_text = parse_map_symbols(MAP_PATH)
+        self.assertGreaterEqual(
+            symbols["_sstack"] - symbols["_enoinit"],
+            32,
+            f"Missing >= 32 B guard band between _enoinit (0x{symbols['_enoinit']:08x}) and _sstack (0x{symbols['_sstack']:08x})",
+        )
+        for sym in ("taskStackCheck", "stackUsedSize"):
+            self.assertIn(sym, map_text, f"USE_STACK_CHECK symbol {sym} missing from ELF map")
+
+        objdump = find_riscv_tool("objdump")
+        if not objdump:
+            self.skipTest("RISC-V objdump tool not available in environment")
+        proc = subprocess.run([objdump, "-d", ELF_PATH], capture_output=True, text=True, check=True)
+        m_start = re.search(r"^[0-9a-f]+ <_start>:\n(.*?)(?=\n[0-9a-f]+ <trap_entry>:|\Z)", proc.stdout, re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(m_start, "<_start> disassembly not found")
+        self.assertIn("0xa5a5a", m_start.group(1).lower(), "<_start> missing 0xA5A5A5A5 stack watermark fill loop")
+
+    def test_10_no_temporary_probe_symbols_in_elf_or_map(self):
+        """
+        Audit 2 Cleanup:
+          Enforce complete removal of temporary debug probe objects/symbols from linked ELF & map.
+        """
+        _, map_text = parse_map_symbols(MAP_PATH)
+        for forbidden in ("aries_probe", "gProbe", "probeTrap", "labRunTimer1Case"):
+            self.assertNotIn(
+                forbidden,
+                map_text,
+                f"Audit 2 violation: temporary debug probe artifact '{forbidden}' still linked in ELF map",
+            )
 
 
 if __name__ == "__main__":

@@ -631,4 +631,61 @@ TEST_F(AriesPgBoundsTest, Test_Persistence_PersistentObjectInitPreservesBootload
     // Preserving persistentObjects in .noinit lets Configurator bootloader/baud state survive resets.
 }
 
+// D4 (Audit 1 High-1): config_streamer.c write_word() MUST bounds-check CONFIG_IN_RAM writes before touching memory
+TEST_F(AriesPgBoundsTest, Test_ConfigStreamer_RejectsWritePastConfiguredSizeAndEepromUpperBound)
+{
+    // Arrange 1: Verify config_streamer.c CONFIG_IN_RAM branch explicitly guards eepromData bounds
+    static char csBuf[16384];
+    ASSERT_TRUE(pg_read_repo_file("src/main/config/config_streamer.c", csBuf, sizeof(csBuf)));
+    const char *writeWordFn = strstr(csBuf, "static int write_word(");
+    ASSERT_NE(writeWordFn, nullptr);
+    const char *ramBranch = strstr(writeWordFn, "CONFIG_IN_RAM");
+    ASSERT_NE(ramBranch, nullptr);
+    const char *nextElse = strstr(ramBranch, "#elif");
+    ASSERT_NE(nextElse, nullptr);
+    const char *invalidErr = strstr(ramBranch, "CONFIG_RESULT_ADDRESS_INVALID");
+    EXPECT_TRUE(invalidErr != nullptr && invalidErr < nextElse)
+        << "Audit 1 High-1: config_streamer.c write_word() CONFIG_IN_RAM branch lacks CONFIG_RESULT_ADDRESS_INVALID bounds guard!";
+
+    // Arrange 2: Sub-window inside eepromData[0..255] with canary 0xA5 in bytes [128..255]
+    memset(eepromData, 0xA5, EEPROM_SIZE);
+    uint8_t burst[160];
+    for (size_t i = 0; i < sizeof(burst); i++) {
+        burst[i] = (uint8_t)(i & 0xFFU);
+    }
+
+    config_streamer_t streamer;
+    config_streamer_init(&streamer);
+    config_streamer_start(&streamer, (uintptr_t)&eepromData[0], 128U);
+
+    // Act 1: Stream 160 bytes (5 x 32 B words) into a 128 B window -> 5th word must fail without clobbering canary
+    const configStreamerResult_e writeRes = config_streamer_write(&streamer, burst, sizeof(burst));
+    const configStreamerResult_e finishRes = config_streamer_finish(&streamer);
+
+    // Assert 1: Error surfaced; word 0 zeroed eepromData, and rejected word 4 left [128..255] strictly 0x00 (not 0x80..0x9F)
+    EXPECT_NE(writeRes, CONFIG_RESULT_SUCCESS)
+        << "Audit 1 High-1: config_streamer_write() silently wrote past configured size=128!";
+    EXPECT_EQ(writeRes, CONFIG_RESULT_ADDRESS_INVALID);
+    EXPECT_EQ(finishRes, CONFIG_RESULT_ADDRESS_INVALID);
+    for (size_t i = 128U; i < 256U; i++) {
+        ASSERT_EQ(eepromData[i], 0x00U) << "Overflow clobbered canary at offset " << i;
+    }
+
+    // Act 2: Sub-window near upper end of eepromData (offset 8096..8159, 64 B) with tail canary [8160..8191]
+    memset(eepromData, 0x5AU, EEPROM_SIZE);
+    config_streamer_init(&streamer);
+    config_streamer_start(&streamer, (uintptr_t)&eepromData[EEPROM_SIZE - 96U], 64U);
+    uint8_t tailBurst[96];
+    memset(tailBurst, 0x33U, sizeof(tailBurst));
+    EXPECT_EQ(config_streamer_write(&streamer, tailBurst, 64U), CONFIG_RESULT_SUCCESS);
+    EXPECT_EQ(config_streamer_write(&streamer, tailBurst + 64U, 32U), CONFIG_RESULT_ADDRESS_INVALID);
+    for (size_t i = EEPROM_SIZE - 32U; i < EEPROM_SIZE; i++) {
+        ASSERT_EQ(eepromData[i], 0x5AU) << "Upper-window overflow corrupted canary at offset " << i;
+    }
+
+    // Real-world flight consequence:
+    // Because .noinit (eepromData) directly abuts .stack at 0x00237e10, an unbounded write_word()
+    // overwrites the active call stack on the first word past 8,192 B, causing instant crash on save.
+}
+
 } // namespace

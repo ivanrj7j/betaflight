@@ -166,6 +166,7 @@
 #define USE_ACC_SPI_ICM42688P
 #define USE_CLI
 #define USE_SERIAL_UART
+#define USE_STACK_CHECK
 #define FAST_MATH
 
 /*
@@ -219,7 +220,7 @@
 #define USE_IMMEDIATE_CLI
 #endif
 #define USE_UART_POLLED_DRAIN
-#define UART_TX_BUFFER_SIZE     512
+#define UART_TX_BUFFER_SIZE     1024
 
 // Onboard USB-UART Bridge (CP2102N)
 #define USE_UART0

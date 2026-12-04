@@ -41,7 +41,7 @@ __attribute__( ( always_inline ) ) static inline void __set_BASEPRI_MAX_nb(uint3
 
 #endif
 
-#if defined(UNIT_TEST)
+#if defined(UNIT_TEST) && !defined(ARIES_HOST_REAL_BASEPRI)
 // atomic related functions for unittest.
 
 extern uint8_t atomic_BASEPRI;
