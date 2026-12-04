@@ -105,7 +105,7 @@ Backed directly by [05_STM32_SERIAL_UART_HW.md](../../logs/hardware_inspection/0
 
 ## 5. Concrete Implementation Blueprint for ARIES v3.0
 
-File: `src/platform/THEJAS32/serial_uart_thejas32.c`
+* **Actual Driver File:** [`src/platform/ARIES/serial_uart_aries.c`](../../src/platform/ARIES/serial_uart_aries.c) (historical prototype snippet below retained for conceptual clarity; see [`18_TX_RX_I2C_ACCURACY_AUDIT.md`](../code_audit/18_TX_RX_I2C_ACCURACY_AUDIT.md) for `Erratum 21` option bit collision, placeholder pin aliasing, `UART2` `0x10000300` status, and `UART1` `LSR` double-read findings).
 
 ```c
 #include <stdint.h>
@@ -143,8 +143,8 @@ void uart0_init(uint32_t baudRate) {
     UART_DLM = (divisor >> 8) & 0xFF;
     UART_LCR = 0x03; // Clear DLAB (8N1 mode)
 
-    // Enable and reset 16-byte FIFO (trigger level 1)
-    UART_FCR = 0x07;
+    // Disable HW FIFOs (1-byte register mode, Erratum 1 / VEGA SDK & BSP mandatory)
+    UART_FCR = 0x00;
 
     // Enable Received Data Available Interrupt
     UART_IER = 0x01;

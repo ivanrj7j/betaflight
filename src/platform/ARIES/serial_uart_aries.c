@@ -2,7 +2,7 @@
  * This file is part of Betaflight.
  *
  * Hardware UART driver for C-DAC ARIES v3.0 (THEJAS32 / VEGA ET1031 RISC-V RV32IM @ 100 MHz).
- * Implements 16550 APB UART0 (CP2102N USB bridge on PA30/PA31) and UART1 (Serial RX on PA17/PA16).
+ * Implements 16550 APB UART0 (CP2102N, Pins 108/107), UART1 (J2_13/15, Pins 45/50), and UART2 (J5_2/1, Pins 106/105).
  * Based on 16550-compatible UART IP from C-DAC VEGA SDK BSP.
  *
  * Citations:
@@ -41,9 +41,9 @@ const uartHardware_t uartHardware[UARTDEV_COUNT] = {
 #ifdef USE_UART0
     {
         .identifier = SERIAL_PORT_UART0,
-        .reg = (usartResource_t *)THEJAS32_UART_BASE, // 0x10000100 (CP2102N USB Bridge)
-        .rxPins = { { .pin = DEFIO_TAG_E(PA31) }, },
-        .txPins = { { .pin = DEFIO_TAG_E(PA30) }, },
+        .reg = (usartResource_t *)THEJAS32_UART_BASE, // 0x10000100 (CP2102N USB Bridge, Pins 108/107)
+        .rxPins = { { .pin = DEFIO_TAG_E(PB1) }, },
+        .txPins = { { .pin = DEFIO_TAG_E(PB0) }, },
         .af = 0,
         .irqn = THEJAS32_IRQ_UART0,
         .txPriority = 0,
@@ -57,9 +57,9 @@ const uartHardware_t uartHardware[UARTDEV_COUNT] = {
 #ifdef USE_UART1
     {
         .identifier = SERIAL_PORT_USART1,
-        .reg = (usartResource_t *)(THEJAS32_UART_BASE + 0x100), // 0x10000200 (Header J2 Serial RX)
-        .rxPins = { { .pin = DEFIO_TAG_E(PA17) }, },
-        .txPins = { { .pin = DEFIO_TAG_E(PA16) }, },
+        .reg = (usartResource_t *)(THEJAS32_UART_BASE + 0x100), // 0x10000200 (Header J2_13/15, Pins 45/50)
+        .rxPins = { { .pin = DEFIO_TAG_E(PB3) }, },
+        .txPins = { { .pin = DEFIO_TAG_E(PB2) }, },
         .af = 0,
         .irqn = THEJAS32_IRQ_UART1,
         .txPriority = 0,
@@ -70,9 +70,25 @@ const uartHardware_t uartHardware[UARTDEV_COUNT] = {
         .rxBufferSize = sizeof(uart1RxBuffer),
     },
 #endif
+#ifdef USE_UART2
+    {
+        .identifier = SERIAL_PORT_USART2,
+        .reg = (usartResource_t *)(THEJAS32_UART_BASE + 0x200), // 0x10000300 (Header J5_2/1, Pins 106/105)
+        .rxPins = { { .pin = DEFIO_TAG_E(PB5) }, },
+        .txPins = { { .pin = DEFIO_TAG_E(PB4) }, },
+        .af = 0,
+        .irqn = THEJAS32_IRQ_UART2,
+        .txPriority = 0,
+        .rxPriority = 0,
+        .txBuffer = uart2TxBuffer,
+        .rxBuffer = uart2RxBuffer,
+        .txBufferSize = sizeof(uart2TxBuffer),
+        .rxBufferSize = sizeof(uart2RxBuffer),
+    },
+#endif
 };
 
-// Convert hardware register pointer to THEJAS32 UART channel index (0, 1, or -1 if invalid)
+// Convert hardware register pointer to THEJAS32 UART channel index (0, 1, 2, or -1 if invalid)
 static inline int8_t uartGetIndex(const usartResource_t *reg)
 {
     uintptr_t addr = (uintptr_t)reg;
@@ -82,7 +98,21 @@ static inline int8_t uartGetIndex(const usartResource_t *reg)
     if (addr == (THEJAS32_UART_BASE + 0x100U)) {
         return 1;
     }
+    if (addr == (THEJAS32_UART_BASE + 0x200U)) {
+        return 2;
+    }
     return -1;
+}
+
+static inline uint8_t thejas32_uart_irq_num(uint8_t ch)
+{
+    if (ch == 0U) {
+        return THEJAS32_IRQ_UART0;
+    }
+    if (ch == 1U) {
+        return THEJAS32_IRQ_UART1;
+    }
+    return THEJAS32_IRQ_UART2;
 }
 
 // -----------------------------------------------------------------------------
@@ -110,7 +140,7 @@ void uartPinConfigure(const serialPinConfig_t *pSerialPinConfig)
         if (!uartdev->tx.pin && hardware->txPins[0].pin) {
             uartdev->tx.pin = hardware->txPins[0].pin;
         }
-        // Claim bound UART pins before initPhase3() unusedPinsInit() runs.
+        // Virtual Port B PB0..PB5 return IO_NONE (leave PA16/17/30/31 OWNER_FREE); real PA pins still claim if assigned.
         if (uartdev->tx.pin) {
             IOInit(IOGetByTag(uartdev->tx.pin), OWNER_SERIAL_TX, (uint8_t)RESOURCE_INDEX(resourceIndex));
         }
@@ -120,10 +150,6 @@ void uartPinConfigure(const serialPinConfig_t *pSerialPinConfig)
     }
 }
 
-#ifndef SERIAL_PARITY_ODD
-#define SERIAL_PARITY_ODD (2 << 2) // Optional extension for odd parity checking
-#endif
-
 // -----------------------------------------------------------------------------
 // Baud Rate & Line Control Configuration (16550 IP DLAB Latching)
 // -----------------------------------------------------------------------------
@@ -132,27 +158,26 @@ void uartPinConfigure(const serialPinConfig_t *pSerialPinConfig)
 // - 115,200 baud: Divisor 54 -> 115,740.74 bps (+0.47% error, optimal for USB MSP/CLI)
 // - 230,400 baud: Divisor 27 -> 231,481.48 bps (+0.47% error, recommended for high-speed logging)
 // - 420,000 baud: Divisor 15 -> 416,666.67 bps (-0.79% error, optimal for CRSF/ELRS receiver)
+// - 460,800 baud: Divisor 14 -> 446,428.57 bps (-3.12% error, EXCEEDS +/- 2.5% UART tolerance!)
 // - 921,600 baud: Divisor  7 -> 892,857.14 bps (-3.12% error, EXCEEDS +/- 2.5% UART tolerance!)
-// Warning: 921,600 baud will cause framing errors on 100 MHz APB clock without fractional baud hardware.
-// Use 230,400 baud or 420,000 baud for high-speed serial links.
 static inline uint32_t thejas32_uart_clamp_baudrate(uint32_t baudRate)
 {
     if (baudRate == 0) {
         return 115200U;
     }
-    // shortcut: baud > 460800 clamped to 420000 on 100 MHz APB (-0.79% vs -3.12% @ 921600), upgrade if fractional baud HW exists
-    if (baudRate > 460800U) {
+    // shortcut: baud >= 460800 clamped to 420000 on 100 MHz APB (-0.79% vs -3.12% @ 460.8k/921.6k), upgrade if fractional baud HW exists
+    if (baudRate >= 460800U) {
         return 420000U;
     }
     return baudRate;
 }
 
-static uint8_t uartErrorStreak[2];
-static bool uartIrqSuppressed[2];
-static uint8_t uartCleanIdleTicks[2];
+static uint8_t uartErrorStreak[3];
+static bool uartIrqSuppressed[3];
+static uint8_t uartCleanIdleTicks[3];
 
-#define UART1_NOISE_SUPPRESS_THRESHOLD 16U
-#define UART1_IDLE_REARM_TICKS         5U
+#define UART_NOISE_SUPPRESS_THRESHOLD 16U
+#define UART_IDLE_REARM_TICKS         5U
 
 static void thejas32_uart_set_baudrate_ex(uint8_t ch, uint32_t baudRate, portOptions_e options, bool resetFifo)
 {
@@ -167,16 +192,13 @@ static void thejas32_uart_set_baudrate_ex(uint8_t ch, uint32_t baudRate, portOpt
         divisor = 1;
     }
 
-    // Configure stop bits & parity in LCR (Finding 1: Dynamic framing for SBUS 8E2 / standard 8N1)
+    // Configure stop bits & parity in LCR using official portOptions_e (never collide with SERIAL_BIDIR 0x08)
     uint8_t lcr = 0x03; // Default: 8 data bits, 1 stop bit, no parity
     if (options & SERIAL_STOPBITS_2) {
         lcr |= 0x04; // 2 stop bits (STB = 1)
     }
     if (options & SERIAL_PARITY_EVEN) {
         lcr |= 0x18; // Even parity enable (PEN = 1, EPS = 1)
-    }
-    if (options & SERIAL_PARITY_ODD) {
-        lcr |= 0x08; // Odd parity enable (PEN = 1, EPS = 0)
     }
 
     // Bounded wait for TX shift register idle (TEMT = 0x40) before latching DLAB across boot/FLASHER handoff
@@ -233,7 +255,7 @@ void uartReconfigure(uartPort_t *uartPort)
 
     // Ground Truth 8: Enable RX-only interrupt (bit 0 of UART_IE) after uartOpen() initializes rxCallback and buffers.
     // TX interrupt (bit 1) must remain strictly 0 to prevent level-triggered THRE storms.
-    const uint8_t irq = (ch == 0) ? THEJAS32_IRQ_UART0 : THEJAS32_IRQ_UART1;
+    const uint8_t irq = thejas32_uart_irq_num((uint8_t)ch);
     if (uartPort->port.mode & MODE_RX) {
         THEJAS32_UART(ch).UART_IE = 0x01;
         thejas32_interrupt_enable(irq);
@@ -266,7 +288,11 @@ void uartEnableTxInterrupt(uartPort_t *uartPort)
            (THEJAS32_UART(ch).UART_LSR & 0x20) &&
            (bytesWritten < 16)) {
         THEJAS32_UART(ch).UART_DR = uartPort->port.txBuffer[uartPort->port.txBufferTail];
-        uartPort->port.txBufferTail = (uartPort->port.txBufferTail + 1) % uartPort->port.txBufferSize;
+        uint32_t nextTail = uartPort->port.txBufferTail + 1U;
+        if (nextTail >= uartPort->port.txBufferSize) {
+            nextTail = 0U;
+        }
+        uartPort->port.txBufferTail = nextTail;
         bytesWritten++;
         THEJAS32_MEMORY_FENCE();
     }
@@ -285,9 +311,9 @@ void thejas32_uart_poll_tx(void)
     }
 }
 
-static bool uartLineNoiseSeen[2];
+static bool uartLineNoiseSeen[3];
 
-// Periodic / polled receive drain hook: enters uartIrqHandler() directly so LSR FE/PE flags are never wiped before inspection
+// Periodic / polled receive drain hook: enters uartIrqHandler() once so LSR FE/PE flags are never double-read or wiped
 void thejas32_uart_poll_rx(void)
 {
     for (int dev = 0; dev < UARTDEV_COUNT; dev++) {
@@ -295,22 +321,19 @@ void thejas32_uart_poll_rx(void)
         if (s->USARTx && s->port.rxBuffer && s->port.rxBufferSize > 0) {
             int8_t ch = uartGetIndex(s->USARTx);
             uint32_t prev = thejas32_atomic_enter();
-            if (ch >= 0 && ch < 2) {
-                uartLineNoiseSeen[ch] = false;
-            }
             uartIrqHandler(s);
-            if ((ch == 1) && uartIrqSuppressed[1] && (s->port.mode & MODE_RX)) {
-                if (!uartLineNoiseSeen[1] && ((THEJAS32_UART(1).UART_LSR & 0x1DU) == 0U)) {
-                    if (++uartCleanIdleTicks[1] >= UART1_IDLE_REARM_TICKS) {
-                        uartErrorStreak[1] = 0U;
-                        uartCleanIdleTicks[1] = 0U;
-                        uartIrqSuppressed[1] = false;
-                        THEJAS32_UART(1).UART_IE = 0x01U;
-                        thejas32_interrupt_enable(THEJAS32_IRQ_UART1);
+            if ((ch >= 1) && (ch < 3) && uartIrqSuppressed[ch] && (s->port.mode & MODE_RX)) {
+                if (!uartLineNoiseSeen[ch]) {
+                    if (++uartCleanIdleTicks[ch] >= UART_IDLE_REARM_TICKS) {
+                        uartErrorStreak[ch] = 0U;
+                        uartCleanIdleTicks[ch] = 0U;
+                        uartIrqSuppressed[ch] = false;
+                        THEJAS32_UART(ch).UART_IE = 0x01U;
+                        thejas32_interrupt_enable(thejas32_uart_irq_num((uint8_t)ch));
                         THEJAS32_MEMORY_FENCE();
                     }
                 } else {
-                    uartCleanIdleTicks[1] = 0U;
+                    uartCleanIdleTicks[ch] = 0U;
                 }
             }
             thejas32_atomic_exit(prev);
@@ -333,8 +356,11 @@ static inline void uartIngestRxByte(uartPort_t *s, uint8_t rxChar)
     if (s->port.rxCallback) {
         s->port.rxCallback(rxChar, s->port.rxCallbackData);
     } else {
-        // RX ring buffer head/tail collision guard prevents corrupting unread data
-        uint16_t nextHead = (s->port.rxBufferHead + 1) % s->port.rxBufferSize;
+        // RX ring buffer head/tail collision guard prevents corrupting unread data without integer modulo
+        uint32_t nextHead = s->port.rxBufferHead + 1U;
+        if (nextHead >= s->port.rxBufferSize) {
+            nextHead = 0U;
+        }
         if (nextHead != s->port.rxBufferTail) {
             s->port.rxBuffer[s->port.rxBufferHead] = rxChar;
             s->port.rxBufferHead = nextHead;
@@ -358,9 +384,9 @@ FAST_IRQ_HANDLER void uartIrqHandler(uartPort_t *s)
 
     // Phase 13.4 / C-DAC BSP: ETBEI stays 0; never read IIR in polled/RX handler (desyncs DW_apb_uart LSR&0x01)
 
-    // Reading Line Status Register (LSR) automatically clears Overrun Error (ORE),
-    // Parity Error (PE), Framing Error (FE), and Break (BI) flags on 16550 IP.
+    // Reading Line Status Register (LSR) once clears Overrun (ORE), Parity (PE), Framing (FE), and Break (BI).
     uint32_t lsr = thejas32_uart_read_lsr((uint8_t)ch);
+    bool passSawNoise = false;
 
     // Check Data Ready (LSR Bit 0) and ingest up to 32 bytes per pass (prevents lockup on break condition)
     uint8_t rxLimit = 32U;
@@ -370,24 +396,30 @@ FAST_IRQ_HANDLER void uartIrqHandler(uartPort_t *s)
             // Phase 13.3 / VEGA SDK: UART0 CLI & binary MSP ingest every DR byte; protocol CRCs guard corrupted frames
             uartIngestRxByte(s, rxChar);
         } else if ((lsr & 0x1CU) == 0U) {
-            // UART1 CRSF rejects PE/FE/BI line noise while tolerating OE so valid RC frames recover cleanly
-            uartErrorStreak[1] = 0U;
+            // External UART1/UART2 reject PE/FE/BI line noise while tolerating OE so valid RC/telemetry recovers
+            uartErrorStreak[ch] = 0U;
             uartIngestRxByte(s, rxChar);
         } else {
-            uartLineNoiseSeen[1] = true;
-            uartCleanIdleTicks[1] = 0U;
-            if (uartErrorStreak[1] < UART1_NOISE_SUPPRESS_THRESHOLD) {
-                uartErrorStreak[1]++;
+            passSawNoise = true;
+            uartCleanIdleTicks[ch] = 0U;
+            if (uartErrorStreak[ch] < UART_NOISE_SUPPRESS_THRESHOLD) {
+                uartErrorStreak[ch]++;
             }
-            if ((uartErrorStreak[1] >= UART1_NOISE_SUPPRESS_THRESHOLD) && !uartIrqSuppressed[1]) {
-                // Floating unpulled PA17 can storm 420 kbaud break/FE IRQs across resets; mask until clean idle
-                THEJAS32_UART(1).UART_IE = 0x00U;
-                thejas32_interrupt_disable(THEJAS32_IRQ_UART1);
-                uartIrqSuppressed[1] = true;
+            if ((uartErrorStreak[ch] >= UART_NOISE_SUPPRESS_THRESHOLD) && !uartIrqSuppressed[ch]) {
+                // Floating unpulled RX pin can storm break/FE IRQs across resets; mask until clean idle
+                THEJAS32_UART(ch).UART_IE = 0x00U;
+                thejas32_interrupt_disable(thejas32_uart_irq_num((uint8_t)ch));
+                uartIrqSuppressed[ch] = true;
             }
         }
         lsr = thejas32_uart_read_lsr((uint8_t)ch);
     }
+
+    if ((ch >= 1) && ((lsr & 0x1CU) != 0U)) {
+        passSawNoise = true;
+        uartCleanIdleTicks[ch] = 0U;
+    }
+    uartLineNoiseSeen[ch] = passSawNoise;
 
     // Opportunistically drain TX FIFO during interrupt service if transmitter ready (ETBEI stays 0)
     if ((THEJAS32_UART(ch).UART_LSR & 0x20) && (s->port.txBufferTail != s->port.txBufferHead)) {
@@ -397,20 +429,30 @@ FAST_IRQ_HANDLER void uartIrqHandler(uartPort_t *s)
     THEJAS32_MEMORY_FENCE();
 }
 
-static void thejas32_uart0_isr(void)
+static inline void thejas32_uart_isr_common(uint8_t ch, uartDeviceIdx_e devIdx)
 {
     // C-DAC HardwareSerial.cpp: ack IIR strictly inside hardware ISR entry (never inside polled paths)
-    volatile uint32_t iir = THEJAS32_UART(0).UART_IIR_FCR;
+    volatile uint32_t iir = THEJAS32_UART(ch).UART_IIR_FCR;
     (void)iir;
-    uartIrqHandler(&uartDevice[UARTDEV_0].port);
+    uartIrqHandler(&uartDevice[devIdx].port);
+}
+
+static void thejas32_uart0_isr(void)
+{
+    thejas32_uart_isr_common(0U, UARTDEV_0);
 }
 
 #ifdef USE_UART1
 void thejas32_uart1_isr(void)
 {
-    volatile uint32_t iir = THEJAS32_UART(1).UART_IIR_FCR;
-    (void)iir;
-    uartIrqHandler(&uartDevice[UARTDEV_1].port);
+    thejas32_uart_isr_common(1U, UARTDEV_1);
+}
+#endif
+
+#ifdef USE_UART2
+void thejas32_uart2_isr(void)
+{
+    thejas32_uart_isr_common(2U, UARTDEV_2);
 }
 #endif
 
@@ -450,6 +492,12 @@ uartPort_t *serialUART(uartDevice_t *uartdev, uint32_t baudRate, portMode_e mode
     else if (ch == 1) {
         thejas32_interrupt_disable(THEJAS32_IRQ_UART1);
         thejas32_interrupt_register(THEJAS32_IRQ_UART1, thejas32_uart1_isr);
+    }
+#endif
+#ifdef USE_UART2
+    else if (ch == 2) {
+        thejas32_interrupt_disable(THEJAS32_IRQ_UART2);
+        thejas32_interrupt_register(THEJAS32_IRQ_UART2, thejas32_uart2_isr);
     }
 #endif
 

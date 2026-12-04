@@ -204,13 +204,18 @@ TEST_F(AriesBusGpioTrapEdgeTest, Edge05_SerialUartOpenOptions_StopBits2AndEvenPa
 TEST_F(AriesBusGpioTrapEdgeTest, Edge06_Baud460800BoundaryVsGreaterThan460800ClampTo420000)
 {
     serialPinConfig_t pinCfg = {};
-    pinCfg.ioTagTx[0] = DEFIO_TAG_E__PA30;
-    pinCfg.ioTagRx[0] = DEFIO_TAG_E__PA31;
+    pinCfg.ioTagTx[0] = DEFIO_TAG_E__PB0;
+    pinCfg.ioTagRx[0] = DEFIO_TAG_E__PB1;
     uartPinConfigure(&pinCfg);
 
+    serialPort_t *s420 = uartOpen(SERIAL_PORT_UART0, nullptr, nullptr, 420000U, MODE_RXTX, SERIAL_NOT_INVERTED);
+    ASSERT_NE(s420, nullptr);
+    EXPECT_EQ(s420->baudRate, 420000U);
+
+    // 460800 baud yields -3.12% error @ 100 MHz (exceeds +-2.5% tolerance); Audit 3 clamps >= 460800 to 420000
     serialPort_t *s460 = uartOpen(SERIAL_PORT_UART0, nullptr, nullptr, 460800U, MODE_RXTX, SERIAL_NOT_INVERTED);
     ASSERT_NE(s460, nullptr);
-    EXPECT_EQ(s460->baudRate, 460800U);
+    EXPECT_EQ(s460->baudRate, 420000U);
 
     serialPort_t *s461 = uartOpen(SERIAL_PORT_UART0, nullptr, nullptr, 460801U, MODE_RXTX, SERIAL_NOT_INVERTED);
     ASSERT_NE(s461, nullptr);

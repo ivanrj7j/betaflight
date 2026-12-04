@@ -36,8 +36,12 @@ MCU_EXCLUDES += \
     common/uvarint.c \
     drivers/accgyro/accgyro_mpu6500.c \
     drivers/accgyro/accgyro_spi_mpu6500.c \
+    drivers/bus_i2c_busdev.c \
+    drivers/bus_i2c_soft.c \
+    drivers/bus_i2c_utils.c \
     drivers/bus_octospi.c \
     drivers/bus_quadspi.c \
+    drivers/serial_softserial.c \
     drivers/dshot_command.c \
     drivers/light_ws2811strip.c \
     drivers/pinio.c \

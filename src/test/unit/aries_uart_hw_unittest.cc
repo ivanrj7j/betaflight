@@ -26,7 +26,9 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
+#include <string>
 #include <vector>
 #include <cmath>
 
@@ -42,9 +44,27 @@ extern "C" {
 #include "drivers/serial_uart_impl.h"
 #include "aries_host_mmio.h"
 void unusedPinsInit(void);
+uint32_t handle_trap(uint32_t mcause, uint32_t mepc, uint32_t *sp);
 }
 
 namespace {
+
+static bool uart_hw_read_repo_file(const char *relPath, char *buf, size_t bufSize)
+{
+    static const char *const prefixes[] = { "../../", "../", "./", "../../../" };
+    for (size_t i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]); i++) {
+        char path[512];
+        snprintf(path, sizeof(path), "%s%s", prefixes[i], relPath);
+        FILE *f = fopen(path, "rb");
+        if (f) {
+            size_t n = fread(buf, 1, bufSize - 1U, f);
+            buf[n] = '\0';
+            fclose(f);
+            return n > 0U;
+        }
+    }
+    return false;
+}
 
 // Hardware Constants for C-DAC THEJAS32 16550 APB UART IP
 constexpr uint32_t THEJAS32_SYSTEM_CLOCK_HZ = 100000000UL; // 100 MHz APB
@@ -117,9 +137,9 @@ protected:
 TEST_F(AriesUartHwTest, Test_UART0_BaudRateDivisorMath_115200Baud_ErrorUnder1Percent) {
     constexpr uint32_t TARGET_BAUD = 115200U;
 
-    // Formula from C-DAC VEGA SDK & 16550 Specification:
-    // Divisor = Clock / (Baud * 16)
-    uint32_t divisor = THEJAS32_SYSTEM_CLOCK_HZ / (TARGET_BAUD * 16U);
+    // Formula from C-DAC VEGA SDK & 16550 Specification (round-to-nearest):
+    // Divisor = (Clock + (Baud * 8)) / (Baud * 16)
+    uint32_t divisor = (THEJAS32_SYSTEM_CLOCK_HZ + (TARGET_BAUD * 8U)) / (TARGET_BAUD * 16U);
     EXPECT_EQ(divisor, 54U); // 100,000,000 / 1,843,200 = 54.253 -> 54
 
     // Actual baud rate produced by Divisor 54
@@ -147,12 +167,8 @@ TEST_F(AriesUartHwTest, Test_UART0_BaudRateDivisorMath_115200Baud_ErrorUnder1Per
 TEST_F(AriesUartHwTest, Test_UART1_BaudRateDivisorMath_420000Baud_CRSFReceiver) {
     constexpr uint32_t CRSF_BAUD = 420000U;
 
-    uint32_t divisor = THEJAS32_SYSTEM_CLOCK_HZ / (CRSF_BAUD * 16U);
-    EXPECT_EQ(divisor, 14U); // 100,000,000 / 6,720,000 = 14.88 -> 14 or 15 depending on rounding
-
-    // Test with standard round-to-nearest: 100,000,000 / (420000 * 16) = 14.88 -> 15
     uint32_t rounded_divisor = (THEJAS32_SYSTEM_CLOCK_HZ + (CRSF_BAUD * 8U)) / (CRSF_BAUD * 16U);
-    EXPECT_EQ(rounded_divisor, 15U);
+    EXPECT_EQ(rounded_divisor, 15U); // 100,000,000 / 6,720,000 = 14.88 -> 15
 
     double actual_baud = static_cast<double>(THEJAS32_SYSTEM_CLOCK_HZ) / (16U * rounded_divisor);
     double baud_error_percent = std::abs((actual_baud - CRSF_BAUD) / CRSF_BAUD) * 100.0;
@@ -186,18 +202,17 @@ TEST_F(AriesUartHwTest, Test_UART0_DLAB_LatchSequenceAndFraming8N1) {
 }
 
 // =============================================================================
-// TEST 04: 16-Byte Hardware FIFO Activation (FCR = 0x07 / 0x01)
+// TEST 04 (Erratum 1 & Audit 3): 16550 FIFO Disabled (FCR = 0x00 Mandatory on Silicon)
 // =============================================================================
-TEST_F(AriesUartHwTest, Test_UART0_FIFOControlRegister_16ByteDepthEnabled) {
-    // Cold reset FIFO configuration: Enable FIFO, clear RX & TX queues
-    mock_uart0.IIR_FCR = FCR_FIFO_ENABLE | FCR_RX_FIFO_RESET | FCR_TX_FIFO_RESET;
-    EXPECT_EQ(mock_uart0.IIR_FCR, 0x07);
-    EXPECT_TRUE(mock_uart0.IIR_FCR & FCR_FIFO_ENABLE);
-
-    // Reconfigure FIFO configuration: Maintain FIFO enable without resetting queues
-    mock_uart0.IIR_FCR = FCR_FIFO_ENABLE;
-    EXPECT_EQ(mock_uart0.IIR_FCR, 0x01);
-    EXPECT_TRUE(mock_uart0.IIR_FCR & FCR_FIFO_ENABLE);
+TEST_F(AriesUartHwTest, Test_UART0_FIFOControlRegister_Erratum1DisabledFcrZero) {
+    // Erratum 1 / VEGA SDK & BSP: DW_apb_uart must keep FCR = 0x00 (1-byte register mode).
+    thejas32_host_reset_all();
+    IOInitGlobal();
+    serialPinConfig_t pinCfg = {};
+    uartPinConfigure(&pinCfg);
+    serialPort_t *sp0 = uartOpen(SERIAL_PORT_UART0, nullptr, nullptr, 115200U, MODE_RXTX, SERIAL_NOT_INVERTED);
+    ASSERT_NE(sp0, nullptr);
+    EXPECT_EQ(THEJAS32_UART(0).UART_IIR_FCR & 0xC0U, 0U);
 }
 
 // =============================================================================
@@ -215,27 +230,28 @@ TEST_F(AriesUartHwTest, Test_UART0_InterruptEnable_RXOnly_TXSuppressed) {
 }
 
 // =============================================================================
-// TEST 06: Dedicated Pin Tag Configuration (PA30 TX, PA31 RX)
+// TEST 06 (Audit 3 Critical-2): Dedicated Non-GPIO Pin Tags Free Header J9/J10 GPIOs
 // =============================================================================
-TEST_F(AriesUartHwTest, Test_UART0_DedicatedPinTags_PA30TX_PA31RX) {
-    // Assert target.h defines matching hardware wiring to CP2102N bridge
-#if defined(USE_UART0)
-    bool use_uart0 = true;
+TEST_F(AriesUartHwTest, Test_UART_DedicatedNonGpioPinTags_DoNotAliasHeaderJ9OrJ10) {
+#if defined(USE_UART0) && defined(USE_UART1) && defined(USE_UART2)
+    bool allUartsDefined = true;
 #else
-    bool use_uart0 = false;
+    bool allUartsDefined = false;
 #endif
-    EXPECT_TRUE(use_uart0);
+    EXPECT_TRUE(allUartsDefined) << "Audit 3: USE_UART0, USE_UART1, and USE_UART2 must be defined in target.h!";
 
 #define STRINGIFY_PIN2(x) #x
 #define STRINGIFY_PIN(x) STRINGIFY_PIN2(x)
 
-    // Verify pin macro definitions match target.h specification (Ground Truth 8: PA30 TX, PA31 RX)
-    EXPECT_STREQ(STRINGIFY_PIN(UART0_TX_PIN), "PA30");
-    EXPECT_STREQ(STRINGIFY_PIN(UART0_RX_PIN), "PA31");
-
-    // Assert pin names are non-empty
-    EXPECT_STRNE(STRINGIFY_PIN(UART0_TX_PIN), "NONE");
-    EXPECT_STRNE(STRINGIFY_PIN(UART0_RX_PIN), "NONE");
+    // Physical UART0 (Pins 108/107) and UART1 (Pins 45/50) must NOT alias J9/J10 GPIO PA30/31/16/17
+    EXPECT_STRNE(STRINGIFY_PIN(UART0_TX_PIN), "PA30");
+    EXPECT_STRNE(STRINGIFY_PIN(UART0_RX_PIN), "PA31");
+    EXPECT_STRNE(STRINGIFY_PIN(UART1_TX_PIN), "PA16");
+    EXPECT_STRNE(STRINGIFY_PIN(UART1_RX_PIN), "PA17");
+    EXPECT_EQ(DEFIO_TAG_GPIOID(IO_TAG(UART0_TX_PIN)), 1);
+    EXPECT_EQ(DEFIO_TAG_GPIOID(IO_TAG(UART0_RX_PIN)), 1);
+    EXPECT_EQ(DEFIO_TAG_GPIOID(IO_TAG(UART1_TX_PIN)), 1);
+    EXPECT_EQ(DEFIO_TAG_GPIOID(IO_TAG(UART1_RX_PIN)), 1);
 }
 
 // =============================================================================
@@ -351,27 +367,25 @@ TEST_F(AriesUartHwTest, Test_UART0_MultiBurstTxDrain_EvacuateComplete64BytePaylo
 }
 
 // =============================================================================
-// TEST 10: UART Parity Options - Odd Parity Support (Audit Finding 6)
+// TEST 10 (Audit 3 Critical-1): Real portOptions_e — SERIAL_BIDIR (0x08) Must Not Inject Odd Parity
 // =============================================================================
-TEST_F(AriesUartHwTest, Test_UART0_ParityOption_OddParityBitSet) {
-    // 16550 LCR: Bit 3 = Parity Enable (PEN=0x08), Bit 4 = Even Parity Select (EPS=0x10)
-    // Even parity: PEN=1, EPS=1 -> 0x18
-    // Odd parity:  PEN=1, EPS=0 -> 0x08
-    uint8_t lcr_odd = 0x03; // Base 8N1
-    uint32_t options_odd = 0x08; // SERIAL_PARITY_ODD
-    if (options_odd & 0x08) {
-        lcr_odd |= 0x08;
-    }
+TEST_F(AriesUartHwTest, Test_UART0_Framing_BidirDoesNotInjectOddParity) {
+    thejas32_host_reset_all();
+    IOInitGlobal();
+    serialPinConfig_t pinCfg = {};
+    uartPinConfigure(&pinCfg);
 
-    EXPECT_EQ(lcr_odd & 0x08, 0x08); // PEN enabled
-    EXPECT_EQ(lcr_odd & 0x10, 0x00); // EPS cleared (odd parity)
+    // SERIAL_BIDIR == (1 << 3) == 0x08 in drivers/serial.h (mspConfig()->halfDuplex): must stay 8N1 (LCR=0x03)
+    serialPort_t *sp0 = uartOpen(SERIAL_PORT_UART0, nullptr, nullptr, 115200U, MODE_RXTX, SERIAL_BIDIR);
+    ASSERT_NE(sp0, nullptr);
+    EXPECT_EQ(THEJAS32_UART(0).UART_LCR & 0x1FU, 0x03U)
+        << "Audit 3 Critical-1: SERIAL_PARITY_ODD (0x08) collided with SERIAL_BIDIR (0x08), forcing odd parity!";
 
-    uint8_t lcr_even = 0x03;
-    uint32_t options_even = 0x10; // SERIAL_PARITY_EVEN
-    if (options_even & 0x10) {
-        lcr_even |= 0x18;
-    }
-    EXPECT_EQ(lcr_even & 0x18, 0x18); // PEN and EPS both enabled (even parity)
+    // Even parity + 2 stop bits (SBUS 8E2): PEN(0x08) | EPS(0x10) | STB(0x04) | WLS(0x03) == 0x1F
+    serialPort_t *sp1 = uartOpen(SERIAL_PORT_USART1, nullptr, nullptr, 100000U, MODE_RX,
+                                 (portOptions_e)(SERIAL_PARITY_EVEN | SERIAL_STOPBITS_2));
+    ASSERT_NE(sp1, nullptr);
+    EXPECT_EQ(THEJAS32_UART(1).UART_LCR & 0x1FU, 0x1FU);
 }
 
 // =============================================================================
@@ -701,49 +715,38 @@ TEST_F(AriesUartHwTest, Test_RealSerialUartAriesC_InitOrderNullGuardsAndPollRxEr
 }
 
 // =============================================================================
-// TEST 18 (Erratum 11): uartPinConfigure() Claims OWNER_SERIAL_TX/RX Before unusedPinsInit()
+// TEST 18 (Audit 3 Critical-2): Default uartPinConfigure() Frees PA16/17/30/31 GPIOs & Protects Owned Pins
 // =============================================================================
-TEST_F(AriesUartHwTest, Test_UART_PinConfigureClaimsSerialOwnersAndSurvivesUnusedPinsInit)
+TEST_F(AriesUartHwTest, Test_UART_PinConfigure_DedicatedPortBFreesHeaderGpiosAndProtectsLed)
 {
-    // Arrange: Clean GPIO descriptors & host MMIO, configure UART0 (PA30/PA31) & UART1 (PA16/PA17)
     thejas32_host_reset_all();
     IOInitGlobal();
 
-    IO_t u0Tx = IOGetByTag(DEFIO_TAG_E__PA30);
-    IO_t u0Rx = IOGetByTag(DEFIO_TAG_E__PA31);
-    IO_t u1Tx = IOGetByTag(DEFIO_TAG_E__PA16);
-    IO_t u1Rx = IOGetByTag(DEFIO_TAG_E__PA17);
-    IO_t ld1Blue = IOGetByTag(DEFIO_TAG_E__PA23);
-    IO_t ld1Red  = IOGetByTag(DEFIO_TAG_E__PA24);
-    ASSERT_NE(u0Tx, nullptr);
-    ASSERT_NE(u0Rx, nullptr);
-    ASSERT_NE(u1Tx, nullptr);
-    ASSERT_NE(u1Rx, nullptr);
+    IO_t u0TxGpio = IOGetByTag(DEFIO_TAG_E__PA30);
+    IO_t u0RxGpio = IOGetByTag(DEFIO_TAG_E__PA31);
+    IO_t u1TxGpio = IOGetByTag(DEFIO_TAG_E__PA16);
+    IO_t u1RxGpio = IOGetByTag(DEFIO_TAG_E__PA17);
+    IO_t ld1Blue  = IOGetByTag(DEFIO_TAG_E__PA23);
+    IO_t ld1Red   = IOGetByTag(DEFIO_TAG_E__PA24);
+    IO_t motor1   = IOGetByTag(DEFIO_TAG_E__PA1);
 
-    serialPinConfig_t pinCfg = {};
-    pinCfg.ioTagTx[0] = DEFIO_TAG_E__PA30;
-    pinCfg.ioTagRx[0] = DEFIO_TAG_E__PA31;
-    pinCfg.ioTagTx[1] = DEFIO_TAG_E__PA16;
-    pinCfg.ioTagRx[1] = DEFIO_TAG_E__PA17;
-
-    // Act 1: Configure pins as fc/init.c line 551 does prior to unusedPinsInit() at line 1080
+    serialPinConfig_t pinCfg = {}; // Uses board defaults (PB0..PB5 non-GPIO dedicated tags)
     uartPinConfigure(&pinCfg);
 
-    // Assert 1: All 4 active UART pins must be claimed (no longer OWNER_FREE)
-    EXPECT_EQ(IOGetOwner(u0Tx), OWNER_SERIAL_TX)
-        << "UART0 TX (PA30) stayed OWNER_FREE after uartPinConfigure()!";
-    EXPECT_EQ(IOGetOwner(u0Rx), OWNER_SERIAL_RX)
-        << "UART0 RX (PA31) stayed OWNER_FREE after uartPinConfigure()!";
-    EXPECT_EQ(IOGetOwner(u1Tx), OWNER_SERIAL_TX)
-        << "UART1 TX (PA16) stayed OWNER_FREE after uartPinConfigure()!";
-    EXPECT_EQ(IOGetOwner(u1Rx), OWNER_SERIAL_RX)
-        << "UART1 RX (PA17) stayed OWNER_FREE after uartPinConfigure()!";
+    // Header J9 (PA30/31) and J10 (PA16/17) GPIOs must remain OWNER_FREE
+    EXPECT_EQ(IOGetOwner(u0TxGpio), OWNER_FREE) << "Audit 3: UART0 must not claim GPIO PA30!";
+    EXPECT_EQ(IOGetOwner(u0RxGpio), OWNER_FREE) << "Audit 3: UART0 must not claim GPIO PA31!";
+    EXPECT_EQ(IOGetOwner(u1TxGpio), OWNER_FREE) << "Audit 3: UART1 must not claim GPIO PA16!";
+    EXPECT_EQ(IOGetOwner(u1RxGpio), OWNER_FREE) << "Audit 3: UART1 must not claim GPIO PA17!";
 
-    // Act 2: Set idle-HIGH TX mark lines and stale OUT_PP LOW on unowned LD1 pins, then run unusedPinsInit()
-    IOConfigGPIO(u0Tx, IOCFG_OUT_PP);
-    IOHi(u0Tx);
-    IOConfigGPIO(u1Tx, IOCFG_OUT_PP);
-    IOHi(u1Tx);
+    // Virtual dedicated Port B tags yield IO_NONE, keeping PA0..PA31 untouched while UART tx still works
+    EXPECT_EQ(IOGetByTag(DEFIO_TAG_MAKE(1, 0)), IO_NONE);
+    serialPort_t *sp0 = uartOpen(SERIAL_PORT_UART0, nullptr, nullptr, 115200U, MODE_RXTX, SERIAL_NOT_INVERTED);
+    ASSERT_NE(sp0, nullptr);
+    EXPECT_TRUE(sp0->vTable->isSerialTransmitBufferEmpty(sp0));
+
+    IOInit(motor1, OWNER_MOTOR, 0U);
+    IOConfigGPIO(motor1, IOCFG_OUT_PP);
     IOConfigGPIO(ld1Blue, IOCFG_OUT_PP);
     IOConfigGPIO(ld1Red,  IOCFG_OUT_PP);
     IOLo(ld1Blue);
@@ -751,19 +754,76 @@ TEST_F(AriesUartHwTest, Test_UART_PinConfigureClaimsSerialOwnersAndSurvivesUnuse
 
     unusedPinsInit();
 
-    // Assert 2: Owned UART TX pins retain DIR=1 & HIGH mark level, while unowned LD1 pins go High-Z (DIR=0)
-    EXPECT_NE(thejas32_host_gpio_dir[1] & (1U << (30U - 16U)), 0U)
-        << "unusedPinsInit() overwrote UART0 TX PA30 because it was not owned!";
-    EXPECT_NE(thejas32_host_gpio_data[1][30U - 16U], 0U);
-    EXPECT_NE(thejas32_host_gpio_dir[1] & (1U << (16U - 16U)), 0U)
-        << "unusedPinsInit() overwrote UART1 TX PA16 because it was not owned!";
-    EXPECT_NE(thejas32_host_gpio_data[1][16U - 16U], 0U);
+    EXPECT_NE(thejas32_host_gpio_dir[0] & (1U << 1U), 0U);
     EXPECT_EQ(thejas32_host_gpio_dir[1] & (1U << (23U - 16U)), 0U);
     EXPECT_EQ(thejas32_host_gpio_dir[1] & (1U << (24U - 16U)), 0U);
+    EXPECT_EQ(thejas32_host_gpio_dir[1] & (1U << (30U - 16U)), 0U);
+    EXPECT_EQ(thejas32_host_gpio_dir[1] & (1U << (16U - 16U)), 0U);
+}
 
-    // Real-world flight consequence:
-    // Leaving PA16/17/30/31 OWNER_FREE exposes CP2102N UART0 (J9) & CRSF UART1 (J10) pins to unusedPinsInit()
-    // clamping between init.c:551 and initPhase3() line 1080.
+// =============================================================================
+// TEST 19 (Audit 3 Medium): 460,800 Baud Clamped (<= +-2.5%) & Zero % Modulo in TX/RX Hot Loops
+// =============================================================================
+TEST_F(AriesUartHwTest, Test_UART_BaudClamp_460800ClampedAndZeroModuloHotPath)
+{
+    thejas32_host_reset_all();
+    IOInitGlobal();
+    serialPinConfig_t pinCfg = {};
+    uartPinConfigure(&pinCfg);
+
+    serialPort_t *sp0 = uartOpen(SERIAL_PORT_UART0, nullptr, nullptr, 460800U, MODE_RXTX, SERIAL_NOT_INVERTED);
+    ASSERT_NE(sp0, nullptr);
+    EXPECT_EQ(sp0->baudRate, 420000U)
+        << "Audit 3 Medium: 460800 baud yields -3.12% error @ 100 MHz APB and must clamp to 420000!";
+
+    static char srcBuf[32768];
+    ASSERT_TRUE(uart_hw_read_repo_file("src/platform/ARIES/serial_uart_aries.c", srcBuf, sizeof(srcBuf)));
+    const char *txIntFn = strstr(srcBuf, "void uartEnableTxInterrupt(");
+    const char *pollTxFn = strstr(srcBuf, "void thejas32_uart_poll_tx(");
+    ASSERT_TRUE(txIntFn != nullptr && pollTxFn != nullptr && txIntFn < pollTxFn);
+    const std::string txIntBody(txIntFn, (size_t)(pollTxFn - txIntFn));
+    EXPECT_EQ(txIntBody.find('%'), std::string::npos)
+        << "Audit 3 Medium: uartEnableTxInterrupt() still contains '%' integer modulo in atomic loop!";
+
+    const char *ingestFn = strstr(srcBuf, "static inline void uartIngestRxByte(");
+    const char *irqFn = strstr(srcBuf, "FAST_IRQ_HANDLER void uartIrqHandler(");
+    ASSERT_TRUE(ingestFn != nullptr && irqFn != nullptr && ingestFn < irqFn);
+    const std::string ingestBody(ingestFn, (size_t)(irqFn - ingestFn));
+    EXPECT_EQ(ingestBody.find('%'), std::string::npos)
+        << "Audit 3 Medium: uartIngestRxByte() still contains '%' integer modulo in 420k CRSF ISR!";
+}
+
+// =============================================================================
+// TEST 20 (Audit 3 High-2): UART2 (0x10000300, IRQ 2) Full Open, ISR RX & Polled TX Support
+// =============================================================================
+TEST_F(AriesUartHwTest, Test_UART2_Controller_OpenConfigureIsrAndPollDrain)
+{
+    thejas32_host_reset_all();
+    IOInitGlobal();
+    serialPinConfig_t pinCfg = {};
+    pinCfg.ioTagTx[2] = DEFIO_TAG_MAKE(1, 4);
+    pinCfg.ioTagRx[2] = DEFIO_TAG_MAKE(1, 5);
+    uartPinConfigure(&pinCfg);
+
+    serialPort_t *sp2 = uartOpen(SERIAL_PORT_USART2, real_uart_rx_cb, nullptr, 115200U, MODE_RXTX, SERIAL_NOT_INVERTED);
+    ASSERT_NE(sp2, nullptr) << "Audit 3 High-2: UART2 (0x10000300, IRQ 2) must be implemented & openable!";
+
+    g_real_uart_rx_count = 0U;
+    g_real_uart_last_byte = 0U;
+    EXPECT_EQ(THEJAS32_UART(2).UART_IE & 0xFFU, 0x01U);
+    EXPECT_NE(THEJAS32_INTR_CTRL.INTR_EN & (1UL << THEJAS32_IRQ_UART2), 0U);
+
+    // Exercise UART2 hardware ISR via INTC dispatch & polled TX drain
+    THEJAS32_UART(2).UART_DR = 0x5AU;
+    THEJAS32_UART(2).UART_LSR = 0x61U;
+    THEJAS32_INTR_CTRL.INTR_STATUS = (1UL << THEJAS32_IRQ_UART2);
+    handle_trap(0x8000000BUL, 0U, nullptr);
+    EXPECT_EQ(g_real_uart_rx_count, 1U);
+    EXPECT_EQ(g_real_uart_last_byte, 0x5AU);
+
+    THEJAS32_UART(2).UART_LSR = 0x60U;
+    sp2->vTable->serialWrite(sp2, 0x3CU);
+    EXPECT_EQ(THEJAS32_UART(2).UART_DR & 0xFFU, 0x3CU);
 }
 
 } // namespace

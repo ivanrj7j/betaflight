@@ -115,7 +115,15 @@ extern "C" {
     float motor[MAX_SUPPORTED_MOTORS];
     float motor_disarmed[MAX_SUPPORTED_MOTORS];
     const uint32_t baudRates[BAUD_COUNT] = { 0, 9600, 19200, 38400, 57600, 115200, 230400, 250000, 400000, 460800, 500000, 921600 };
-    const serialPortIdentifier_e serialPortIdentifiers[SERIAL_PORT_COUNT] = { SERIAL_PORT_UART0 };
+    const serialPortIdentifier_e serialPortIdentifiers[SERIAL_PORT_COUNT] = {
+        SERIAL_PORT_UART0,
+#ifdef USE_UART1
+        SERIAL_PORT_USART1,
+#endif
+#ifdef USE_UART2
+        SERIAL_PORT_USART2,
+#endif
+    };
     const lookupTableEntry_t lookupTables[] = { { nullptr, 0 } };
     const char pidNames[] = "ROLL\0PITCH\0YAW\0LEVEL\0";
     const uint8_t voltageMeterADCtoIDMap[MAX_VOLTAGE_SENSOR_ADC] = { 0 };

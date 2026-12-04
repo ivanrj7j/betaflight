@@ -68,11 +68,14 @@ void IOConfigGPIO(IO_t io, ioConfig_t cfg)
 
     uint8_t pin_in_bank = (uint8_t)(pin & 0x0FU);
     volatile uint16_t *dir = thejas32_gpio_dir_ptr(pin);
+    volatile uint16_t *reg = thejas32_gpio_data_ptr(pin);
 
     uint8_t mode = cfg & 0x03;
     uint32_t prev = thejas32_atomic_enter();
     if (mode == THEJAS32_GPIO_MODE_OUTPUT_OD) {
-        // shortcut: emulate open-drain via DIR RMW under MIE guard; switch if HW open-drain pad ctrl added
+        // shortcut: emulate open-drain via DIR RMW under MIE guard; clear DATA=0 first so IOLo never glitches HIGH
+        *reg = 0;
+        THEJAS32_MEMORY_FENCE();
         open_drain_mask |= (1UL << pin);
         *dir &= ~(1U << pin_in_bank);
     } else if (mode == THEJAS32_GPIO_MODE_OUTPUT) {
@@ -129,12 +132,13 @@ FAST_CODE void IOLo(IO_t io)
     uint8_t pin_in_bank = (uint8_t)(pin & 0x0FU);
 
     if (open_drain_mask & (1UL << pin)) {
-        // Open-Drain LOW: Actively drive down (Direction = Output, Data = 0)
+        // Open-Drain LOW: Clear DATA=0 strictly before enabling output DIR (prevents HIGH contention spike)
         volatile uint16_t *dir = thejas32_gpio_dir_ptr(pin);
         volatile uint16_t *reg = thejas32_gpio_data_ptr(pin);
         uint32_t prev = thejas32_atomic_enter();
-        *dir |= (1U << pin_in_bank);
         *reg = 0;
+        THEJAS32_MEMORY_FENCE();
+        *dir |= (1U << pin_in_bank);
         thejas32_atomic_exit(prev);
     } else {
         // Push-Pull LOW: Single-instruction atomic address-decoded store

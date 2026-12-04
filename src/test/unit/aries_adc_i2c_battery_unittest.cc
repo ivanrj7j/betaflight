@@ -230,4 +230,36 @@ TEST_F(AriesAdcI2cBatteryTest, Test_BatteryProfileSwitch_ClampsInvalidProfileInd
     EXPECT_EQ(systemConfig()->activeBatteryProfile, BATTERY_PROFILE_COUNT - 1U);
 }
 
+// =============================================================================
+// TEST 07 (Audit 3 High-1): VEGA BSP I2C0/I2C1/I2C2(IIC_ADC) Bases & _REG8 Struct
+// =============================================================================
+TEST_F(AriesAdcI2cBatteryTest, Test_BspThejas32_I2c012BaseAddressesAndReg8StructMatchVegaBsp)
+{
+#ifdef USE_I2C
+    FAIL() << "USE_I2C must remain disabled pending U9 chip & pull-up confirmation!";
+#endif
+#ifdef USE_ADC
+    FAIL() << "USE_ADC must remain disabled pending U9 chip confirmation!";
+#endif
+    static char bspBuf[32768];
+    static char platBuf[32768];
+    ASSERT_TRUE(adc_read_repo_file("src/platform/ARIES/include/platform/bsp_thejas32.h", bspBuf, sizeof(bspBuf)));
+    ASSERT_TRUE(adc_read_repo_file("src/platform/ARIES/include/platform/platform.h", platBuf, sizeof(platBuf)));
+
+    EXPECT_NE(strstr(bspBuf, "THEJAS32_I2C0_BASE"), nullptr)
+        << "Audit 3 High-1: bsp_thejas32.h must define THEJAS32_I2C0_BASE (0x10000800UL)!";
+    EXPECT_NE(strstr(bspBuf, "THEJAS32_I2C1_BASE"), nullptr)
+        << "Audit 3 High-1: bsp_thejas32.h must define THEJAS32_I2C1_BASE (0x10000900UL)!";
+    EXPECT_NE(strstr(bspBuf, "THEJAS32_I2C2_BASE"), nullptr)
+        << "Audit 3 High-1: bsp_thejas32.h must define THEJAS32_I2C2_BASE (0x10001000UL IIC_ADC)!";
+    EXPECT_NE(strstr(bspBuf, "0x10000900UL"), nullptr);
+    EXPECT_NE(strstr(bspBuf, "thejas32_i2c_t"), nullptr)
+        << "Audit 3 High-1: bsp_thejas32.h must define byte-wide _REG8 thejas32_i2c_t (CR..TXCLR 0x00..0x0A)!";
+    EXPECT_NE(strstr(bspBuf, "TXCLR"), nullptr);
+    EXPECT_NE(strstr(bspBuf, "THEJAS32_I2C(n)"), nullptr);
+    EXPECT_EQ(strstr(platBuf, "I2CDEV_COUNT                1"), nullptr)
+        << "Audit 3 High-1: platform.h I2CDEV_COUNT must be 3 matching I2C0/I2C1/I2C2 (IIC_ADC)!";
+    EXPECT_NE(strstr(platBuf, "I2CDEV_COUNT                3"), nullptr);
+}
+
 } // namespace

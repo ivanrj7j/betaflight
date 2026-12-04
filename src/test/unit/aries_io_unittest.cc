@@ -31,7 +31,9 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
+#include <string>
 #include <vector>
 #include <unordered_set>
 
@@ -542,39 +544,36 @@ TEST_F(AriesIoTest, Test_GPIO_UnusedPinsInitSetsUnclaimedPinsHighZAndSparesLd1Rg
 
     IO_t motor0  = IOGetByTag(DEFIO_TAG_MAKE(0, 1));  // PA1 Motor 1
     IO_t spiCs   = IOGetByTag(DEFIO_TAG_MAKE(0, 8));  // PA8 Gyro SPI0 CS
-    IO_t uart1Tx = IOGetByTag(DEFIO_TAG_MAKE(0, 16)); // PA16 UART1 TX
-    IO_t uart1Rx = IOGetByTag(DEFIO_TAG_MAKE(0, 17)); // PA17 UART1 RX
+    IO_t gpio16  = IOGetByTag(DEFIO_TAG_MAKE(0, 16)); // PA16 Free Header J10_11
+    IO_t gpio17  = IOGetByTag(DEFIO_TAG_MAKE(0, 17)); // PA17 Free Header J10_9
     IO_t led0    = IOGetByTag(DEFIO_TAG_MAKE(0, 22)); // PA22 LD1_4 Green (active-LOW: HIGH = OFF)
-    IO_t uart0Tx = IOGetByTag(DEFIO_TAG_MAKE(0, 30)); // PA30 UART0 TX
-    IO_t uart0Rx = IOGetByTag(DEFIO_TAG_MAKE(0, 31)); // PA31 UART0 RX
+    IO_t gpio30  = IOGetByTag(DEFIO_TAG_MAKE(0, 30)); // PA30 Free Header J9_2
+    IO_t gpio31  = IOGetByTag(DEFIO_TAG_MAKE(0, 31)); // PA31 Free Header J9_1
     ASSERT_NE(motor0, nullptr);
     ASSERT_NE(spiCs, nullptr);
-    ASSERT_NE(uart1Tx, nullptr);
-    ASSERT_NE(uart1Rx, nullptr);
+    ASSERT_NE(gpio16, nullptr);
+    ASSERT_NE(gpio17, nullptr);
     ASSERT_NE(led0, nullptr);
-    ASSERT_NE(uart0Tx, nullptr);
-    ASSERT_NE(uart0Rx, nullptr);
+    ASSERT_NE(gpio30, nullptr);
+    ASSERT_NE(gpio31, nullptr);
+    EXPECT_EQ(IOGetByTag(DEFIO_TAG_MAKE(1, 0)), IO_NONE);
 
     IOInit(motor0,  OWNER_MOTOR,     1U);
     IOInit(spiCs,   OWNER_SPI_CS,    0U);
-    IOInit(uart1Tx, OWNER_SERIAL_TX, 2U);
-    IOInit(uart1Rx, OWNER_SERIAL_RX, 2U);
     IOInit(led0,    OWNER_LED,       0U);
-    IOInit(uart0Tx, OWNER_SERIAL_TX, 1U);
-    IOInit(uart0Rx, OWNER_SERIAL_RX, 1U);
 
     IOConfigGPIO(motor0,  IOCFG_OUT_PP);
     IOConfigGPIO(spiCs,   IOCFG_OUT_PP);
-    IOConfigGPIO(uart1Tx, IOCFG_OUT_PP);
-    IOConfigGPIO(uart1Rx, IOCFG_IN_FLOATING);
+    IOConfigGPIO(gpio16,  IOCFG_OUT_PP);
+    IOConfigGPIO(gpio17,  IOCFG_IN_FLOATING);
     IOConfigGPIO(led0,    IOCFG_OUT_PP);
-    IOConfigGPIO(uart0Tx, IOCFG_OUT_PP);
-    IOConfigGPIO(uart0Rx, IOCFG_IN_FLOATING);
+    IOConfigGPIO(gpio30,  IOCFG_OUT_PP);
+    IOConfigGPIO(gpio31,  IOCFG_IN_FLOATING);
     IOLo(motor0);
     IOHi(spiCs);
-    IOHi(uart1Tx);
+    IOHi(gpio16);
     IOHi(led0);
-    IOHi(uart0Tx);
+    IOHi(gpio30);
 
     // Pre-seed unclaimed pins (headers + active-LOW RGB LD1 PA23 Blue / PA24 Red) as stale push-pull LOW / OD
     // Erratum 11 regression check: driving PA23=0 & PA24=0 turns LD1 Blue+Red ON (Purple with PA22=1)!
@@ -616,19 +615,18 @@ TEST_F(AriesIoTest, Test_GPIO_UnusedPinsInitSetsUnclaimedPinsHighZAndSparesLd1Rg
     EXPECT_EQ(thejas32_host_gpio_dir[1] & (1U << (24U - 16U)), 0U)
         << "PA24 (LD1 Red active-LOW) must remain High-Z input so Red channel stays OFF!";
 
-    // Assert 2: Claimed pins retain their configured direction and output level undisturbed
+    // Assert 2: Claimed pins retain config while free PA16/17/30/31 go High-Z (DIR=0)
     EXPECT_NE(thejas32_host_gpio_dir[0] & (1U << 1U), 0U);
     EXPECT_EQ(thejas32_host_gpio_data[0][1], 0U);
     EXPECT_NE(thejas32_host_gpio_dir[0] & (1U << 8U), 0U);
     EXPECT_NE(thejas32_host_gpio_data[0][8], 0U);
-    EXPECT_NE(thejas32_host_gpio_dir[1] & (1U << (16U - 16U)), 0U);
-    EXPECT_NE(thejas32_host_gpio_data[1][16U - 16U], 0U);
+    EXPECT_EQ(thejas32_host_gpio_dir[1] & (1U << (16U - 16U)), 0U);
     EXPECT_EQ(thejas32_host_gpio_dir[1] & (1U << (17U - 16U)), 0U);
     EXPECT_NE(thejas32_host_gpio_dir[1] & (1U << (22U - 16U)), 0U);
     EXPECT_NE(thejas32_host_gpio_data[1][22U - 16U], 0U);
-    EXPECT_NE(thejas32_host_gpio_dir[1] & (1U << (30U - 16U)), 0U);
-    EXPECT_NE(thejas32_host_gpio_data[1][30U - 16U], 0U);
-    EXPECT_EQ(IOGetOwner(uart0Rx), OWNER_SERIAL_RX);
+    EXPECT_EQ(thejas32_host_gpio_dir[1] & (1U << (30U - 16U)), 0U);
+    EXPECT_EQ(thejas32_host_gpio_dir[1] & (1U << (31U - 16U)), 0U);
+    EXPECT_EQ(IOGetOwner(gpio31), OWNER_FREE);
 
     // Real-world flight consequence:
     // ARIES v3.0 LD1 RGB channels (PA22 Green, PA23 Blue, PA24 Red) are active-LOW (0=ON, 1=OFF) and
@@ -681,6 +679,70 @@ TEST_F(AriesIoTest, Test_GPIO_UnusedPinsInitCoversBothBanksAsHighZWithoutCrossBa
 
     // Real-world flight consequence:
     // Dual-bank High-Z parking must keep claimed PA22 output untouched without aliasing onto Bank 0 PA6 or PA23/PA24.
+}
+
+// =============================================================================
+// GROUP E9 (Audit 3 High-3): Open-Drain Config & IOLo() Clear Data Before DIR (I2C Unstick Safe)
+// =============================================================================
+TEST_F(AriesIoTest, Test_GPIO_OpenDrain_LoAndConfigClearDataBeforeDirForI2cUnstick)
+{
+    static char ioBuf[16384];
+    static const char *const prefixes[] = { "../../", "../", "./", "../../../" };
+    bool loaded = false;
+    for (size_t i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]) && !loaded; i++) {
+        char path[512];
+        snprintf(path, sizeof(path), "%ssrc/platform/ARIES/io_aries.c", prefixes[i]);
+        FILE *f = fopen(path, "rb");
+        if (f) {
+            size_t n = fread(ioBuf, 1, sizeof(ioBuf) - 1U, f);
+            ioBuf[n] = '\0';
+            fclose(f);
+            loaded = (n > 0U);
+        }
+    }
+    ASSERT_TRUE(loaded);
+
+    const char *ioLoFn = strstr(ioBuf, "FAST_CODE void IOLo(");
+    const char *toggleFn = strstr(ioBuf, "void IOToggle(");
+    ASSERT_TRUE(ioLoFn != nullptr && toggleFn != nullptr && ioLoFn < toggleFn);
+    const std::string ioLoBody(ioLoFn, (size_t)(toggleFn - ioLoFn));
+
+    const size_t odBranch = ioLoBody.find("if (open_drain_mask");
+    const size_t elseBranch = ioLoBody.find("} else {", odBranch);
+    ASSERT_TRUE(odBranch != std::string::npos && elseBranch != std::string::npos);
+    const std::string odLoBlock = ioLoBody.substr(odBranch, elseBranch - odBranch);
+
+    const size_t regZeroPos = odLoBlock.find("*reg = 0;");
+    const size_t dirSetPos  = odLoBlock.find("*dir |=");
+    ASSERT_TRUE(regZeroPos != std::string::npos && dirSetPos != std::string::npos);
+    EXPECT_LT(regZeroPos, dirSetPos)
+        << "Audit 3 High-3: IOLo() drives *dir |= bit before clearing *reg = 0, glitching open-drain SCL/SDA HIGH!";
+
+    const char *cfgFn = strstr(ioBuf, "void IOConfigGPIO(");
+    const char *ioHiFn = strstr(ioBuf, "FAST_CODE void IOHi(");
+    ASSERT_TRUE(cfgFn != nullptr && ioHiFn != nullptr && cfgFn < ioHiFn);
+    const std::string cfgBody(cfgFn, (size_t)(ioHiFn - cfgFn));
+    const size_t odCfgPos = cfgBody.find("THEJAS32_GPIO_MODE_OUTPUT_OD");
+    const size_t ppCfgPos = cfgBody.find("THEJAS32_GPIO_MODE_OUTPUT)");
+    ASSERT_TRUE(odCfgPos != std::string::npos && ppCfgPos != std::string::npos);
+    const std::string odCfgBlock = cfgBody.substr(odCfgPos, ppCfgPos - odCfgPos);
+    EXPECT_NE(odCfgBlock.find("*reg = 0"), std::string::npos)
+        << "Audit 3 High-3: IOConfigGPIO(OUT_OD) must pre-clear GPIO_DATA = 0 before open-drain driving!";
+
+    // Runtime i2cUnstick() transition: OUT_PP HIGH -> IOCFG_OUT_OD -> IOLo() keeps DATA == 0
+    thejas32_host_reset_all();
+    IOInitGlobal();
+    IO_t scl = IOGetByTag(DEFIO_TAG_MAKE(0, 1));
+    IOConfigGPIO(scl, IOCFG_OUT_PP);
+    IOHi(scl);
+    ASSERT_NE(thejas32_host_gpio_data[0][1], 0U);
+
+    IOConfigGPIO(scl, IOCFG_OUT_OD);
+    EXPECT_EQ(thejas32_host_gpio_data[0][1], 0U);
+    thejas32_host_gpio_data[0][1] = (1U << 1U); // Re-inject stale latch before IOLo()
+    IOLo(scl);
+    EXPECT_NE(thejas32_host_gpio_dir[0] & (1U << 1U), 0U);
+    EXPECT_EQ(thejas32_host_gpio_data[0][1], 0U);
 }
 
 } // namespace

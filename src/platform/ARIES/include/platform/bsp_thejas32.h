@@ -30,14 +30,18 @@ extern "C" {
 #define THEJAS32_SRAM_ORIGIN        0x00202000UL
 #define THEJAS32_SRAM_CEILING       0x0023FFFFUL
 
-/* Peripheral APB/MMIO Base Addresses */
+/* Peripheral APB/MMIO Base Addresses (reconciled against VEGA SDK & VEGA BSP platform.h) */
 #define THEJAS32_UART_BASE          0x10000100UL
 #define THEJAS32_SPI_0_1_BASE       0x10000600UL
 #define THEJAS32_SPI_2_3_BASE       0x10200100UL
-#define THEJAS32_I2C_BASE           0x10000800UL
+#define THEJAS32_I2C0_BASE          0x10000800UL
+#define THEJAS32_I2C1_BASE          0x10000900UL
+#define THEJAS32_I2C_BASE           THEJAS32_I2C0_BASE
 #define THEJAS32_TIMER_BASE         0x10000A00UL
 #define THEJAS32_TIMER_RAW_INTR     0x10000AA8UL
-#define THEJAS32_ADC_BASE           0x10001000UL
+// VEGA BSP maps 0x10001000 as IIC_ADC_ADDR (byte-wide _REG8 I2C2 master to external U9); keep ADC alias documented
+#define THEJAS32_I2C2_BASE          0x10001000UL
+#define THEJAS32_ADC_BASE           THEJAS32_I2C2_BASE
 #define THEJAS32_GPIO_0_BASE        0x10080000UL
 #define THEJAS32_GPIO_1_BASE        0x10180000UL
 #define THEJAS32_INTR_CTRL_BASE     0x20010000UL
@@ -119,6 +123,27 @@ uint32_t timer0GetCurrentValue(void);
 uint32_t timer0GetOverflows(void);
 uint32_t timer0Micros(void);
 uint64_t getCycleCounter64(void);
+
+// -----------------------------------------------------------------------------
+// I2C Controller Registers (Byte-wide _REG8, Bases: I2C0=0x10000800, I2C1=0x10000900, I2C2/IIC_ADC=0x10001000)
+// Ref: lib/vega-bsp/thejas32/include/platform.h, lib/vega-bsp/cores/arduino/Wire8.h, lib/vega-sdk/.../i2c.h
+// -----------------------------------------------------------------------------
+typedef struct __attribute__((packed)) {
+    volatile uint8_t CR;            // 0x00: Control Register (RDLEN, STOP, START)
+    volatile uint8_t SR0;           // 0x01: Status Register 0 (RxC..STAS)
+    volatile uint8_t SR1;           // 0x02: Status Register 1 (RxINTR, TxINTR)
+    volatile uint8_t IER;           // 0x03: Interrupt Enable Register
+    volatile uint8_t TxFF;          // 0x04: Transmit Data FIFO (16 bytes)
+    volatile uint8_t RxFF;          // 0x05: Receive Data FIFO (16 bytes)
+    volatile uint8_t CHL;           // 0x06: Clock Period Half Low
+    volatile uint8_t CHH;           // 0x07: Clock Period Half High
+    volatile uint8_t CHHL;          // 0x08: Clock Period Half-Half Low
+    volatile uint8_t CHHH;          // 0x09: Clock Period Half-Half High
+    volatile uint8_t TXCLR;         // 0x0A: TX FIFO Clear Register
+} thejas32_i2c_t;
+
+#define THEJAS32_I2C_BASE_FOR(n) (((n) == 0U) ? THEJAS32_I2C0_BASE : (((n) == 1U) ? THEJAS32_I2C1_BASE : THEJAS32_I2C2_BASE))
+#define THEJAS32_I2C(n) (*((thejas32_i2c_t *)THEJAS32_I2C_BASE_FOR(n)))
 
 // -----------------------------------------------------------------------------
 // SPI Controller Registers

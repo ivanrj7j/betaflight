@@ -146,7 +146,13 @@ extern "C" {
     float motor_disarmed[MAX_SUPPORTED_MOTORS];
     float rcData[MAX_SUPPORTED_RC_CHANNEL_COUNT];
     const uint32_t baudRates[BAUD_COUNT] = { 0, 9600, 19200, 38400, 57600, 115200, 230400, 250000, 400000, 460800, 500000, 921600 };
-    const serialPortIdentifier_e serialPortIdentifiers[SERIAL_PORT_COUNT] = { SERIAL_PORT_UART0, SERIAL_PORT_USART1 };
+    const serialPortIdentifier_e serialPortIdentifiers[SERIAL_PORT_COUNT] = {
+        SERIAL_PORT_UART0,
+        SERIAL_PORT_USART1,
+#ifdef USE_UART2
+        SERIAL_PORT_USART2,
+#endif
+    };
     const char pidNames[] = "ROLL\0PITCH\0YAW\0LEVEL\0";
     const char rcChannelLetters[] = "AERT12345678abcdefgh";
     const uint8_t voltageMeterADCtoIDMap[MAX_VOLTAGE_SENSOR_ADC] = { 0 };

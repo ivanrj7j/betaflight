@@ -31,9 +31,9 @@ graph TD
         HI["IOHi(io) / IOLo(io)"]
     end
 
-    subgraph Platform_Layer ["src/platform/THEJAS32/io_thejas32.c"]
-        RECS["Flat ioRecs[32] Array (256 Bytes in SRAM)"]
-        REGS["THEJAS32 32-bit GPIO Registers (@ 0x10000000)"]
+    subgraph Platform_Layer ["src/platform/ARIES/io_aries.c (Historical Blueprint Note Below)"]
+        RECS["Flat ioRecs[32] Array (DEFIO_PORT_PINS=64, 256 B)"]
+        REGS["Dual-Bank Address-Decoded GPIO (Bank 0: 0x10080000, Bank 1: 0x10180000, DIR +0x40000)"]
     end
 
     LED --> GET
@@ -82,9 +82,12 @@ Backed directly by [08_STM32_IO_IMPL.md](../../logs/hardware_inspection/08_STM32
 
 ---
 
-## 4. Concrete Implementation Blueprint for ARIES v3.0
+## 4. Verified Dual-Bank Register Reality vs. Historical Blueprint
 
-File: `src/platform/THEJAS32/io_thejas32.c`
+> [!IMPORTANT]
+> **Historical Blueprint Supersession:** The `0x10000000` single-bank RMW snippet below reflects early pre-SDK design notes (`THEJAS32_PROGRAMMER_MANUAL_ANALYSIS.md`). Verified C-DAC VEGA SDK hardware and [`src/platform/ARIES/io_aries.c`](../../src/platform/ARIES/io_aries.c) use dual 16-pin banks (`GPIO_0 = 0x10080000`, `GPIO_1 = 0x10180000`, direction at `+0x40000`, address-decoded bit stores at `Base + ((1 << pin_in_bank) << 2)`), `DEFIO_PORT_PINS 64`, no internal pull-up/pull-down pad registers, and active-LOW RGB LED `LD1` (`PA22..PA24`). See [`07_EVAL_IO_ARIES_C_AND_DEF.md`](../codebase_evaluations/07_EVAL_IO_ARIES_C_AND_DEF.md) and [`18_TX_RX_I2C_ACCURACY_AUDIT.md`](../code_audit/18_TX_RX_I2C_ACCURACY_AUDIT.md) (noting `io_aries.c#L136-L137` open-drain `IOLo()` ordering hazard for SCL/SDA).
+
+Historical Draft Reference (`src/platform/THEJAS32/io_thejas32.c`, **DO NOT COPY `0x10000000`**):
 
 ```c
 #include <stdint.h>

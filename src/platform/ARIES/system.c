@@ -430,6 +430,7 @@ static void thejas32_disarm_peripherals_for_reset(void)
     (void)THEJAS32_TIMER(2).EOI;
     THEJAS32_UART(0).UART_IE = 0U;
     THEJAS32_UART(1).UART_IE = 0U;
+    THEJAS32_UART(2).UART_IE = 0U;
 
     // Disable all peripheral interrupt lines in THEJAS32 interrupt controller
     // so no stale interrupt fires across soft reboot or flasher re-entry.

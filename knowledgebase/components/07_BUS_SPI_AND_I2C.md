@@ -24,24 +24,24 @@ graph TD
         ADC_U9["4-Ch External ADC (U9 Onboard)"]
     end
 
-    subgraph Bus_Layer ["src/platform/THEJAS32/"]
-        SPI_POLLED["Polled SPI Driver (bus_spi_thejas32.c)"]
-        I2C_POLLED["Polled I2C Driver (bus_i2c_thejas32.c)"]
+    subgraph Bus_Layer ["src/platform/ARIES/"]
+        SPI_POLLED["Polled SPI Driver (bus_spi_aries.c)"]
+        I2C_POLLED["Polled I2C Driver (Pending; USE_I2C Disabled)"]
     end
 
-    subgraph Hardware_Controllers ["THEJAS32 SoC Hardware"]
-        SPI3_HW["SPI3 Controller (0x10001300)"]
-        SPI0_HW["SPI0 Controller (0x10001000)"]
-        I2C2_HW["I2C2 Controller (0x10000400)"]
+    subgraph Hardware_Controllers ["THEJAS32 SoC Hardware (Verified VEGA SDK / BSP)"]
+        SPI0_HW["SPI0 Header J1 (0x10000600, 12.5 MHz IMU)"]
+        SPI3_HW["SPI3 Onboard Flash U5 (0x10200200)"]
+        I2C2_HW["I2C2 / IIC_ADC U9 (0x10001000, _REG8; I2C0=0x10000800, I2C1=0x10000900)"]
     end
 
-    IMU <==> SPI3_HW
-    FLASH <==> SPI0_HW
+    IMU <==> SPI0_HW
+    FLASH <==> SPI3_HW
     ADC_U9 <==> I2C2_HW
 
-    SPI3_HW <--> SPI_POLLED
     SPI0_HW <--> SPI_POLLED
-    I2C2_HW <--> I2C_POLLED
+    SPI3_HW <--> SPI_POLLED
+    I2C2_HW -.-> I2C_POLLED
 ```
 
 ---
@@ -82,54 +82,15 @@ Backed directly by [10_STM32_BUS_SPI_HW.md](../../logs/hardware_inspection/10_ST
 
 ---
 
-## 4. Concrete Implementation Blueprint for ARIES v3.0
+## 4. Verified Register Reality vs. Historical Blueprint (`Audit 18 / 2026-12-04`)
 
-File: `src/platform/THEJAS32/bus_spi_thejas32.c`
+> [!IMPORTANT]
+> **Historical Blueprint Supersession:** Earlier draft revisions of this node listed `SPI0 = 0x10001000`, `SPI3 = 0x10001300`, `I2C2 = 0x10000400`, and simplified 32-bit `SPI_CTRL_REG`/`STAT`/`DATA` registers under `src/platform/THEJAS32/`. Per verified silicon drivers ([`src/platform/ARIES/bus_spi_aries.c`](../../src/platform/ARIES/bus_spi_aries.c), [`bsp_thejas32.h`](../../src/platform/ARIES/include/platform/bsp_thejas32.h)) and [`18_TX_RX_I2C_ACCURACY_AUDIT.md`](../code_audit/18_TX_RX_I2C_ACCURACY_AUDIT.md), the actual hardware layout is:
+> - **SPI0/SPI1 (`0x10000600` / `0x10000700`)** & **SPI2/SPI3 (`0x10200100` / `0x10200200`)**: `Control` (`+0x00`), `Status` (`+0x04`), `Baudrate` (`+0x08`), `TxData` (`+0x0C`), `RxData` (`+0x10`); Header `J1` uses `SPI0` clamped to `12.5 MHz` (`Divisor 1`) for the IMU, while `U5` SPI flash is on `SPI3` (`0x10200200`).
+> - **I2C0 (`0x10000800`, IRQ 5, Pins 33/34 `J10`)**, **I2C1 (`0x10000900`, IRQ 6, Pins 96/95 `J1`)**, and **I2C2 / `IIC_ADC` (`0x10001000`, Pins 32/31 `U9`)**: Byte-wide `_REG8` registers [`Wire8.h`](../../lib/vega-bsp/cores/arduino/Wire8.h#L42-L52) (`CR=0x00`, `SR0=0x01`, `SR1=0x02`, `IER=0x03`, `TxFF=0x04`, `RxFF=0x05`, `CHL=0x06`, `CHH=0x07`, `CHHL=0x08`, `CHHH=0x09`, `TXCLR=0x0A`) with a `16 B` HW FIFO. (Note VEGA SDK `i2c.h` `I2CReg(2)` = `0x10000A00` collides with Timer 0, and `adc.h` defines a conflicting 32-bit `ADCReg_type` at `0x10001000`.)
+> - **Open-Drain Caution:** When implementing `i2cUnstick()` (`IOCFG_OUT_OD`), [`io_aries.c`](../../src/platform/ARIES/io_aries.c#L131-L139) must clear `*reg = 0` before setting `*dir |= bit`, and external pull-up resistors are mandatory on silicon (no internal GPIO pull-ups).
 
-```c
-#include <stdint.h>
-#include <stdbool.h>
-#include "platform.h"
-#include "drivers/bus_spi.h"
-#include "drivers/io.h"
-
-// THEJAS32 SPI Controller Register Map
-#define SPI0_BASE          0x10001000 // Onboard SPI Flash (U5)
-#define SPI3_BASE          0x10001300 // Header J4 (External IMU)
-
-#define SPI_CTRL_REG(base) (*(volatile uint32_t *)((base) + 0x00))
-#define SPI_STAT_REG(base) (*(volatile uint32_t *)((base) + 0x04))
-#define SPI_DATA_REG(base) (*(volatile uint32_t *)((base) + 0x08))
-
-#define SPI_STAT_TX_EMPTY  0x01
-#define SPI_STAT_RX_AVAIL  0x02
-#define SPI_STAT_BUSY      0x04
-
-uint8_t spiTransferByte(uint32_t base, uint8_t data) {
-    // Wait until TX buffer is ready
-    while (!(SPI_STAT_REG(base) & SPI_STAT_TX_EMPTY));
-
-    // Write outgoing byte
-    SPI_DATA_REG(base) = data;
-
-    // Wait until transfer is finished and RX byte is available
-    while (!(SPI_STAT_REG(base) & SPI_STAT_RX_AVAIL));
-
-    // Return incoming byte
-    return (uint8_t)(SPI_DATA_REG(base) & 0xFF);
-}
-
-bool spiTransfer(uint32_t base, const uint8_t *txData, uint8_t *rxData, int len) {
-    for (int i = 0; i < len; i++) {
-        uint8_t bOut = txData ? txData[i] : 0xFF; // Send 0xFF dummy byte when reading
-        uint8_t bIn = spiTransferByte(base, bOut);
-        if (rxData) {
-            rxData[i] = bIn;
-        }
-    }
-    return true;
-}
-```
+Active production SPI driver implementation resides in [`src/platform/ARIES/bus_spi_aries.c`](../../src/platform/ARIES/bus_spi_aries.c); hardware I2C (`USE_I2C`) remains disabled pending `U9` confirmation (`Gap 4`).
 
 ---
 

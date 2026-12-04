@@ -278,11 +278,11 @@ struct TestMockState {
         persistentLastVal = 0;
         crsfCmdProcessCount = 0;
         memset(lastProcessedCmd, 0, sizeof(lastProcessedCmd));
-        // Exact stub_drivers.c default safe nominal values
-        ariesAdcCache[0] = 2048; // ADC_BATTERY nominal ~12.6V safe cache
-        ariesAdcCache[1] = 0;    // ADC_CURRENT
-        ariesAdcCache[2] = 1024; // ADC_RSSI
-        ariesAdcCache[3] = 0;    // AUX/spare
+        // Exact stub_drivers.c default safe zero values (#undef USE_ADC)
+        ariesAdcCache[0] = 0; // ADC_BATTERY (USE_ADC disabled)
+        ariesAdcCache[1] = 0; // ADC_CURRENT
+        ariesAdcCache[2] = 0; // ADC_RSSI
+        ariesAdcCache[3] = 0; // AUX/spare
     }
 };
 
@@ -1159,9 +1159,11 @@ TEST_F(AriesRxCrsfTest, Category5_Test22_BatteryPresence_VoltageMeterNoneAntiLoc
 }
 
 TEST_F(AriesRxCrsfTest, Category5_Test23_U9I2c2TimeoutCacheRetentionAndMmioBounds) {
-    // Arrange: Verify THEJAS32 I2C (0x10000800) and ADC (0x10001000) hardware base bounds
+    // Arrange: Verify THEJAS32 I2C0 (0x10000800) and I2C2/IIC_ADC (0x10001000) hardware base bounds,
+    // and seed synthetic future-driver U9 ADC cache locally (reset() stays 0 under #undef USE_ADC).
     EXPECT_EQ(ARIES_I2C_MMIO_ADDR, (uint32_t)THEJAS32_I2C_BASE);
     EXPECT_EQ(ARIES_ADC_MMIO_ADDR, (uint32_t)THEJAS32_ADC_BASE);
+    g_mock.ariesAdcCache[0] = 2048U;
     EXPECT_EQ(2048U, g_mock.ariesAdcCache[0]);
 
     // Act 1: Healthy response updates cached voltage cleanly
@@ -1313,8 +1315,8 @@ TEST_F(AriesRxCrsfTest, Test_UART1_CRSF_420kBaud_Erratum1_ZeroOreUnder20usCritic
     IOInitGlobal();
 
     serialPinConfig_t pinCfg = {};
-    pinCfg.ioTagTx[1] = DEFIO_TAG_E__PA28;
-    pinCfg.ioTagRx[1] = DEFIO_TAG_E__PA29;
+    pinCfg.ioTagTx[1] = DEFIO_TAG_MAKE(1, 2); // Dedicated PB2 (UART1 TX Pin 45)
+    pinCfg.ioTagRx[1] = DEFIO_TAG_MAKE(1, 3); // Dedicated PB3 (UART1 RX Pin 50)
     uartPinConfigure(&pinCfg);
 
     rxRuntimeState_t rxState = {};

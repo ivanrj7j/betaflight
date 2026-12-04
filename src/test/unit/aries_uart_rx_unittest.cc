@@ -1281,4 +1281,57 @@ TEST_F(AriesUartRxTest, Test_H19_UartPollRx_SuppressionAndIdleRearmInsideAtomicS
     EXPECT_EQ(thejas32_host_mstatus, 0x00001888U);
 }
 
+// =============================================================================
+// TEST 25 (Audit 3 High-2): Single LSR Read Inside uartIrqHandler() Without PollRx Double-Read
+// =============================================================================
+TEST_F(AriesUartRxTest, Test_UART1_PollRx_SingleLsrReadNoiseTrackingWithoutDoubleClear)
+{
+    // 1. Source contract: thejas32_uart_poll_rx() must NOT read UART_LSR directly after uartIrqHandler()
+    static char srcBuf[32768];
+    ASSERT_TRUE(uart_rx_read_repo_file("src/platform/ARIES/serial_uart_aries.c", srcBuf, sizeof(srcBuf)));
+    const char *pollFn = strstr(srcBuf, "void thejas32_uart_poll_rx(");
+    const char *pollEnd = strstr(srcBuf, "void uartPollRx(");
+    ASSERT_TRUE(pollFn != nullptr && pollEnd != nullptr && pollFn < pollEnd);
+    const std::string pollBody(pollFn, (size_t)(pollEnd - pollFn));
+    EXPECT_EQ(pollBody.find("UART_LSR"), std::string::npos)
+        << "Audit 3 High-2: thejas32_uart_poll_rx() still reads UART_LSR directly after uartIrqHandler()!";
+
+    // 2. Runtime behavior: FE without DR (LSR = 0x68) must be detected by single uartIrqHandler() LSR read
+    //    and reset the idle re-arm streak rather than looking like a clean tick.
+    thejas32_host_reset_all();
+    IOInitGlobal();
+    serialPinConfig_t pinCfg = {};
+    uartPinConfigure(&pinCfg);
+    serialPort_t *sp1 = uartOpen(SERIAL_PORT_USART1, uart1_storm_rx_callback, nullptr, 420000U, MODE_RXTX, SERIAL_NOT_INVERTED);
+    ASSERT_NE(sp1, nullptr);
+
+    // Suppress UART1 after 16 noisy DR|FE frames
+    for (uint32_t i = 0U; i < 16U; i++) {
+        THEJAS32_UART(1).UART_DR = 0x00U;
+        THEJAS32_UART(1).UART_LSR = 0x19U; // DR | BI | FE
+        thejas32_uart_poll_rx();
+    }
+    ASSERT_EQ(THEJAS32_UART(1).UART_IE & 0xFFU, 0x00U);
+
+    // 4 clean idle passes, then 1 DR=0 | FE=1 (0x68) noise-only pass: must NOT re-arm on pass 5!
+    for (uint32_t i = 0U; i < 4U; i++) {
+        THEJAS32_UART(1).UART_LSR = 0x60U;
+        thejas32_uart_poll_rx();
+    }
+    THEJAS32_UART(1).UART_LSR = 0x68U; // DR=0, FE=1 noise event without incoming byte
+    thejas32_uart_poll_rx();
+    EXPECT_EQ(THEJAS32_UART(1).UART_IE & 0xFFU, 0x00U)
+        << "DR=0 | FE=1 noise must reset idle streak via single LSR read instead of falsely re-arming!";
+
+    // Only 5 consecutive genuinely clean passes after the FE reset re-arms UART1
+    for (uint32_t i = 0U; i < 4U; i++) {
+        THEJAS32_UART(1).UART_LSR = 0x60U;
+        thejas32_uart_poll_rx();
+        EXPECT_EQ(THEJAS32_UART(1).UART_IE & 0xFFU, 0x00U);
+    }
+    THEJAS32_UART(1).UART_LSR = 0x60U;
+    thejas32_uart_poll_rx();
+    EXPECT_EQ(THEJAS32_UART(1).UART_IE & 0xFFU, 0x01U);
+}
+
 } // namespace

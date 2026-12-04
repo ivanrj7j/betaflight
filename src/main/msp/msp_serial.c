@@ -367,9 +367,15 @@ static int mspSerialSendFrame(mspPort_t *msp, const uint8_t * hdr, int hdrLen, c
     //     this allows us to transmit jumbo frames bigger than TX buffer (serialWriteBuf will block, but for jumbo frames we don't care)
     //  b) Response fits into TX buffer
     const int totalFrameLength = hdrLen + dataLen + crcLen;
+#ifdef USE_UART_POLLED_DRAIN
+    if ((int)serialTxBytesFree(msp->port) < totalFrameLength) {
+        return 0;
+    }
+#else
     if (!isSerialTransmitBufferEmpty(msp->port) && ((int)serialTxBytesFree(msp->port) < totalFrameLength)) {
         return 0;
     }
+#endif
 
     // Transmit frame
     serialBeginWrite(msp->port);

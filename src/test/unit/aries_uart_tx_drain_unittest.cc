@@ -735,7 +735,7 @@ TEST_F(AriesUartTxDrainTest, Test_UART_IrqHandler_OmitsPolledIirReadAndDrainsPen
     ASSERT_TRUE(uart_test_read_repo_file("src/platform/ARIES/serial_uart_aries.c", srcBuf, sizeof(srcBuf)));
     const char *irqFn = strstr(srcBuf, "uartIrqHandler(");
     ASSERT_NE(irqFn, nullptr);
-    const char *irqEnd = strstr(irqFn, "thejas32_uart0_isr");
+    const char *irqEnd = strstr(irqFn, "thejas32_uart_isr_common");
     ASSERT_NE(irqEnd, nullptr);
     const char *iirRead = strstr(irqFn, "UART_IIR_FCR");
     EXPECT_TRUE(iirRead == nullptr || iirRead >= irqEnd)
@@ -939,14 +939,18 @@ TEST_F(AriesUartTxDrainTest, Test_UART_HwIsrAcknowledgesIirOnlyInIsrAndDlabWaits
     const char *baudFn = strstr(srcBuf, "thejas32_uart_set_baudrate_ex(");
     const char *reconfFn = strstr(srcBuf, "void uartReconfigure(");
     const char *irqHandlerFn = strstr(srcBuf, "uartIrqHandler(");
+    const char *isrCommonFn = strstr(srcBuf, "thejas32_uart_isr_common(");
     const char *u0IsrFn = strstr(srcBuf, "static void thejas32_uart0_isr(");
     const char *u1IsrFn = strstr(srcBuf, "void thejas32_uart1_isr(");
+    const char *u2IsrFn = strstr(srcBuf, "void thejas32_uart2_isr(");
     const char *uartInitFn = strstr(srcBuf, "uartPort_t *serialUART(");
     ASSERT_NE(baudFn, nullptr);
     ASSERT_NE(reconfFn, nullptr);
     ASSERT_NE(irqHandlerFn, nullptr);
+    ASSERT_NE(isrCommonFn, nullptr);
     ASSERT_NE(u0IsrFn, nullptr);
     ASSERT_NE(u1IsrFn, nullptr);
+    ASSERT_NE(u2IsrFn, nullptr);
     ASSERT_NE(uartInitFn, nullptr);
 
     // Assert 1: TEMT (0x40U) checked before DLAB latch inside thejas32_uart_set_baudrate_ex()
@@ -954,22 +958,25 @@ TEST_F(AriesUartTxDrainTest, Test_UART_HwIsrAcknowledgesIirOnlyInIsrAndDlabWaits
     EXPECT_TRUE(temtCheck != nullptr && temtCheck < reconfFn)
         << "thejas32_uart_set_baudrate_ex() must wait boundedly for UART_LSR TEMT (0x40U) before setting DLAB!";
 
-    // Assert 2: C-DAC BSP HardwareSerial.cpp pattern — UART_IIR_FCR acknowledged ONLY in hardware ISRs
-    const char *iirInU0 = strstr(u0IsrFn, "UART_IIR_FCR");
-    const char *iirInU1 = strstr(u1IsrFn, "UART_IIR_FCR");
-    EXPECT_TRUE(iirInU0 != nullptr && iirInU0 < u1IsrFn)
-        << "thejas32_uart0_isr() must acknowledge UART_IIR_FCR inside hardware ISR context (HardwareSerial.cpp match)";
-    EXPECT_TRUE(iirInU1 != nullptr && iirInU1 < uartInitFn)
-        << "thejas32_uart1_isr() must acknowledge UART_IIR_FCR inside hardware ISR context (HardwareSerial.cpp match)";
+    // Assert 2: C-DAC BSP HardwareSerial.cpp pattern — UART_IIR_FCR acknowledged ONLY in hardware ISRs (via thejas32_uart_isr_common)
+    const char *iirInCommon = strstr(isrCommonFn, "UART_IIR_FCR");
+    const char *callInU0 = strstr(u0IsrFn, "thejas32_uart_isr_common(");
+    const char *callInU1 = strstr(u1IsrFn, "thejas32_uart_isr_common(");
+    const char *callInU2 = strstr(u2IsrFn, "thejas32_uart_isr_common(");
+    EXPECT_TRUE(iirInCommon != nullptr && iirInCommon < u0IsrFn)
+        << "thejas32_uart_isr_common() must acknowledge UART_IIR_FCR inside hardware ISR context (HardwareSerial.cpp match)";
+    EXPECT_TRUE(callInU0 != nullptr && callInU0 < u1IsrFn);
+    EXPECT_TRUE(callInU1 != nullptr && callInU1 < u2IsrFn);
+    EXPECT_TRUE(callInU2 != nullptr && callInU2 < uartInitFn);
 
     // Act & Assert 3: Verify both hardware ISRs still drain clean RX & keep polled TX intact
     thejas32_host_reset_all();
     IOInitGlobal();
     serialPinConfig_t pinCfg = {};
-    pinCfg.ioTagTx[0] = DEFIO_TAG_E__PA30;
-    pinCfg.ioTagRx[0] = DEFIO_TAG_E__PA31;
-    pinCfg.ioTagTx[1] = DEFIO_TAG_E__PA16;
-    pinCfg.ioTagRx[1] = DEFIO_TAG_E__PA17;
+    pinCfg.ioTagTx[0] = DEFIO_TAG_E__PB0;
+    pinCfg.ioTagRx[0] = DEFIO_TAG_E__PB1;
+    pinCfg.ioTagTx[1] = DEFIO_TAG_E__PB2;
+    pinCfg.ioTagRx[1] = DEFIO_TAG_E__PB3;
     uartPinConfigure(&pinCfg);
 
     serialPort_t *sp0 = uartOpen(SERIAL_PORT_UART0, nullptr, nullptr, 115200U, MODE_RXTX, SERIAL_NOT_INVERTED);
@@ -1299,4 +1306,53 @@ TEST_F(AriesUartTxDrainTest, Test_UARTTX_WriteAndWriteBuf_FullRingSaturationNeve
     // Real-world flight consequence:
     // Without capacity checks in uartWriteBuf()/uartWrite(), a burst exceeding free ring space
     // wraps head onto tail, wiping all queued MSP/CLI bytes and corrupting remaining telemetry.
+}
+
+// =============================================================================
+// B14 (Audit 3 Medium): RVWMO Release Memory Fence Before Advancing txBufferHead
+// =============================================================================
+TEST_F(AriesUartTxDrainTest, Test_UARTTX_WriteAndWriteBuf_MemoryFenceBeforeHeadAdvance)
+{
+    thejas32_host_reset_all();
+    IOInitGlobal();
+    serialPinConfig_t pinCfg = {};
+    uartPinConfigure(&pinCfg);
+
+    serialPort_t *sp0 = uartOpen(SERIAL_PORT_UART0, nullptr, nullptr, 115200U, MODE_RXTX, SERIAL_NOT_INVERTED);
+    ASSERT_NE(sp0, nullptr);
+
+    // 1. Source contract: both uartWrite() and uartWriteBuf() must execute THEJAS32_MEMORY_FENCE() before txBufferHead =
+    static char serialUartSrc[32768];
+    ASSERT_TRUE(uart_test_read_repo_file("src/main/drivers/serial_uart.c", serialUartSrc, sizeof(serialUartSrc)));
+
+    const char *writeFn = strstr(serialUartSrc, "static void uartWrite(");
+    const char *beginFn = strstr(serialUartSrc, "static void uartBeginWrite(");
+    const char *writeBufFn = strstr(serialUartSrc, "static void uartWriteBuf(");
+    const char *endFn = strstr(serialUartSrc, "static void uartEndWrite(");
+    ASSERT_TRUE(writeFn != nullptr && beginFn != nullptr && writeBufFn != nullptr && endFn != nullptr);
+
+    const std::string writeBody(writeFn, (size_t)(beginFn - writeFn));
+    const size_t wFence = writeBody.find("THEJAS32_MEMORY_FENCE()");
+    const size_t wHead  = writeBody.find("txBufferHead = nextHead");
+    ASSERT_NE(wHead, std::string::npos);
+    EXPECT_TRUE(wFence != std::string::npos && wFence < wHead)
+        << "Audit 3 Medium: uartWrite() needs THEJAS32_MEMORY_FENCE() before txBufferHead advance!";
+
+    const std::string writeBufBody(writeBufFn, (size_t)(endFn - writeBufFn));
+    const size_t wbFence = writeBufBody.find("THEJAS32_MEMORY_FENCE()");
+    const size_t wbHead  = writeBufBody.find("txBufferHead = newHead");
+    ASSERT_NE(wbHead, std::string::npos);
+    EXPECT_TRUE(wbFence != std::string::npos && wbFence < wbHead)
+        << "Audit 3 Medium: uartWriteBuf() needs THEJAS32_MEMORY_FENCE() before txBufferHead advance!";
+
+    // 2. Runtime: both uartWrite() and uartWriteBuf() trigger fence barrier even with busy LSR (0x00)
+    THEJAS32_UART(0).UART_LSR = 0x00U;
+    const uint32_t fencesBeforeByte = thejas32_host_fence_count;
+    sp0->vTable->serialWrite(sp0, 0x5AU);
+    EXPECT_GT(thejas32_host_fence_count, fencesBeforeByte);
+
+    const uint8_t msg[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+    const uint32_t fencesBeforeBuf = thejas32_host_fence_count;
+    sp0->vTable->writeBuf(sp0, msg, sizeof(msg));
+    EXPECT_GT(thejas32_host_fence_count, fencesBeforeBuf);
 }

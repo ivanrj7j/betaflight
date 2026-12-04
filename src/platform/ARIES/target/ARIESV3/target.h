@@ -201,13 +201,13 @@
  *   - PA1: Motor 1 PWM Output
  *   - PA2: Motor 2 PWM Output
  *   - PA3: Motor 3 PWM Output
+ *   (PA16..PA21 on J10 and PA25..PA31 on J9 remain free GPIO lines)
  *
- * Onboard Dedicated:
- *   - PA16: UART1 TX (CRSF / ELRS Receiver)
- *   - PA17: UART1 RX (CRSF / ELRS Receiver)
+ * Onboard / Dedicated SoC Peripheral Pads (Virtual Port B PB0..PB5, non-GPIO):
  *   - PA22: LED0 (LD1_4 Green LED, active-LOW; PA23 Blue & PA24 Red unowned High-Z)
- *   - PA30: UART0 TX (CP2102N USB Bridge)
- *   - PA31: UART0 RX (CP2102N USB Bridge)
+ *   - PB0/PB1: UART0 TX/RX (Dedicated SoC Pins 108/107 -> CP2102N USB Bridge)
+ *   - PB2/PB3: UART1 TX/RX (Dedicated SoC Pins 45/50 -> Header J2_13/J2_15, CRSF)
+ *   - PB4/PB5: UART2 TX/RX (Dedicated SoC Pins 106/105 -> Header J5_2/J5_1)
  * -----------------------------------------------------------------------------
  */
 
@@ -222,17 +222,22 @@
 #define USE_UART_POLLED_DRAIN
 #define UART_TX_BUFFER_SIZE     1024
 
-// Onboard USB-UART Bridge (CP2102N)
+// Onboard USB-UART Bridge (CP2102N, dedicated SoC pins 108/107)
 #define USE_UART0
-#define UART0_TX_PIN            PA30
-#define UART0_RX_PIN            PA31
+#define UART0_TX_PIN            PB0
+#define UART0_RX_PIN            PB1
 #define MSP_UART                SERIAL_PORT_UART0
 
-// RC Receiver Interface (CRSF / ExpressLRS @ 420k Baud)
+// RC Receiver Interface (CRSF / ExpressLRS @ 420k Baud, dedicated SoC pins 45/50 on Header J2_13/15)
 #define USE_UART1
-#define UART1_RX_PIN            PA17
-#define UART1_TX_PIN            PA16
+#define UART1_TX_PIN            PB2
+#define UART1_RX_PIN            PB3
 #define SERIALRX_UART           SERIAL_PORT_USART1
+
+// Auxiliary UART2 Controller (0x10000300, IRQ 2, dedicated SoC pins 106/105 on Header J5_2/1)
+#define USE_UART2
+#define UART2_TX_PIN            PB4
+#define UART2_RX_PIN            PB5
 
 // Motor PWM Actuator Outputs (Timer 1 Non-Blocking Deadline Scheduler)
 #define USE_PWM_OUTPUT

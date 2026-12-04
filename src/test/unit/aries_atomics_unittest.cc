@@ -708,18 +708,21 @@ TEST_F(AriesAtomicsH19Test, Test_14_SystemResetAndBootloader_DisarmTimer2Alongsi
     THEJAS32_TIMER(2).LoadCount = 150000000UL;
     THEJAS32_UART(0).UART_IE = 0x01U;
     THEJAS32_UART(1).UART_IE = 0x01U;
+    THEJAS32_UART(2).UART_IE = 0x01U;
     thejas32_host_mstatus = 0x00001888U;
 
     // Act 1: Soft system reset
     systemReset();
 
-    // Assert 1: Timer 2 stopped & cleared alongside Timer 0, Timer 1, UARTs, and INTR_EN
+    // Assert 1: Timer 2 stopped & cleared alongside Timer 0, Timer 1, UART0..2, and INTR_EN
     EXPECT_EQ(THEJAS32_TIMER(2).Control, 0U)
         << "Audit 1 High-3: systemReset() omitted disarming THEJAS32_TIMER(2)!";
     EXPECT_EQ(THEJAS32_TIMER(0).Control, 0U);
     EXPECT_EQ(THEJAS32_TIMER(1).Control, 0U);
     EXPECT_EQ(THEJAS32_UART(0).UART_IE, 0U);
     EXPECT_EQ(THEJAS32_UART(1).UART_IE, 0U);
+    EXPECT_EQ(THEJAS32_UART(2).UART_IE, 0U)
+        << "Audit 3 High-2: thejas32_disarm_peripherals_for_reset() omitted THEJAS32_UART(2).UART_IE!";
     EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
 
     // Act 2: Re-arm Timer 2 and invoke bootloader reset

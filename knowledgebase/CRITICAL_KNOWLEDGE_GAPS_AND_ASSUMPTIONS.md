@@ -84,10 +84,11 @@ graph TD
 
 ---
 
-### Gap 4: Analog ADC Telemetry (`U9` I2C Chip vs. `0x10001000` Internal Registers)
+### Gap 4: Analog ADC Telemetry (`U9` External ADC on `I2C2` / `0x10001000` vs. SDK `adc.h`)
 * **Current Knowledge Base Reality:**
-  - `oldfiles/logs/ARIESv3 0_Datasheet_14-10-24.pdf` confirms Header `J10` analog inputs (`ADC_CH0`–`ADC_CH3`) are wired to **`U9`**, an external 4-channel I2C ADC chip connected to `I2C2` (`PA32` SCL, `PA31` SDA).
-  - In `lib/vega-sdk/vega-sdk/bsp/include/adc.h`, C-DAC provides an internal register map:
+  - `oldfiles/logs/ARIESv3 0_Datasheet_14-10-24.pdf` ([`ARIES_V3_DATASHEET_ANALYSIS.md`](ARIES_V3_DATASHEET_ANALYSIS.md)) confirms Header `J10` analog inputs (`ADC_CH0`–`ADC_CH3`) connect to **`U9`**, an external 4-channel I2C ADC chip wired to **`I2C2` dedicated SoC Pin 32 (`SCL` -> `U9_10`) and Pin 31 (`SDA` -> `U9_9`)** (NOT `PA32`/`PA31`; `PA32` does not exist and `PA31` is Header `J9` GPIO31).
+  - Official VEGA Arduino BSP ([`lib/vega-bsp/thejas32/include/platform.h#L17,L71`](../lib/vega-bsp/thejas32/include/platform.h#L17) and [`Wire8.cpp`](../lib/vega-bsp/cores/arduino/Wire8.cpp)) maps `I2C2` / `U9` at **`IIC_ADC_ADDR = 0x10001000`** (`IIC8_REG`, byte-wide `_REG8` I2C master `0x00..0x0A`, 16-byte FIFO), matching `IIC0` (`0x10000800`) and `IIC1` (`0x10000900`), whereas [`lib/vega-sdk/vega-sdk/bsp/include/i2c.h`](../lib/vega-sdk/vega-sdk/bsp/include/i2c.h) only indexes `0..1` (`I2CReg(2) = 0x10000A00` collides with Timer 0).
+  - Conversely, [`lib/vega-sdk/vega-sdk/bsp/include/adc.h`](../lib/vega-sdk/vega-sdk/bsp/include/adc.h) defines a conflicting 32-bit `ADCReg_type` (`address_reg`, `status_reg`, `data_reg`) at the same `0x10001000` base:
     ```c
     #define ADC_BASE_ADDRESS 0x10001000
     typedef struct {
@@ -96,8 +97,8 @@ graph TD
         UI data_reg;    // 32-bit conversion
     } ADCReg_type;
     ```
-* **The Gap [PENDING TEST CONFIRMATION]:**
-  - Is `0x10001000` a functional on-chip peripheral on physical THEJAS32 silicon, or does the board strictly depend on `U9`?
+* **The Gap [PENDING TEAM CONFIRMATION]:**
+  - Exact `U9` I2C ADC chip part number / 7-bit I2C address, divider scaling, and external pull-up configuration remain `[PENDING TEAM CONFIRMATION]` (do not probe `0x10001000` as 32-bit `ADCReg_type` on silicon).
   - Currently, `target.h` defines `#undef USE_ADC` to avoid `stub_drivers.c` returning `0V`, which permanently locks arming under `ARMING_DISABLED_BATTERY`.
 * **Guardrail Rule for Agents:**
   > **DO NOT** enable `#define USE_ADC` until either:
@@ -253,6 +254,14 @@ The following architectural guardrails and silicon quirks were confirmed through
   2. **Probe Cleanup & Test Decoupling:** Decoupled `aries_startup_unittest.cc`, `aries_silicon_runtime_edge_unittest.cc`, `aries_uart_rx_unittest.cc`, `aries_target_config_unittest.cc`, and `aries_elf_invariants_unittest.py` (`test_10`) into anti-probe guards, stripped all `~375` probe hooks across `10` active files (restoring 2-arg `uartIngestRxByte()`), and deleted `aries_probe.{c,h}` and `bootstrap_diag.c` (`-3,583` lines total).
   3. **Feature Retention & Build Hygiene:** Retained [`timer_def.h`](../src/platform/ARIES/timer_def.h) and `writeDisarmedMotors()` ([`mixer.c`](../src/main/flight/mixer.c), [`tasks.c`](../src/main/fc/tasks.c)), set `ARIES_DEV_LOGGING ?= 0` in [`ARIES.mk`](../src/platform/ARIES/mk/ARIES.mk), removed `scripts/__pycache__/com9_betaflight_proxy.cpython-310.pyc` (`26,893 B`), added `__pycache__/` + `*.pyc` to [`.gitignore`](../.gitignore), and fixed [`Flash_GUIDE.md`](../Flash_GUIDE.md).
 * **Guardrail Rule:** Keep release builds at `ARIES_DEV_LOGGING ?= 0` (use explicit `ARIES_DEV_LOGGING=1` only for temporary bench CLI logging) and let `aries_target_config_unittest` + `aries_elf_invariants_unittest.py` block any probe symbol or bytecode leakage.
+
+### Erratum 21: TX/RX (UART) & SCL/SDA (I2C) Audit Findings — Enum Collision, Pin Aliasing, `LSR` Double-Read & Open-Drain Ordering — **REMEDIATED IN PHASE 19H (`2026-12-04`, Pending Host Flash)**
+* **Audited Reality ([`18_TX_RX_I2C_ACCURACY_AUDIT.md`](code_audit/18_TX_RX_I2C_ACCURACY_AUDIT.md), [`phase_19h_uart_i2c_accuracy_remediation.md`](../logs/dev/phase_19h_uart_i2c_accuracy_remediation.md)):**
+  1. **Option Bit Collision (`CRITICAL-1`):** Removed colliding `#define SERIAL_PARITY_ODD (2 << 2)` (`0x08`) in [`serial_uart_aries.c`](../src/platform/ARIES/serial_uart_aries.c) so [`serial.h#L44`](../src/main/drivers/serial.h#L44) `SERIAL_BIDIR = (1 << 3)` (`0x08`) keeps 8N1 (`LCR = 0x03`).
+  2. **Dedicated Pin vs. GPIO Aliasing (`CRITICAL-2`):** Defined virtual non-GPIO tags `PB0..PB5` (`DEFIO_TAG_MAKE(1, 0..5)`, `DEFIO_REC__PB* NULL`) in [`io_def_generated.h`](../src/platform/ARIES/io_def_generated.h) and mapped `UART0` (`PB0/1`), `UART1` (`PB2/3`), and enabled `USE_UART2` (`PB4/5`) in [`ARIESV3/target.h`](../src/platform/ARIES/target/ARIESV3/target.h), keeping `PA16/17/30/31` strictly `OWNER_FREE`.
+  3. **TX Fit, Blocking Chunks, `LSR` Double-Read & `460.8k` Baud (`CRITICAL-3`/`HIGH-2`/`MEDIUM`):** Added `THEJAS32_MEMORY_FENCE()` before `txBufferHead` stores ([`serial_uart.c`](../src/main/drivers/serial_uart.c)), enforced full-frame fit under `USE_UART_POLLED_DRAIN` ([`msp_serial.c`](../src/main/msp/msp_serial.c)), chunked `serialWriteBufBlocking()` ([`serial.c`](../src/main/drivers/serial.c)), tracked `uartLineNoiseSeen[3]` inside single-read `uartIrqHandler()`, clamped `>= 460800U -> 420000U`, and eliminated `%` in TX/RX hot loops (physical `UART0` `# ` CLI RX check still open pending host flash).
+  4. **I2C Register Map & Open-Drain Ordering (`HIGH-1`/`HIGH-3`/`LOW`):** Added `_REG8` `thejas32_i2c_t` (`I2C0=0x10000800`, `I2C1=0x10000900`, `I2C2=0x10001000`) in [`bsp_thejas32.h`](../src/platform/ARIES/include/platform/bsp_thejas32.h) + `I2CDEV_COUNT 3` in [`platform.h`](../src/platform/ARIES/include/platform/platform.h) while keeping `USE_I2C` & `USE_ADC` disabled pending `[PENDING TEAM CONFIRMATION]`, ordered `*reg = 0; fence;` before `*dir` in open-drain [`io_aries.c`](../src/platform/ARIES/io_aries.c), and excluded `bus_i2c_*.c` + `serial_softserial.c` in [`target.mk`](../src/platform/ARIES/target/ARIESV3/target.mk).
+* **Guardrail Rule:** Never reuse `portOptions_e` bits locally (`SERIAL_BIDIR == 0x08`); keep `PA` GPIOs disjoint from dedicated `PB0..PB5` UART tags; always clear `*reg = 0` with `fence` before setting `DIR` in open-drain `IOLo()`.
 
 ---
 

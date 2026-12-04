@@ -125,33 +125,36 @@ TEST_F(AriesTargetConfigTest, Test_TargetConfig_PinMatrix_ZeroCollisions) {
         { "MOTOR2",       "Header J2", 2,  "PA2" },
         { "MOTOR3",       "Header J2", 3,  "PA3" },
 
-        // Dedicated Onboard Signals
-        { "UART1_TX",     "Onboard",   16, "PA16" },
-        { "UART1_RX",     "Onboard",   17, "PA17" },
-        { "LED0",         "Onboard",   22, "PA22" },
-        { "UART0_TX",     "Onboard",   30, "PA30" },
-        { "UART0_RX",     "Onboard",   31, "PA31" }
+        // Dedicated Onboard Peripheral Tags (Port B virtual gpioid=1, non-GPIO pads; frees J9/J10 PA16/17/30/31)
+        { "UART0_TX",     "Dedicated", 64, "PB0" },
+        { "UART0_RX",     "Dedicated", 65, "PB1" },
+        { "UART1_TX",     "Dedicated", 66, "PB2" },
+        { "UART1_RX",     "Dedicated", 67, "PB3" },
+        { "UART2_TX",     "Dedicated", 68, "PB4" },
+        { "UART2_RX",     "Dedicated", 69, "PB5" },
+        { "LED0",         "Onboard",   22, "PA22" }
     };
 
-    // Assert exactly 14 assigned pin functions
-    EXPECT_EQ(pin_matrix.size(), 14U);
+    // Assert exactly 16 assigned functions across PA0..PA31 GPIOs and dedicated PB0..PB5 pads
+    EXPECT_EQ(pin_matrix.size(), 16U);
 
-    // Verify zero collisions: every pin number must be unique
+    // Verify zero collisions and valid bounds (PA0..31 -> 0..31, PB0..5 -> 64..69)
     std::set<uint32_t> used_pins;
     for (const auto &entry : pin_matrix) {
-        // Valid GPIO range for THEJAS32: PA0 to PA31 (0 to 31)
-        EXPECT_LE(entry.pin_num, 31U) << "Pin " << entry.signal_name << " out of 32-bit GPIO bounds!";
-
-        // Check for collision
+        if (entry.pin_name[1] == 'A') {
+            EXPECT_LE(entry.pin_num, 31U) << "GPIO " << entry.signal_name << " out of 32-bit PA bounds!";
+        }
         auto insert_res = used_pins.insert(entry.pin_num);
         EXPECT_TRUE(insert_res.second)
             << "FATAL PIN COLLISION DETECTED: Pin " << entry.pin_name
             << " (" << entry.pin_num << ") assigned to " << entry.signal_name
             << " conflicts with an existing assignment!";
     }
-
-    // Assert all 14 pins are completely unique
-    EXPECT_EQ(used_pins.size(), 14U);
+    EXPECT_EQ(used_pins.size(), 16U);
+    EXPECT_EQ(used_pins.count(16U), 0U);
+    EXPECT_EQ(used_pins.count(17U), 0U);
+    EXPECT_EQ(used_pins.count(30U), 0U);
+    EXPECT_EQ(used_pins.count(31U), 0U);
 
     // Verify Motor PWM pins (PA1, PA2, PA3, PA4) form a continuous group
     EXPECT_EQ(pin_matrix[6].pin_num, 1U); // MOTOR1 = PA1
@@ -548,6 +551,29 @@ TEST_F(AriesTargetConfigTest, Test_TargetConfig_TxBuffer1024AndUseStackCheckEnab
     // Real-world flight consequence:
     // Undersized 512 B UART TX rings corrupt max-length MSP frames, and unmonitored stacks give no warning
     // before overwriting persistent .noinit EEPROM state.
+}
+
+// F11 (Audit 3 High-2 & Low): USE_UART2 Enabled, Unused bus_i2c_*.c / serial_softserial.c Excluded, No PA32 Typo
+TEST_F(AriesTargetConfigTest, Test_Audit3UartAndI2cConfig_Uart2EnabledAndUnusedI2cSoftserialExcluded)
+{
+    bool useUart2 = false;
+#ifdef USE_UART2
+    useUart2 = true;
+#endif
+    EXPECT_TRUE(useUart2) << "Audit 3 High-2: USE_UART2 (0x10000300, IRQ 2) must be defined in target.h!";
+#ifdef USE_I2C
+    FAIL() << "USE_I2C must stay disabled until U9/external pull-ups are confirmed!";
+#endif
+
+    std::string targetMk, gapsDoc;
+    ASSERT_TRUE(tcfg_read_repo_text("src/platform/ARIES/target/ARIESV3/target.mk", &targetMk));
+    EXPECT_NE(targetMk.find("drivers/bus_i2c_busdev.c"), std::string::npos);
+    EXPECT_NE(targetMk.find("drivers/bus_i2c_utils.c"), std::string::npos);
+    EXPECT_NE(targetMk.find("drivers/bus_i2c_soft.c"), std::string::npos);
+    EXPECT_NE(targetMk.find("drivers/serial_softserial.c"), std::string::npos);
+
+    ASSERT_TRUE(tcfg_read_repo_text("knowledgebase/CRITICAL_KNOWLEDGE_GAPS_AND_ASSUMPTIONS.md", &gapsDoc));
+    EXPECT_NE(gapsDoc.find("Pin 32 (`SCL` -> `U9_10`)"), std::string::npos);
 }
 
 } // namespace

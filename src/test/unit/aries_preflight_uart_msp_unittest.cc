@@ -56,6 +56,7 @@ void uartPollRx(void);
 void uartPollTx(void);
 void unusedPinsInit(void);
 uint32_t handle_trap(uint32_t mcause, uint32_t mepc, uint32_t *sp);
+void serialWriteBufBlocking(serialPort_t *instance, const uint8_t *data, int count);
 }
 
 namespace {
@@ -112,10 +113,10 @@ protected:
 
     serialPort_t *openUart0(uint32_t baud = 115200U) {
         serialPinConfig_t pinCfg = {};
-        pinCfg.ioTagTx[0] = DEFIO_TAG_E__PA30;
-        pinCfg.ioTagRx[0] = DEFIO_TAG_E__PA31;
-        pinCfg.ioTagTx[1] = DEFIO_TAG_E__PA16;
-        pinCfg.ioTagRx[1] = DEFIO_TAG_E__PA17;
+        pinCfg.ioTagTx[0] = DEFIO_TAG_E__PB0;
+        pinCfg.ioTagRx[0] = DEFIO_TAG_E__PB1;
+        pinCfg.ioTagTx[1] = DEFIO_TAG_E__PB2;
+        pinCfg.ioTagRx[1] = DEFIO_TAG_E__PB3;
         uartPinConfigure(&pinCfg);
         return uartOpen(SERIAL_PORT_UART0, nullptr, nullptr, baud, MODE_RXTX, SERIAL_NOT_INVERTED);
     }
@@ -267,7 +268,7 @@ TEST_F(AriesPreflightUartMspTest, Preflight_05_UartIrqHandlerNoPolledIirRead_Zer
     ASSERT_TRUE(preflight_read_repo_file("src/platform/ARIES/serial_uart_aries.c", srcBuf, sizeof(srcBuf)));
 
     const char *irqFn = strstr(srcBuf, "uartIrqHandler(");
-    const char *u0Isr = strstr(srcBuf, "static void thejas32_uart0_isr(");
+    const char *u0Isr = strstr(srcBuf, "thejas32_uart_isr_common(");
     ASSERT_NE(irqFn, nullptr);
     ASSERT_NE(u0Isr, nullptr);
 
@@ -527,9 +528,9 @@ TEST_F(AriesPreflightUartMspTest, Preflight_14_UnusedPinsInit_ParksPa23Pa24HighZ
 }
 
 // =============================================================================
-// TEST 15: uartPinConfigure() Claims PA16/PA17/PA30/PA31 Before unusedPinsInit()
+// TEST 15 (Audit 3 Critical-2): Default uartPinConfigure() Frees PA16/17/30/31 GPIOs Before unusedPinsInit()
 // =============================================================================
-TEST_F(AriesPreflightUartMspTest, Preflight_15_UartPinConfigureOwnsPa16Pa17Pa30Pa31_BeforeUnusedPinsInit)
+TEST_F(AriesPreflightUartMspTest, Preflight_15_DefaultUartPinConfigure_FreesPa16Pa17Pa30Pa31BeforeUnusedPinsInit)
 {
     serialPort_t *sp0 = openUart0();
     ASSERT_NE(sp0, nullptr);
@@ -537,16 +538,20 @@ TEST_F(AriesPreflightUartMspTest, Preflight_15_UartPinConfigureOwnsPa16Pa17Pa30P
     IO_t p31 = IOGetByTag(DEFIO_TAG_E__PA31);
     IO_t p16 = IOGetByTag(DEFIO_TAG_E__PA16);
     IO_t p17 = IOGetByTag(DEFIO_TAG_E__PA17);
+    IO_t m1  = IOGetByTag(DEFIO_TAG_E__PA1);
 
+    IOInit(m1, OWNER_MOTOR, 0U);
+    IOConfigGPIO(m1, IOCFG_OUT_PP);
     IOConfigGPIO(p30, IOCFG_OUT_PP);
     IOHi(p30);
     unusedPinsInit();
 
-    EXPECT_EQ(IOGetOwner(p30), OWNER_SERIAL_TX);
-    EXPECT_EQ(IOGetOwner(p31), OWNER_SERIAL_RX);
-    EXPECT_EQ(IOGetOwner(p16), OWNER_SERIAL_TX);
-    EXPECT_EQ(IOGetOwner(p17), OWNER_SERIAL_RX);
-    EXPECT_NE(thejas32_host_gpio_dir[1] & (1U << (30U - 16U)), 0U);
+    EXPECT_EQ(IOGetOwner(p30), OWNER_FREE);
+    EXPECT_EQ(IOGetOwner(p31), OWNER_FREE);
+    EXPECT_EQ(IOGetOwner(p16), OWNER_FREE);
+    EXPECT_EQ(IOGetOwner(p17), OWNER_FREE);
+    EXPECT_EQ(thejas32_host_gpio_dir[1] & (1U << (30U - 16U)), 0U);
+    EXPECT_NE(thejas32_host_gpio_dir[0] & (1U << 1U), 0U);
 }
 
 // =============================================================================
@@ -638,6 +643,53 @@ TEST_F(AriesPreflightUartMspTest, Preflight_20_BootloaderResetVectors_RomHaltsOu
     EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
     EXPECT_EQ(thejas32_host_mstatus, 0x8U);
     EXPECT_EQ(thejas32_host_reset_count, 1U);
+}
+
+// =============================================================================
+// TEST 21 (Audit 3 Critical-3): Chunked Oversized serialWriteBufBlocking() & MSP Full-Fit Guard
+// =============================================================================
+TEST_F(AriesPreflightUartMspTest, Preflight_21_BlockingWriteChunkedOversizedPayload_AndMspFullFitGuard)
+{
+    // 1. Source contract: serial.c::serialWriteBufBlocking() must chunk oversized writes (count > txBufferSize - 1)
+    //    so it never hangs forever on `while (serialTxBytesFree(instance) < count)`, and mspSerialSendFrame()
+    //    under USE_UART_POLLED_DRAIN must require full free buffer space without partial-truncation bypass.
+    static char serialSrc[16384];
+    static char mspSrc[32768];
+    ASSERT_TRUE(preflight_read_repo_file("src/main/drivers/serial.c", serialSrc, sizeof(serialSrc)));
+    ASSERT_TRUE(preflight_read_repo_file("src/main/msp/msp_serial.c", mspSrc, sizeof(mspSrc)));
+
+    const char *blockFn = strstr(serialSrc, "void serialWriteBufBlocking(");
+    const char *shimFn  = strstr(serialSrc, "void serialWriteBufShim(");
+    ASSERT_TRUE(blockFn != nullptr && shimFn != nullptr && blockFn < shimFn);
+    const std::string blockBody(blockFn, (size_t)(shimFn - blockFn));
+    const bool hasChunking = (blockBody.find("free") != std::string::npos) && (blockBody.find("chunk") != std::string::npos);
+    EXPECT_TRUE(hasChunking)
+        << "Audit 3 Critical-3: serialWriteBufBlocking() hangs forever if count > txBufferSize - 1 without chunking!";
+
+    const char *mspSend = strstr(mspSrc, "static int mspSerialSendFrame(");
+    const char *mspEnc  = strstr(mspSrc, "static int mspSerialEncode(");
+    ASSERT_TRUE(mspSend != nullptr && mspEnc != nullptr && mspSend < mspEnc);
+    const std::string mspSendBody(mspSend, (size_t)(mspEnc - mspSend));
+    EXPECT_NE(mspSendBody.find("USE_UART_POLLED_DRAIN"), std::string::npos)
+        << "Audit 3 Critical-3: mspSerialSendFrame() must require full serialTxBytesFree under USE_UART_POLLED_DRAIN!";
+
+    // 2. Runtime proof (safe against hang): once chunking is present, push 1500 B (> 1023 B TX ring)
+    if (hasChunking) {
+        serialPort_t *sp0 = openUart0();
+        ASSERT_NE(sp0, nullptr);
+        ASSERT_LT(sp0->txBufferSize, 1500U);
+
+        uint8_t oversized[1500];
+        for (size_t i = 0; i < sizeof(oversized); i++) {
+            oversized[i] = (uint8_t)(i & 0xFFU);
+        }
+        THEJAS32_UART(0).UART_LSR = 0x60U;
+        serialWriteBufBlocking(sp0, oversized, (int)sizeof(oversized));
+        while (!isSerialTransmitBufferEmpty(sp0)) {
+            uartPollTx();
+        }
+        EXPECT_TRUE(isSerialTransmitBufferEmpty(sp0));
+    }
 }
 
 } // namespace

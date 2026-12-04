@@ -493,6 +493,10 @@ static void uartWrite(serialPort_t *instance, uint8_t ch)
 
     if (nextHead != uartPort->port.txBufferTail) {
         uartPort->port.txBuffer[uartPort->port.txBufferHead] = ch;
+#ifdef THEJAS32_MEMORY_FENCE
+        // RVWMO release barrier: payload byte must land in SRAM before ISR reads txBufferHead
+        THEJAS32_MEMORY_FENCE();
+#endif
         uartPort->port.txBufferHead = nextHead;
     }
 
@@ -559,6 +563,10 @@ static void uartWriteBuf(serialPort_t *instance, const void *data, int count)
         if (newHead >= uartPort->port.txBufferSize) {
             newHead = 0;
         }
+#ifdef THEJAS32_MEMORY_FENCE
+        // RVWMO release barrier: buffered bytes must be visible before ISR reads txBufferHead
+        THEJAS32_MEMORY_FENCE();
+#endif
         uartPort->port.txBufferHead = newHead;
         // Decrease remaining count and free budget
         count -= chunkSize;

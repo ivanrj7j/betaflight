@@ -135,15 +135,24 @@ void serialWriteBuf(serialPort_t *instance, const uint8_t *data, int count)
 
 void serialWriteBufBlocking(serialPort_t *instance, const uint8_t *data, int count)
 {
-    while (serialTxBytesFree(instance) < (uint32_t)count) {
+    const uint8_t *ptr = data;
+    int remaining = count;
+    while (remaining > 0) {
+        uint32_t free = serialTxBytesFree(instance);
+        if (free == 0U) {
 #ifdef USE_UART_POLLED_DRAIN
-        // Poll TX shift register while blocking (UART TX interrupt is suppressed for THRE erratum)
-        uartPollTx();
+            // Poll TX shift register while blocking (UART TX interrupt is suppressed for THRE erratum)
+            uartPollTx();
 #endif
-        // Waiting on TX backpressure is not task execution time.
-        schedulerIgnoreTaskExecTime();
+            // Waiting on TX backpressure is not task execution time.
+            schedulerIgnoreTaskExecTime();
+            continue;
+        }
+        int chunk = (remaining < (int)free) ? remaining : (int)free;
+        serialWriteBuf(instance, ptr, chunk);
+        ptr += chunk;
+        remaining -= chunk;
     }
-    serialWriteBuf(instance, data, count);
 }
 
 void serialWriteBufShim(void *instance, const uint8_t *data, int count)
