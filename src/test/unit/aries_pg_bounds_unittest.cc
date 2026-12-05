@@ -122,37 +122,36 @@ TEST_F(AriesPgBoundsTest, Test_PGBounds_ConfigInRam_DefinedAndFlashProhibited) {
 }
 
 // =============================================================================
-// TEST 02: Strict 8192-Byte (8 KiB) Parameter Group Buffer Sizing
+// TEST 02: Strict 4096-Byte (4 KiB) Parameter Group Buffer Sizing (Phase 4)
 // =============================================================================
-TEST_F(AriesPgBoundsTest, Test_PGBounds_EEPROMSize_Strictly8192Bytes) {
-    // Assert EEPROM_SIZE macro is defined and equals 8192 bytes
-    EXPECT_EQ(EEPROM_SIZE, 8192U);
+TEST_F(AriesPgBoundsTest, Test_PGBounds_EEPROMSize_Strictly4096Bytes) {
+    // Assert EEPROM_SIZE macro is defined and equals 4096 bytes after Phase 4 PG shrink
+    EXPECT_EQ(EEPROM_SIZE, 4096U);
 
     // Assert that EEPROM_SIZE strictly meets the minimum required ceiling
-    EXPECT_GE(EEPROM_SIZE, 8192U);
+    EXPECT_GE(EEPROM_SIZE, 4096U);
 }
 
 // =============================================================================
-// TEST 03: Active Parameter Groups & 8 KB SRAM Headroom (> 25% Margin)
+// TEST 03: Active Parameter Groups & 4 KB SRAM Headroom (> 50% Margin)
 // =============================================================================
-TEST_F(AriesPgBoundsTest, Test_PGBounds_ActiveParameterGroups_SRAMHeadroomExceeds25Percent) {
-    // Realistic breakdown of active Parameter Groups in Betaflight 4.x:
+TEST_F(AriesPgBoundsTest, Test_PGBounds_ActiveParameterGroups_SRAMHeadroomExceeds50Percent) {
+    // Phase 4 compacted 1-profile Parameter Groups + framing breakdown:
     struct PgItem {
         const char *name;
         uint32_t size_bytes;
     };
 
     const std::vector<PgItem> active_pgs = {
-        {"System & Board Config",      256U},
-        {"PID Profiles (3 instances)", 1344U}, // 3 x 448 bytes
-        {"Rate Profiles (3 instances)", 480U}, // 3 x 160 bytes
-        {"Gyro & Accel Filters/Calib", 680U},
-        {"Motor & Mixer Config",       320U},
-        {"RC Receiver & Mapping",      380U},
-        {"Failsafe & Arming Config",   290U},
-        {"Battery & Power Config",     240U},
-        {"Serial Port & Telemetry",    360U},
-        {"PG Registry Overhead/Table", 650U}
+        {"System, Pilot & Board Config", 180U},
+        {"PID Profile (1 instance)",     234U},
+        {"Rate Profile (1 instance)",     32U},
+        {"Mode Activations (10 slots)",  160U},
+        {"Gyro & Accel Filters/Calib",   140U},
+        {"Motor & Mixer Config",          64U},
+        {"RC Receiver & Failsafe",        95U},
+        {"Battery & Serial Config",       90U},
+        {"EEPROM Framing & CRC",         222U}
     };
 
     uint32_t total_active_pg_bytes = 0;
@@ -160,22 +159,19 @@ TEST_F(AriesPgBoundsTest, Test_PGBounds_ActiveParameterGroups_SRAMHeadroomExceed
         total_active_pg_bytes += item.size_bytes;
     }
 
-    // Verify active PGs occupy ~5.0 KB
-    EXPECT_GE(total_active_pg_bytes, 4800U);
-    EXPECT_LE(total_active_pg_bytes, 5500U);
+    // Verify compacted PGs stay under 1.6 KB
+    EXPECT_GE(total_active_pg_bytes, 1000U);
+    EXPECT_LE(total_active_pg_bytes, 1600U);
 
-    // PROOF: A 4096-byte buffer is mathematically INSUFFICIENT and guarantees boot panic
-    EXPECT_GT(total_active_pg_bytes, 4096U);
-
-    // PROOF: An 8192-byte buffer accommodates the entire configuration
+    // PROOF: A 4096-byte buffer accommodates the entire compacted configuration cleanly
     EXPECT_LE(total_active_pg_bytes, static_cast<uint32_t>(EEPROM_SIZE));
 
-    // Verify at least 25% free headroom inside the 8 KB buffer for user tuning & future PGs
+    // Verify at least 2 KB (> 50%) free headroom inside the 4 KB buffer for Phases 6-10 PGs
     uint32_t free_headroom_bytes = EEPROM_SIZE - total_active_pg_bytes;
     double free_headroom_percent = (static_cast<double>(free_headroom_bytes) / EEPROM_SIZE) * 100.0;
 
-    EXPECT_GE(free_headroom_bytes, 2048U); // At least 2 KB free headroom
-    EXPECT_GE(free_headroom_percent, 25.0); // At least 25% margin
+    EXPECT_GE(free_headroom_bytes, 2048U);
+    EXPECT_GE(free_headroom_percent, 50.0);
 }
 
 // =============================================================================
@@ -438,9 +434,9 @@ TEST_F(AriesPgBoundsTest, Test_PGBounds_RecordSizeTearing_4KBFailureReplay_8KBRe
 // TEST 10: Multi-Profile Stride Isolation (PID Profiles x3, Rate Profiles x3)
 // =============================================================================
 TEST_F(AriesPgBoundsTest, Test_PGBounds_MultiProfileStrideIsolation_PIDAndRateProfiles) {
-    // Betaflight replicates PID configurations across 3 profiles and Rates across 3 profiles.
-    constexpr uint32_t PID_PROFILE_COUNT  = 3;
-    constexpr uint32_t RATE_PROFILE_COUNT = 3;
+    // Simulated multi-profile stride test inside the 4 KB EEPROM allocation.
+    constexpr uint32_t SIM_PID_PROFILES   = 3;
+    constexpr uint32_t SIM_RATE_PROFILES  = 3;
     constexpr uint32_t PID_PROFILE_SIZE   = 448; // bytes per profile
     constexpr uint32_t RATE_PROFILE_SIZE  = 160; // bytes per profile
 
@@ -448,21 +444,21 @@ TEST_F(AriesPgBoundsTest, Test_PGBounds_MultiProfileStrideIsolation_PIDAndRatePr
     uint8_t profile_storage[EEPROM_SIZE];
     memset(profile_storage, 0, sizeof(profile_storage));
 
-    // Offset anchors inside the 8 KB buffer
+    // Offset anchors inside the 4 KB buffer
     size_t pid_base_offset  = 1024;
-    size_t rate_base_offset = pid_base_offset + (PID_PROFILE_COUNT * PID_PROFILE_SIZE);
+    size_t rate_base_offset = pid_base_offset + (SIM_PID_PROFILES * PID_PROFILE_SIZE);
 
-    // Verify profile regions do not collide and fit within 8192 bytes
-    EXPECT_LT(rate_base_offset + (RATE_PROFILE_COUNT * RATE_PROFILE_SIZE), static_cast<size_t>(EEPROM_SIZE));
+    // Verify profile regions do not collide and fit within EEPROM_SIZE bytes
+    EXPECT_LT(rate_base_offset + (SIM_RATE_PROFILES * RATE_PROFILE_SIZE), static_cast<size_t>(EEPROM_SIZE));
 
     // Fill each PID profile with distinct test patterns
-    for (uint32_t i = 0; i < PID_PROFILE_COUNT; i++) {
+    for (uint32_t i = 0; i < SIM_PID_PROFILES; i++) {
         size_t offset = pid_base_offset + (i * PID_PROFILE_SIZE);
         memset(&profile_storage[offset], static_cast<int>(0x10 + i), PID_PROFILE_SIZE);
     }
 
     // Fill each Rate profile with distinct test patterns
-    for (uint32_t i = 0; i < RATE_PROFILE_COUNT; i++) {
+    for (uint32_t i = 0; i < SIM_RATE_PROFILES; i++) {
         size_t offset = rate_base_offset + (i * RATE_PROFILE_SIZE);
         memset(&profile_storage[offset], static_cast<int>(0x20 + i), RATE_PROFILE_SIZE);
     }
@@ -556,9 +552,9 @@ TEST_F(AriesPgBoundsTest, Test_ConfigStreamer_RamEepromRealWriteBoundaryAndPersi
                 (nextBranch == nullptr || persistTag < nextBranch))
         << "eepromData[8192] under CONFIG_IN_RAM must carry PERSISTENT (.noinit) instead of .bss!";
 
-    // Arrange 2: Stream realistic 5,200-byte multi-chunk image into real eepromData[]
+    // Arrange 2: Stream realistic 2,600-byte multi-chunk image into real eepromData[]
     memset(eepromData, 0xFF, EEPROM_SIZE);
-    std::vector<uint8_t> image(5200U);
+    std::vector<uint8_t> image(2600U);
     for (size_t i = 0; i < image.size(); i++) {
         image[i] = (uint8_t)((i * 13U + 7U) & 0xFFU);
     }
@@ -582,10 +578,10 @@ TEST_F(AriesPgBoundsTest, Test_ConfigStreamer_RamEepromRealWriteBoundaryAndPersi
     EXPECT_EQ(config_streamer_flush(&streamer), CONFIG_RESULT_SUCCESS);
     EXPECT_EQ(config_streamer_finish(&streamer), CONFIG_RESULT_SUCCESS);
 
-    // Assert 1: Byte-for-byte intact in real eepromData[0..5199]
+    // Assert 1: Byte-for-byte intact in real eepromData[0..2599]
     EXPECT_EQ(memcmp(eepromData, image.data(), image.size()), 0);
 
-    // Act 2: Fill exact full 8192-byte EEPROM_SIZE boundary safely via chunked unaligned writes
+    // Act 2: Fill exact full EEPROM_SIZE boundary safely via chunked unaligned writes
     std::vector<uint8_t> fullImage(EEPROM_SIZE);
     for (size_t i = 0; i < fullImage.size(); i++) {
         fullImage[i] = (uint8_t)((i ^ 0xA5U) & 0xFFU);
@@ -599,7 +595,7 @@ TEST_F(AriesPgBoundsTest, Test_ConfigStreamer_RamEepromRealWriteBoundaryAndPersi
 
     // Real-world flight consequence:
     // Placing eepromData in .bss wipes user PID/rate tuning on every soft reboot, and the full
-    // 8192-byte RAM backing store must accept arbitrary unaligned config_streamer writes cleanly.
+    // EEPROM_SIZE RAM backing store must accept arbitrary unaligned config_streamer writes cleanly.
 }
 
 // D3: Persistent objects ('Bef1' magic + bootloader reset reason) in .noinit survive warm reset

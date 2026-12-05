@@ -1208,8 +1208,8 @@ TEST_F(AriesConfigFlashTest, Test_24_ConfigInRamSafeDefaultUntilPhase20AFlashDri
 #if !defined(CONFIG_IN_RAM)
     FAIL() << "CONFIG_IN_RAM must remain active until Phase 20A config_flash_aries.c is approved!";
 #endif
-    EXPECT_EQ(EEPROM_SIZE, 8192);
-    EXPECT_EQ(getEEPROMStorageSize(), 8192U);
+    EXPECT_EQ(EEPROM_SIZE, 4096);
+    EXPECT_EQ(getEEPROMStorageSize(), 4096U);
 }
 
 } // namespace

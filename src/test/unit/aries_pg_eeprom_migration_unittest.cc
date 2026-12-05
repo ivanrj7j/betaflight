@@ -247,7 +247,7 @@ TEST_F(AriesPgEepromMigrationTest, Pg06_Eeprom8192Bytes_FitsFullPgTableAndReadba
     EXPECT_TRUE(isEEPROMStructureValid());
     EXPECT_TRUE(loadEEPROM());
     EXPECT_EQ(ariesMigTestCfg()->gain, 888U);
-    EXPECT_EQ(getEEPROMStorageSize(), 8192U);
+    EXPECT_EQ(getEEPROMStorageSize(), 4096U);
 }
 
 // =============================================================================
@@ -280,7 +280,7 @@ TEST_F(AriesPgEepromMigrationTest, Pg08_ZeroOrOversizedRecordSize_AbortsCleanlyW
 // =============================================================================
 TEST_F(AriesPgEepromMigrationTest, Pg09_ConfigRamBounds_SpansExactly8192BytesZeroOverflow)
 {
-    EXPECT_EQ((size_t)((const uint8_t *)&__config_end - (const uint8_t *)&__config_start), 8192U);
+    EXPECT_EQ((size_t)((const uint8_t *)&__config_end - (const uint8_t *)&__config_start), 4096U);
     EXPECT_EQ((const uint8_t *)&__config_start, eepromData);
 }
 
@@ -382,22 +382,22 @@ TEST_F(AriesPgEepromMigrationTest, Pg13_IsEepromStructureValid_ExactConfigSizeAn
     EXPECT_EQ((size_t)getEEPROMConfigSize(), exactSpan)
         << "Audit 1 High-1: config_eeprom.c used `sizeof(storedCrc)` (pointer size) instead of `sizeof(*storedCrc)` (2B)!";
 
-    // Part B: Exact 8192-byte EEPROM layout ending right at eepromData[8191] (footer @ 8188..8189, CRC @ 8190..8191)
+    // Part B: Exact EEPROM_SIZE layout ending right at eepromData[EEPROM_SIZE - 1]
     memset(eepromData, 0, sizeof(eepromData));
     eepromData[0] = EEPROM_CONF_VERSION;
     eepromData[1] = 0xBEU;
-    // Single synthetic record spanning [2 .. 8187] (size = 8186 bytes >= 6)
-    const uint16_t fillRecSize = 8186U;
+    // Single synthetic record spanning [2 .. EEPROM_SIZE - 5] (size = EEPROM_SIZE - 6 >= 6)
+    const uint16_t fillRecSize = (uint16_t)(EEPROM_SIZE - 6U);
     memcpy(&eepromData[2], &fillRecSize, sizeof(fillRecSize));
-    // Footer terminator 0x0000 already zero at [8188..8189]
+    // Footer terminator 0x0000 already zero at [EEPROM_SIZE - 4 .. EEPROM_SIZE - 3]
     uint16_t crc = 0xFFFFU;
-    crc = crc16_ccitt_update(crc, eepromData, 8190U);
+    crc = crc16_ccitt_update(crc, eepromData, EEPROM_SIZE - 2U);
     const uint16_t invBeCrc = (uint16_t)(~(((crc & 0xFFU) << 8) | (crc >> 8)));
-    memcpy(&eepromData[8190], &invBeCrc, sizeof(invBeCrc));
+    memcpy(&eepromData[EEPROM_SIZE - 2U], &invBeCrc, sizeof(invBeCrc));
 
     EXPECT_TRUE(isEEPROMStructureValid());
-    EXPECT_EQ((size_t)getEEPROMConfigSize(), 8192U)
-        << "Exact 8192-byte EEPROM image must report getEEPROMConfigSize() == 8192, not >8192!";
+    EXPECT_EQ((size_t)getEEPROMConfigSize(), (size_t)EEPROM_SIZE)
+        << "Exact EEPROM_SIZE image must report getEEPROMConfigSize() == EEPROM_SIZE, not >EEPROM_SIZE!";
 
     // Part C: Verify post-loop bounds check exists in config_eeprom.c BEFORE probing truncated [8189/8190/8191] tails
     static char eeBuf[32768];
@@ -419,14 +419,18 @@ TEST_F(AriesPgEepromMigrationTest, Pg13_IsEepromStructureValid_ExactConfigSizeAn
         << "Audit 1 High-1: isEEPROMStructureValid() must guard remaining bytes >= 4 before reading footer & storedCrc!";
 
     // Once guarded, dynamically probe truncated tails leaving only 3, 2, or 1 bytes before __config_end (must return false)
-    const uint16_t truncRecSizes[] = { 8187U, 8188U, 8189U }; // ends at 8189 (3B left), 8190 (2B left), 8191 (1B left)
+    const uint16_t truncRecSizes[] = {
+        (uint16_t)(EEPROM_SIZE - 5U),
+        (uint16_t)(EEPROM_SIZE - 4U),
+        (uint16_t)(EEPROM_SIZE - 3U),
+    };
     for (size_t k = 0; k < sizeof(truncRecSizes) / sizeof(truncRecSizes[0]); k++) {
         memset(eepromData, 0, sizeof(eepromData));
         eepromData[0] = EEPROM_CONF_VERSION;
         eepromData[1] = 0xBEU;
         memcpy(&eepromData[2], &truncRecSizes[k], sizeof(uint16_t));
         EXPECT_FALSE(isEEPROMStructureValid())
-            << "Truncated EEPROM ending with " << (8192U - (2U + truncRecSizes[k])) << " bytes left must return false!";
+            << "Truncated EEPROM ending with " << (EEPROM_SIZE - (2U + truncRecSizes[k])) << " bytes left must return false!";
     }
 
     // Real-world flight consequence:

@@ -138,8 +138,189 @@ static FAST_DATA_ZERO_INIT float motorOutputMin;
 static FAST_DATA_ZERO_INIT float motorRangeMin;
 static FAST_DATA_ZERO_INIT float motorRangeMax;
 static FAST_DATA_ZERO_INIT float motorOutputRange;
+#if !defined(USE_QUAD_MIXER_ONLY)
 static FAST_DATA_ZERO_INIT int8_t motorOutputMixSign;
 static FAST_DATA_ZERO_INIT bool crashflipSuccess = false;
+#endif
+
+static float applyThrottleLimit(float throttle)
+{
+    if (currentControlRateProfile->throttle_limit_percent < 100 && !RPM_LIMIT_ACTIVE) {
+        const float throttleLimitFactor = currentControlRateProfile->throttle_limit_percent / 100.0f;
+        switch (currentControlRateProfile->throttle_limit_type) {
+            case THROTTLE_LIMIT_TYPE_SCALE:
+                return throttle * throttleLimitFactor;
+            case THROTTLE_LIMIT_TYPE_CLIP:
+                return MIN(throttle, throttleLimitFactor);
+        }
+    }
+
+    return throttle;
+}
+
+DEFINE_SCALE_FN(scaleAirmodeTransition, 0.0f, 0.5f, 0.5f, 1.0f)
+
+#if defined(USE_DYN_LPF)
+static void updateDynLpfCutoffs(timeUs_t currentTimeUs, float throttle)
+{
+    static timeUs_t lastDynLpfUpdateUs = 0;
+    static bool updateHoldoff = false; // set on update, so lastDynLpfUpdateUs is only compared while fresh
+    static int dynLpfPreviousQuantizedThrottle = -1;  // to allow an initial zero throttle to set the filter cutoff
+
+    if (updateHoldoff && cmpTimeUs(currentTimeUs, lastDynLpfUpdateUs) >= DYN_LPF_THROTTLE_UPDATE_DELAY_US) {
+        updateHoldoff = false;
+    }
+    if (!updateHoldoff) {
+        const int quantizedThrottle = lrintf(throttle * DYN_LPF_THROTTLE_STEPS); // quantize the throttle reduce the number of filter updates
+        if (quantizedThrottle != dynLpfPreviousQuantizedThrottle) {
+            // scale the quantized value back to the throttle range so the filter cutoff steps are repeatable
+            const float dynLpfThrottle = (float)quantizedThrottle / DYN_LPF_THROTTLE_STEPS;
+            dynLpfGyroUpdate(dynLpfThrottle);
+            dynLpfDTermUpdate(dynLpfThrottle);
+            dynLpfPreviousQuantizedThrottle = quantizedThrottle;
+            lastDynLpfUpdateUs = currentTimeUs;
+            updateHoldoff = true;
+        }
+    }
+}
+#endif
+
+#if defined(USE_QUAD_MIXER_ONLY)
+
+/*
+ * Dedicated Quad-X mixer for size- and soft-float-constrained RV32IM flight targets.
+ * Preserves exact MIXER_QUADX / MIXER_LEGACY output equations (M0..M3 = RR/FR/RL/FL)
+ * without 3D, MIXER_LINEAR/EZLANDING, crashflip sqrtf, or generic mixer table loops.
+ */
+FAST_CODE_NOINLINE_CRITICAL void mixTable(timeUs_t currentTimeUs)
+{
+#if !defined(USE_DYN_LPF)
+    (void)currentTimeUs;
+#endif
+    const bool airmodeEnabled = isAirmodeEnabled();
+
+    throttle = rcCommand[THROTTLE] + rcUsSpanToThrottle(throttleAngleCorrection);
+    motorRangeMax = mixerRuntime.motorOutputHigh;
+    motorRangeMin = mixerRuntime.motorOutputLow;
+    motorOutputMin = motorRangeMin;
+    motorOutputRange = motorRangeMax - motorRangeMin;
+
+    throttle = constrainf(throttle, 0.0f, 1.0f);
+    rcThrottle = throttle;
+
+    const float scaledAxisPidRoll =
+        constrainf(pidData[FD_ROLL].Sum, -currentPidProfile->pidSumLimit, currentPidProfile->pidSumLimit) / PID_MIXER_SCALING;
+    const float scaledAxisPidPitch =
+        constrainf(pidData[FD_PITCH].Sum, -currentPidProfile->pidSumLimit, currentPidProfile->pidSumLimit) / PID_MIXER_SCALING;
+
+    uint16_t yawPidSumLimit = currentPidProfile->pidSumLimitYaw;
+#ifdef USE_YAW_SPIN_RECOVERY
+    const bool yawSpinDetected = gyroYawSpinDetected();
+    if (yawSpinDetected) {
+        yawPidSumLimit = PIDSUM_LIMIT_MAX;
+    }
+#endif
+    float scaledAxisPidYaw =
+        constrainf(pidData[FD_YAW].Sum, -yawPidSumLimit, yawPidSumLimit) / PID_MIXER_SCALING;
+    if (!mixerConfig()->yaw_motors_reversed) {
+        scaledAxisPidYaw = -scaledAxisPidYaw;
+    }
+
+    if (currentControlRateProfile->throttle_limit_type != THROTTLE_LIMIT_TYPE_OFF) {
+        throttle = applyThrottleLimit(throttle);
+    }
+
+    pidUpdateAntiGravityThrottleFilter(throttle);
+    pidUpdateTpaFactor(throttle);
+#ifdef USE_DYN_LPF
+    updateDynLpfCutoffs(currentTimeUs, throttle);
+#endif
+#if defined(USE_THROTTLE_BOOST)
+    if (throttleBoost > 0.0f) {
+        const float throttleHpf = throttle - pt1FilterApply(&throttleLpf, throttle);
+        throttle = constrainf(throttle + throttleBoost * throttleHpf, 0.0f, 1.0f);
+    }
+#endif
+    mixerThrottle = throttle;
+#ifdef USE_THRUST_LINEARIZATION
+    throttle = pidCompensateThrustLinearization(throttle);
+#endif
+
+    // M0: REAR_R (-R +P -Y), M1: FRONT_R (-R -P +Y), M2: REAR_L (+R +P +Y), M3: FRONT_L (+R -P -Y)
+    float motorMix[QUAD_MOTOR_COUNT] = {
+        -scaledAxisPidRoll + scaledAxisPidPitch - scaledAxisPidYaw,
+        -scaledAxisPidRoll - scaledAxisPidPitch + scaledAxisPidYaw,
+         scaledAxisPidRoll + scaledAxisPidPitch + scaledAxisPidYaw,
+         scaledAxisPidRoll - scaledAxisPidPitch - scaledAxisPidYaw,
+    };
+    float motorMixMax = 0.0f;
+    float motorMixMin = 0.0f;
+    for (int i = 0; i < QUAD_MOTOR_COUNT; i++) {
+        if (motorMix[i] > motorMixMax) {
+            motorMixMax = motorMix[i];
+        } else if (motorMix[i] < motorMixMin) {
+            motorMixMin = motorMix[i];
+        }
+    }
+
+#ifdef USE_YAW_SPIN_RECOVERY
+    if (yawSpinDetected && !airmodeEnabled) {
+        throttle = 0.5f;
+    }
+#endif
+#ifdef USE_ALTITUDE_HOLD
+    if (FLIGHT_MODE(ALT_HOLD_MODE) && autopilotThrottleValid()) {
+        throttle = getAutopilotThrottle();
+    }
+#endif
+#ifdef USE_GPS_RESCUE
+    if (FLIGHT_MODE(GPS_RESCUE_MODE) && autopilotThrottleValid()) {
+        throttle = getAutopilotThrottle();
+    }
+#endif
+
+    motorMixRange = motorMixMax - motorMixMin;
+
+    float airmodeTransitionPercent = 1.0f;
+    if (!airmodeEnabled && throttle < 0.5f) {
+        airmodeTransitionPercent = scaleAirmodeTransition(throttle);
+    }
+    const float motorMixNormalizationFactor =
+        (motorMixRange > 1.0f) ? (airmodeTransitionPercent / motorMixRange) : airmodeTransitionPercent;
+    for (int i = 0; i < QUAD_MOTOR_COUNT; i++) {
+        motorMix[i] *= motorMixNormalizationFactor;
+    }
+    throttle = constrainf(
+        throttle,
+        -(motorMixMin * motorMixNormalizationFactor),
+        1.0f - (motorMixMax * motorMixNormalizationFactor));
+
+    if (featureIsEnabled(FEATURE_MOTOR_STOP)
+        && ARMING_FLAG(ARMED)
+        && !airmodeEnabled
+        && !FLIGHT_MODE(GPS_RESCUE_MODE | ALT_HOLD_MODE | POS_HOLD_MODE | LAUNCH_MODE)
+        && (rcGetChannel(THROTTLE) < rcUsToNorm(rxConfig()->mincheck))) {
+        for (int i = 0; i < QUAD_MOTOR_COUNT; i++) {
+            motor[i] = mixerRuntime.disarmMotorOutput;
+        }
+        return;
+    }
+
+    const float minBound = failsafeIsActive() ? mixerRuntime.disarmMotorOutput : motorRangeMin;
+    for (int i = 0; i < QUAD_MOTOR_COUNT; i++) {
+        float motorOutput = motorOutputMin + motorOutputRange * (motorMix[i] + throttle);
+#ifdef USE_THRUST_LINEARIZATION
+        motorOutput = pidApplyThrustLinearization(motorOutput);
+#endif
+        motor[i] = constrainf(motorOutput, minBound, motorRangeMax);
+    }
+
+    if (!ARMING_FLAG(ARMED)) {
+        syncDisarmedMotors();
+    }
+}
+
+#else // !USE_QUAD_MIXER_ONLY
 
 static void calculateThrottleAndCurrentMotorEndpoints(timeUs_t currentTimeUs)
 {
@@ -531,21 +712,6 @@ static void applyMixToMotors(const float motorMix[MAX_SUPPORTED_MOTORS], motorMi
     // DEBUG_EZLANDING 0 is the ezLanding factor 2 is the throttle limit
 }
 
-static float applyThrottleLimit(float throttle)
-{
-    if (currentControlRateProfile->throttle_limit_percent < 100 && !RPM_LIMIT_ACTIVE) {
-        const float throttleLimitFactor = currentControlRateProfile->throttle_limit_percent / 100.0f;
-        switch (currentControlRateProfile->throttle_limit_type) {
-            case THROTTLE_LIMIT_TYPE_SCALE:
-                return throttle * throttleLimitFactor;
-            case THROTTLE_LIMIT_TYPE_CLIP:
-                return MIN(throttle, throttleLimitFactor);
-        }
-    }
-
-    return throttle;
-}
-
 static void applyMotorStop(void)
 {
     for (int i = 0; i < mixerRuntime.motorCount; i++) {
@@ -556,33 +722,6 @@ static void applyMotorStop(void)
     motorOutputRms = 0.0f;
 #endif // USE_WING
 }
-
-#ifdef USE_DYN_LPF
-static void updateDynLpfCutoffs(timeUs_t currentTimeUs, float throttle)
-{
-    static timeUs_t lastDynLpfUpdateUs = 0;
-    static bool updateHoldoff = false; // set on update, so lastDynLpfUpdateUs is only compared while fresh
-    static int dynLpfPreviousQuantizedThrottle = -1;  // to allow an initial zero throttle to set the filter cutoff
-
-    if (updateHoldoff && cmpTimeUs(currentTimeUs, lastDynLpfUpdateUs) >= DYN_LPF_THROTTLE_UPDATE_DELAY_US) {
-        updateHoldoff = false;
-    }
-    if (!updateHoldoff) {
-        const int quantizedThrottle = lrintf(throttle * DYN_LPF_THROTTLE_STEPS); // quantize the throttle reduce the number of filter updates
-        if (quantizedThrottle != dynLpfPreviousQuantizedThrottle) {
-            // scale the quantized value back to the throttle range so the filter cutoff steps are repeatable
-            const float dynLpfThrottle = (float)quantizedThrottle / DYN_LPF_THROTTLE_STEPS;
-            dynLpfGyroUpdate(dynLpfThrottle);
-            dynLpfDTermUpdate(dynLpfThrottle);
-            dynLpfPreviousQuantizedThrottle = quantizedThrottle;
-            lastDynLpfUpdateUs = currentTimeUs;
-            updateHoldoff = true;
-        }
-    }
-}
-#endif
-
-DEFINE_SCALE_FN(scaleAirmodeTransition, 0.0f, 0.5f, 0.5f, 1.0f)
 
 static void applyMixerAdjustmentLinear(float *motorMix, const bool airmodeEnabled)
 {
@@ -888,6 +1027,7 @@ FAST_CODE_NOINLINE_CRITICAL void mixTable(timeUs_t currentTimeUs)
         applyMixToMotors(motorMix, activeMixer);
     }
 }
+#endif // USE_QUAD_MIXER_ONLY
 
 void mixerSetThrottleAngleCorrection(int correctionValue)
 {

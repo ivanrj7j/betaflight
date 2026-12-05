@@ -177,7 +177,7 @@ TEST_F(AriesIntegrationTest, Test_Integration_01_BootToSramAndParameterGroupBoun
     EXPECT_TRUE(origin_valid);
     EXPECT_TRUE(eeprom_in_bounds);
     EXPECT_TRUE(flash_disjoint);
-    EXPECT_EQ(EEPROM_SIZE, 8192); // Ground Truth 3: 8 KB strictly allocated
+    EXPECT_EQ(EEPROM_SIZE, 4096); // Ground Truth 3 + Phase 4 PG shrink: 4 KB in .noinit
 
     // Verify Betaflight config header structure inside SRAM
     sram_eeprom_storage[0] = 178;  // eepromConfigVersion
@@ -564,7 +564,7 @@ TEST_F(AriesIntegrationTest, Test_Integration_12_ModularDriverStrippingMacroInva
     EXPECT_STREQ(TARGET_BOARD_IDENTIFIER, "ARV3");
     EXPECT_EQ(SYSTEM_HSE_MHZ, 100);
     EXPECT_EQ(DEFAULT_PID_PROCESS_DENOM, 8);
-    EXPECT_EQ(EEPROM_SIZE, 8192);
+    EXPECT_EQ(EEPROM_SIZE, 4096);
 
     // Verify non-existent hardware macros are pruned
 #ifdef USE_OSD

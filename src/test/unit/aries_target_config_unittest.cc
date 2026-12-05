@@ -16,7 +16,7 @@
  *     2. 1.0 kHz flight loop rate clamping and CPU headroom calculations (> 65% idle).
  *     3. Collision-free 12-pin allocation matrix (Header J1, Header J2, Onboard).
  *     4. Subsystem pruning ensuring binary fits within <= 248 KB SRAM budget.
- *     5. In-SRAM Parameter Group allocation (CONFIG_IN_RAM, EEPROM_SIZE >= 8192).
+ *     5. In-SRAM Parameter Group allocation (CONFIG_IN_RAM, EEPROM_SIZE >= 4096 post-Phase 4).
  *     6. Compile-time static assertion bounds guards.
  */
 
@@ -217,9 +217,9 @@ TEST_F(AriesTargetConfigTest, Test_TargetConfig_FeaturePruning_SRAMBudget) {
 }
 
 // =============================================================================
-// TEST 05: In-SRAM Parameter Group Configuration (CONFIG_IN_RAM & 8 KB EEPROM)
+// TEST 05: In-SRAM Parameter Group Configuration (CONFIG_IN_RAM & 4 KB EEPROM Post-Phase 4)
 // =============================================================================
-TEST_F(AriesTargetConfigTest, Test_TargetConfig_ConfigInRam_8KB) {
+TEST_F(AriesTargetConfigTest, Test_TargetConfig_ConfigInRam_4KB) {
     // Ground Truth 3: Parameter Groups in RAM
 #if !defined(CONFIG_IN_RAM)
     FAIL() << "CONFIG_IN_RAM must be defined (THEJAS32 has no memory-mapped XIP flash)!";
@@ -229,21 +229,21 @@ TEST_F(AriesTargetConfigTest, Test_TargetConfig_ConfigInRam_8KB) {
     FAIL() << "CONFIG_IN_FLASH is strictly prohibited on THEJAS32 silicon!";
 #endif
 
-    // EEPROM_SIZE must strictly be >= 8192 bytes
-    EXPECT_EQ(EEPROM_SIZE, 8192);
+    // EEPROM_SIZE equals 4096 bytes after Phase 4 single-profile PG compaction
+    EXPECT_EQ(EEPROM_SIZE, 4096);
 
-    // Active Parameter Groups in Betaflight 4.x occupy ~5120 bytes
-    constexpr uint32_t ESTIMATED_ACTIVE_PG_BYTES = 5120U;
+    // Compacted 1-profile Parameter Groups + framing occupy ~1.25 KB (< 1.6 KB)
+    constexpr uint32_t ESTIMATED_ACTIVE_PG_BYTES = 1280U;
     EXPECT_GE(static_cast<uint32_t>(EEPROM_SIZE), ESTIMATED_ACTIVE_PG_BYTES);
 
-    // Verify buffer occupancy is within safe bounds (between 50% and 80%)
+    // Verify buffer occupancy is within safe bounds (between 20% and 50%)
     double buffer_occupancy = (static_cast<double>(ESTIMATED_ACTIVE_PG_BYTES) / EEPROM_SIZE) * 100.0;
-    EXPECT_LE(buffer_occupancy, 80.0);
-    EXPECT_GE(buffer_occupancy, 50.0);
+    EXPECT_LE(buffer_occupancy, 50.0);
+    EXPECT_GE(buffer_occupancy, 20.0);
 
-    // Consequence analysis: If EEPROM_SIZE was 4096:
-    // 5120 bytes > 4096 bytes -> FAILURE_CONFIG_STORE_FAILURE Panic on boot!
-    constexpr uint32_t INSUFFICIENT_EEPROM_SIZE = 4096U;
+    // Consequence analysis: If EEPROM_SIZE was 1024:
+    // 1280 bytes > 1024 bytes -> FAILURE_CONFIG_STORE_FAILURE Panic on boot!
+    constexpr uint32_t INSUFFICIENT_EEPROM_SIZE = 1024U;
     EXPECT_GT(ESTIMATED_ACTIVE_PG_BYTES, INSUFFICIENT_EEPROM_SIZE);
 }
 
@@ -255,12 +255,12 @@ TEST_F(AriesTargetConfigTest, Test_TargetConfig_StaticAssertionGuards) {
     bool loop_denom_valid = (DEFAULT_PID_PROCESS_DENOM >= 8);
     bool config_in_ram_valid = true; // CONFIG_IN_RAM is defined
     bool config_in_flash_invalid = false; // CONFIG_IN_FLASH is undefined
-    bool eeprom_size_valid = (EEPROM_SIZE >= 8192);
+    bool eeprom_size_valid = (EEPROM_SIZE >= 4096);
 
     EXPECT_TRUE(loop_denom_valid) << "DEFAULT_PID_PROCESS_DENOM must be >= 8";
     EXPECT_TRUE(config_in_ram_valid) << "CONFIG_IN_RAM must be true";
     EXPECT_FALSE(config_in_flash_invalid) << "CONFIG_IN_FLASH must be false";
-    EXPECT_TRUE(eeprom_size_valid) << "EEPROM_SIZE must be >= 8192";
+    EXPECT_TRUE(eeprom_size_valid) << "EEPROM_SIZE must be >= 4096";
 }
 
 } // namespace

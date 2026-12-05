@@ -55,6 +55,7 @@ MCU_EXCLUDES += \
     drivers/sound_beeper.c \
     drivers/vtx_table.c \
     fc/gps_lap_timer.c \
+    fc/rc_adjustments.c \
     flight/alt_hold_multirotor.c \
     flight/alt_hold_wing.c \
     flight/autopilot_multirotor.c \

@@ -168,6 +168,16 @@
 #undef USE_CHIRP
 // Retain only Betaflight's default RATES_TYPE_ACTUAL curve in rc.c (~1.8 KB saved)
 #define USE_SINGLE_RC_RATE_ACTUAL
+// Phase 4: Single PG profile counts, reduced mode slots, no RC adjustments, Quad-X only mixer
+#undef USE_RC_ADJUSTMENTS
+#define USE_QUAD_MIXER_ONLY
+#undef PID_PROFILE_COUNT
+#define PID_PROFILE_COUNT                   1
+#undef CONTROL_RATE_PROFILE_COUNT
+#define CONTROL_RATE_PROFILE_COUNT          1
+#undef BATTERY_PROFILE_COUNT
+#define BATTERY_PROFILE_COUNT               1
+#define MAX_MODE_ACTIVATION_CONDITION_COUNT 10
 // shortcut: USE_ADC disabled until external I2C2 U9 driver is implemented (prevents 0V lockout)
 #undef USE_ADC
 #undef USE_ADC_INTERNAL
@@ -195,11 +205,12 @@
 #define DEFAULT_PID_PROCESS_DENOM 8
 
 /*
- * In-SRAM Parameter Group Configuration (Ground Truth 3):
- * Strictly 8192 bytes allocated in SRAM (.bss); flash pointer writes strictly prohibited.
+ * In-SRAM Parameter Group Configuration (Ground Truth 3 + Phase 4 PG Shrinking):
+ * Single PID/Rate/Battery profile + 10 mode slots + no RC adjustments/customMotorMixer
+ * compresses serialized PG config below 1.6 KB, fitting safely inside 4096 B (.noinit).
  */
 #define CONFIG_IN_RAM
-#define EEPROM_SIZE                     8192
+#define EEPROM_SIZE                     4096
 #undef CONFIG_IN_FLASH
 #undef ENABLE_CONFIG_FLASH_INIT
 

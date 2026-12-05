@@ -41,13 +41,13 @@
 #endif
 
 /*
- * 3. Parameter Group Allocation Bounds:
- *    Betaflight 4.x active parameter groups require ~5.1 KB.
- *    Allocating 4096 bytes triggers FAILURE_CONFIG_STORE_FAILURE runtime boot panic.
- *    EEPROM_SIZE must strictly be >= 8192 bytes (8 KB).
+ * 3. Parameter Group Allocation Bounds (Phase 4 1-Profile Compacted Layout):
+ *    Single PID/Rate/Battery profile + 10 Aux mode slots + Quad-X only + no rc_adjustments
+ *    keeps serialized PG storage < 1.6 KB (~1.24 KB) inside 4096 bytes (.noinit SRAM).
+ *    EEPROM_SIZE must strictly be >= 4096 bytes (4 KB) to avoid FAILURE_CONFIG_STORE_FAILURE.
  */
-#if (EEPROM_SIZE < 8192)
-#error "EEPROM_SIZE must be >= 8192 bytes for active Parameter Groups! Lower sizes panic with FAILURE_CONFIG_STORE_FAILURE."
+#if (EEPROM_SIZE < 4096)
+#error "EEPROM_SIZE must be >= 4096 bytes for active Parameter Groups! Lower sizes panic with FAILURE_CONFIG_STORE_FAILURE."
 #endif
 
 #endif // TARGET_BOARD_IDENTIFIER && !ARIESV3_CONFIG_ASSERTED

@@ -96,7 +96,9 @@ typedef enum {
 // type to hold enough bits for CHECKBOX_ITEM_COUNT. Struct used for value-like behavior
 typedef struct boxBitmask_s { uint32_t bits[(CHECKBOX_ITEM_COUNT + 31) / 32]; } boxBitmask_t;
 
+#ifndef MAX_MODE_ACTIVATION_CONDITION_COUNT
 #define MAX_MODE_ACTIVATION_CONDITION_COUNT 20
+#endif
 
 #define STICKY_MODE_BOOT_DELAY_US (5 * 1000 * 1000)
 

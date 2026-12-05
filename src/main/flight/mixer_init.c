@@ -77,7 +77,9 @@ void pgResetFn_mixerConfig(mixerConfig_t *mixerConfig)
 #endif
 }
 
+#ifndef USE_QUAD_MIXER_ONLY
 PG_REGISTER_ARRAY(motorMixer_t, MAX_SUPPORTED_MOTORS, customMotorMixer, PG_MOTOR_MIXER, 0);
+#endif
 
 mixerMode_e currentMixerMode;
 
@@ -287,7 +289,11 @@ FAST_DATA_ZERO_INIT mixerRuntime_t mixerRuntime;
 
 bool hasServos(void)
 {
+#ifdef USE_QUAD_MIXER_ONLY
+    return false;
+#else
     return mixers[currentMixerMode].useServo;
+#endif
 }
 
 uint8_t getMotorCount(void)
