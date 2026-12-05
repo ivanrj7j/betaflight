@@ -27,9 +27,11 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
-#include <vector>
 #include <array>
+#include <string>
+#include <vector>
 
 #include "unittest_macros.h"
 #include "gtest/gtest.h"
@@ -613,6 +615,32 @@ protected:
     }
 };
 
+// Helper to read repository text files from host unit-test CWD variants
+bool cfg_read_repo_text(const char *relPath, std::string *out)
+{
+    static const char *const prefixes[] = { "../../", "../", "./", "../../../" };
+    for (size_t i = 0U; i < sizeof(prefixes) / sizeof(prefixes[0]); i++) {
+        char path[512];
+        snprintf(path, sizeof(path), "%s%s", prefixes[i], relPath);
+        FILE *f = fopen(path, "rb");
+        if (f) {
+            if (fseek(f, 0, SEEK_END) == 0) {
+                long sz = ftell(f);
+                rewind(f);
+                if (sz > 0) {
+                    out->assign((size_t)sz, '\0');
+                    const size_t n = fread(&(*out)[0], 1, (size_t)sz, f);
+                    out->resize(n);
+                    fclose(f);
+                    return n > 0U;
+                }
+            }
+            fclose(f);
+        }
+    }
+    return false;
+}
+
 // =============================================================================
 // TEST 01: MDP_SPI_3 (0x10200200) vs SPI2 (0x10200100) Mapping Reconciliation
 // =============================================================================
@@ -629,6 +657,70 @@ TEST_F(AriesConfigFlashTest, Test_01_Spi3BaseAddress_0x10200200_VsSpi2_0x1020010
 
     // Real-world flight consequence:
     // Writing flash JEDEC opcodes to 0x10200100 targets SPI2 instead of onboard U5 NOR flash on MDP_SPI_3.
+}
+
+// =============================================================================
+// TEST 01B: Explicit BSP SPI0..SPI3 Base Macros Match VEGA BSP (RF-05)
+// =============================================================================
+TEST_F(AriesConfigFlashTest, Test_01B_BspHeaderExplicitSpi0To3BaseMacros_MatchVegaBsp)
+{
+    // Arrange & Act: Resolve exported BSP base macros and host MMIO mappings
+    std::string bspHeader;
+    ASSERT_TRUE(cfg_read_repo_text("src/platform/ARIES/include/platform/bsp_thejas32.h", &bspHeader));
+
+    thejas32_spi_reg_t *mappedSpi0 = thejas32_spi_from_instance((const void *)THEJAS32_SPI0_BASE);
+    thejas32_spi_reg_t *mappedSpi1 = thejas32_spi_from_instance((const void *)THEJAS32_SPI1_BASE);
+    thejas32_spi_reg_t *mappedSpi2 = thejas32_spi_from_instance((const void *)THEJAS32_SPI2_BASE);
+    thejas32_spi_reg_t *mappedSpi3 = thejas32_spi_from_instance((const void *)THEJAS32_SPI3_BASE);
+
+    // Assert: Explicit per-controller macros match lib/vega-bsp/thejas32/include/platform.h
+    EXPECT_EQ(THEJAS32_SPI0_BASE, 0x10000600UL);
+    EXPECT_EQ(THEJAS32_SPI1_BASE, 0x10000700UL);
+    EXPECT_EQ(THEJAS32_SPI2_BASE, 0x10200100UL);
+    EXPECT_EQ(THEJAS32_SPI3_BASE, 0x10200200UL);
+    EXPECT_EQ(THEJAS32_SPI_0_1_BASE, THEJAS32_SPI0_BASE);
+    EXPECT_EQ(THEJAS32_SPI_2_3_BASE, THEJAS32_SPI2_BASE);
+    EXPECT_EQ(THEJAS32_SPI3_BASE, THEJAS32_SPI_2_3_BASE + 0x100UL);
+    EXPECT_NE(THEJAS32_SPI3_BASE, THEJAS32_SPI2_BASE);
+
+    // Assert 1-to-1 MMIO instance resolution across all 4 SPI controllers
+    EXPECT_EQ(mappedSpi0, &thejas32_host_spi[0]);
+    EXPECT_EQ(mappedSpi1, &thejas32_host_spi[1]);
+    EXPECT_EQ(mappedSpi2, &thejas32_host_spi[2]);
+    EXPECT_EQ(mappedSpi3, &thejas32_host_spi[3]);
+    EXPECT_EQ(mappedSpi0, &THEJAS32_SPI(0));
+    EXPECT_EQ(mappedSpi1, &THEJAS32_SPI(1));
+    EXPECT_EQ(mappedSpi2, &THEJAS32_SPI(2));
+    EXPECT_EQ(mappedSpi3, &THEJAS32_SPI(3));
+
+    // Assert non-UNIT_TEST header macro keeps explicit SPI3 base & (n % 2) * 0x100 stride
+    EXPECT_NE(bspHeader.find("#define THEJAS32_SPI3_BASE"), std::string::npos);
+    EXPECT_NE(bspHeader.find("0x10200200UL"), std::string::npos);
+    EXPECT_NE(bspHeader.find("(((n) % 2) * 0x100)"), std::string::npos);
+
+    // Real-world flight consequence:
+    // Treating 0x10200100 (SPI2) as SPI3 leaves onboard U5 AT25SF161 unreachable for flight logging.
+}
+
+// =============================================================================
+// TEST 01C: Peripheral Base Non-Collision (I2C2 vs Timer 0, SPI3 vs XIP)
+// =============================================================================
+TEST_F(AriesConfigFlashTest, Test_01C_PeripheralBaseNonCollision_I2c2VsTimer0_And_XipAddressBoundary)
+{
+    // Assert I2C2 (external U9 ADS1015) sits at 0x10001000 and never aliases Timer 0 (0x10000A00)
+    EXPECT_EQ(THEJAS32_I2C0_BASE, 0x10000800UL);
+    EXPECT_EQ(THEJAS32_I2C1_BASE, 0x10000900UL);
+    EXPECT_EQ(THEJAS32_I2C2_BASE, 0x10001000UL);
+    EXPECT_EQ(THEJAS32_TIMER_BASE, 0x10000A00UL);
+    EXPECT_NE(THEJAS32_I2C2_BASE, THEJAS32_TIMER_BASE);
+
+    // Assert SPI3 sits strictly in APB/MMIO peripheral space below unmapped 0x20000000 XIP
+    EXPECT_GE(THEJAS32_SPI3_BASE, 0x10000000UL);
+    EXPECT_LT(THEJAS32_SPI3_BASE, UNMAPPED_XIP_ADDR);
+    EXPECT_NE(THEJAS32_SPI3_BASE, UNMAPPED_XIP_ADDR);
+
+    // Assert SPI3 never aliases SPI0 (Header J1 IMU bus)
+    EXPECT_NE(thejas32_spi_from_instance((const void *)THEJAS32_SPI3_BASE), &thejas32_host_spi[0]);
 }
 
 // =============================================================================

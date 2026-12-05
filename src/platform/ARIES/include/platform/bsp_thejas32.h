@@ -32,8 +32,12 @@ extern "C" {
 
 /* Peripheral APB/MMIO Base Addresses (reconciled against VEGA SDK & VEGA BSP platform.h) */
 #define THEJAS32_UART_BASE          0x10000100UL
-#define THEJAS32_SPI_0_1_BASE       0x10000600UL
-#define THEJAS32_SPI_2_3_BASE       0x10200100UL
+#define THEJAS32_SPI0_BASE          0x10000600UL
+#define THEJAS32_SPI1_BASE          0x10000700UL
+#define THEJAS32_SPI2_BASE          0x10200100UL
+#define THEJAS32_SPI3_BASE          0x10200200UL
+#define THEJAS32_SPI_0_1_BASE       THEJAS32_SPI0_BASE
+#define THEJAS32_SPI_2_3_BASE       THEJAS32_SPI2_BASE
 #define THEJAS32_I2C0_BASE          0x10000800UL
 #define THEJAS32_I2C1_BASE          0x10000900UL
 #define THEJAS32_I2C_BASE           THEJAS32_I2C0_BASE
@@ -147,7 +151,7 @@ typedef struct __attribute__((packed)) {
 
 // -----------------------------------------------------------------------------
 // SPI Controller Registers
-// Base: 0x10000600 (SPI0/SPI1), 0x10200100 (SPI2/SPI3)
+// Bases: SPI0=0x10000600, SPI1=0x10000700, SPI2=0x10200100, SPI3=0x10200200
 // -----------------------------------------------------------------------------
 typedef struct {
     volatile uint32_t Control;      // 0x00: Packed bitfield / control word

@@ -270,6 +270,10 @@ TEST_F(AriesTargetConfigTest, Test_TargetConfig_StaticAssertionGuards) {
 
 extern "C" {
 #include "platform/ARIES/include/platform/platform.h"
+#include "platform/ARIES/include/platform/bsp_thejas32.h"
+#include "drivers/io_types.h"
+#include "drivers/io_def.h"
+#include "platform/ARIES/io_def_generated.h"
 }
 
 namespace {
@@ -574,6 +578,86 @@ TEST_F(AriesTargetConfigTest, Test_Audit3UartAndI2cConfig_Uart2EnabledAndUnusedI
 
     ASSERT_TRUE(tcfg_read_repo_text("knowledgebase/CRITICAL_KNOWLEDGE_GAPS_AND_ASSUMPTIONS.md", &gapsDoc));
     EXPECT_NE(gapsDoc.find("Pin 32 (`SCL` -> `U9_10`)"), std::string::npos);
+}
+
+// Phase 1 (Optimization Setup): Lock BSP bus bases, 20 OWNER_FREE PA* GPIO headroom, and branch guard
+TEST_F(AriesTargetConfigTest, Test_OptimizationPhase1_BspBusBasesAndFreeGpioAllocationHeadroom)
+{
+    // 1. Verify explicit BSP peripheral base addresses before any Phase 6/7/10 driver code is written
+    EXPECT_EQ(THEJAS32_SPI0_BASE, 0x10000600UL);
+    EXPECT_EQ(THEJAS32_SPI1_BASE, 0x10000700UL);
+    EXPECT_EQ(THEJAS32_SPI2_BASE, 0x10200100UL);
+    EXPECT_EQ(THEJAS32_SPI3_BASE, 0x10200200UL);
+    EXPECT_EQ(THEJAS32_I2C0_BASE, 0x10000800UL);
+    EXPECT_EQ(THEJAS32_I2C2_BASE, 0x10001000UL);
+    EXPECT_EQ(THEJAS32_UART_BASE, 0x10000100UL);
+
+    // 2. Verify full 32-pin Port A partition: 10 active + 2 LD1 High-Z reserved + 20 OWNER_FREE == 32
+    const uint32_t activePa[] = {
+        DEFIO_TAG_PIN(DEFIO_TAG__PA0), DEFIO_TAG_PIN(DEFIO_TAG__PA1), DEFIO_TAG_PIN(DEFIO_TAG__PA2),
+        DEFIO_TAG_PIN(DEFIO_TAG__PA3), DEFIO_TAG_PIN(DEFIO_TAG__PA4), DEFIO_TAG_PIN(DEFIO_TAG__PA5),
+        DEFIO_TAG_PIN(DEFIO_TAG__PA6), DEFIO_TAG_PIN(DEFIO_TAG__PA7), DEFIO_TAG_PIN(DEFIO_TAG__PA8),
+        DEFIO_TAG_PIN(DEFIO_TAG__PA22)
+    };
+    const uint32_t reservedLd1HighZPa[] = {
+        DEFIO_TAG_PIN(DEFIO_TAG__PA23), DEFIO_TAG_PIN(DEFIO_TAG__PA24)
+    };
+    const uint32_t ownerFreePa[] = {
+        DEFIO_TAG_PIN(DEFIO_TAG__PA9),  DEFIO_TAG_PIN(DEFIO_TAG__PA10), DEFIO_TAG_PIN(DEFIO_TAG__PA11), DEFIO_TAG_PIN(DEFIO_TAG__PA12),
+        DEFIO_TAG_PIN(DEFIO_TAG__PA13), DEFIO_TAG_PIN(DEFIO_TAG__PA14), DEFIO_TAG_PIN(DEFIO_TAG__PA15), DEFIO_TAG_PIN(DEFIO_TAG__PA16),
+        DEFIO_TAG_PIN(DEFIO_TAG__PA17), DEFIO_TAG_PIN(DEFIO_TAG__PA18), DEFIO_TAG_PIN(DEFIO_TAG__PA19), DEFIO_TAG_PIN(DEFIO_TAG__PA20),
+        DEFIO_TAG_PIN(DEFIO_TAG__PA21), DEFIO_TAG_PIN(DEFIO_TAG__PA25), DEFIO_TAG_PIN(DEFIO_TAG__PA26), DEFIO_TAG_PIN(DEFIO_TAG__PA27),
+        DEFIO_TAG_PIN(DEFIO_TAG__PA28), DEFIO_TAG_PIN(DEFIO_TAG__PA29), DEFIO_TAG_PIN(DEFIO_TAG__PA30), DEFIO_TAG_PIN(DEFIO_TAG__PA31)
+    };
+    const ioTag_t virtualUartPb[] = {
+        DEFIO_TAG__PB0, DEFIO_TAG__PB1, DEFIO_TAG__PB2,
+        DEFIO_TAG__PB3, DEFIO_TAG__PB4, DEFIO_TAG__PB5
+    };
+
+    std::set<uint32_t> paSeen;
+    std::set<uint32_t> freeSet;
+    for (uint32_t p : activePa) {
+        EXPECT_LE(p, 31U);
+        EXPECT_TRUE(paSeen.insert(p).second) << "Duplicate active PA pin " << p;
+    }
+    for (uint32_t p : reservedLd1HighZPa) {
+        EXPECT_LE(p, 31U);
+        EXPECT_TRUE(paSeen.insert(p).second) << "LD1 reserved pin collides on PA" << p;
+    }
+    for (uint32_t p : ownerFreePa) {
+        EXPECT_LE(p, 31U);
+        EXPECT_TRUE(paSeen.insert(p).second) << "OWNER_FREE pin collides on PA" << p;
+        freeSet.insert(p);
+    }
+    EXPECT_EQ(paSeen.size(), 32U);
+    EXPECT_EQ(freeSet.size(), 20U);
+
+    // Keep J10 (PA16..PA21) and J9 (PA25..PA31) strictly unowned in Phase 1 (until BOM/PPM pin is confirmed)
+    for (uint32_t p = 16U; p <= 21U; p++) {
+        EXPECT_EQ(freeSet.count(p), 1U) << "Header J10 PA" << p << " must remain OWNER_FREE in Phase 1!";
+    }
+    for (uint32_t p = 25U; p <= 31U; p++) {
+        EXPECT_EQ(freeSet.count(p), 1U) << "Header J9 PA" << p << " must remain OWNER_FREE in Phase 1!";
+    }
+
+    // Virtual Port B UART0..2 pads (gpioid=1) must stay disjoint from Port A (0..31)
+    std::set<uint32_t> pbSeen;
+    for (ioTag_t tag : virtualUartPb) {
+        EXPECT_EQ(DEFIO_TAG_GPIOID(tag), 1) << "Virtual Port B pad tag must encode gpioid=1";
+        EXPECT_TRUE(pbSeen.insert(tag).second);
+    }
+    EXPECT_EQ(pbSeen.size(), 6U);
+
+    // 3. Verify build_verify.sh permits optimization/nidar-v2-2-footprint-and-nav while rejecting master
+    std::string buildVerify;
+    ASSERT_TRUE(tcfg_read_repo_text("src/test/unit/aries/build_verify.sh", &buildVerify));
+    EXPECT_NE(buildVerify.find("optimization/nidar-v2-2-footprint-and-nav"), std::string::npos)
+        << "build_verify.sh must permit optimization/nidar-v2-2-footprint-and-nav!";
+    EXPECT_EQ(buildVerify.find("\"$ACTIVE_BRANCH\" != \"master\""), std::string::npos)
+        << "build_verify.sh must never allow master!";
+
+    // Real-world flight consequence:
+    // Misaddressing SPI3 or losing free J9/J10 GPIO isolation causes bus collisions during sensor bringup.
 }
 
 } // namespace
