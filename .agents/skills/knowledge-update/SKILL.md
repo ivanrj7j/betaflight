@@ -99,13 +99,13 @@ When evaluating a driver, subsystem, or test outcome, create a new file in `know
 
 ## 4. Phase Binary Distribution & Hardware Verification Protocol
 
-1. **Automatic Copy to `tempfiles/`:**
-   - Immediately upon compiling and linking the binary at each phase, the agent **MUST** copy the resulting `.bin` file into `tempfiles/` (`cp obj/main/betaflight_bootstrap.bin tempfiles/`).
+1. **Automatic Copy to `tempfiles/phase_<n>/`:**
+   - Immediately upon compiling and linking the binary for Phase `N`, create `tempfiles/phase_<n>/` (e.g., `mkdir -p tempfiles/phase_2`) and copy the resulting `.bin` file(s) there (`cp obj/betaflight_2026.12.0-alpha_ARIESV3.bin tempfiles/phase_<n>/betaflight_ARIESV3.bin`), plus `obj/main/betaflight_ARIESV3.bin` for `build_verify.sh`.
 2. **Mandatory Build Briefing:**
    - Inform the user of the exact binary location, byte size, SRAM origin (`0x00202000`), and confirmation that RVC opcodes are strictly 0.
    - Detail exactly what the user should expect to see in the serial console output and what physical hardware indicators (LED0 blink rate) should do.
-3. **Heavy Diagnostic Telemetry:**
-   - Ensure all diagnostic firmware (`bootstrap_diag.c` / test harnesses) includes detailed ASCII UART printouts at every critical subsystem milestone.
+3. **Host-Proxy-First Telemetry:**
+   - Prefer [`scripts/com_proxy.py`](../../../scripts/com_proxy.py) host-side inspection and keep firmware probe telemetry thin (`ARIES_PROBE_DEBUG=1 ARIES_DEV_LOGGING=0`: `[HBHEX]`, `[T2FRZ]`, `MSP_DEBUG`) when enabled, leaving release builds clean at `ARIES_PROBE_DEBUG=0`.
 4. **User Verification Wait-Gate:**
    - Since the agent runs in a VM without USB passthrough, the agent **MUST NOT** attempt automated flashing.
    - The agent **MUST** wait for the user to flash the hardware from their host and provide the resulting serial/console logs before concluding the phase or advancing.

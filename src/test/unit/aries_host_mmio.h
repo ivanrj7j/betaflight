@@ -17,6 +17,8 @@ extern uint32_t thejas32_host_mcycle_hi;
 extern uint32_t thejas32_host_mcycle_lo;
 extern uint32_t thejas32_host_panic_count;
 extern uint32_t thejas32_host_reset_count;
+extern char     thejas32_host_early_uart_log[4096];
+extern uint32_t thejas32_host_early_uart_len;
 
 void thejas32_host_reset_all(void);
 void thejas32_host_mcycle_set(uint64_t cycles);

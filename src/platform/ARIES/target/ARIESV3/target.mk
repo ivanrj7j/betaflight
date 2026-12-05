@@ -28,13 +28,16 @@ MCU_EXCLUDES += \
     cms/cms_menu_gps_rescue_wing.c \
     cms/cms_menu_imu.c \
     cms/cms_menu_ledstrip.c \
+    common/chirp.c \
     common/colorconversion.c \
     common/gps_conversion.c \
     common/huffman.c \
     common/huffman_table.c \
     common/sdft.c \
     common/uvarint.c \
+    config/simplified_tuning.c \
     drivers/accgyro/accgyro_mpu6500.c \
+    drivers/accgyro/accgyro_spi_bmi270.c \
     drivers/accgyro/accgyro_spi_mpu6500.c \
     drivers/bus_i2c_busdev.c \
     drivers/bus_i2c_soft.c \
@@ -50,6 +53,7 @@ MCU_EXCLUDES += \
     drivers/rx/rx_spi.c \
     drivers/serial_lcd_console.c \
     drivers/sound_beeper.c \
+    drivers/vtx_table.c \
     fc/gps_lap_timer.c \
     flight/alt_hold_multirotor.c \
     flight/alt_hold_wing.c \

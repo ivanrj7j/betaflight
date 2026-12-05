@@ -26,14 +26,14 @@ This skill provides the mandatory onboarding protocol and orientation runbook fo
 
 The repository has two distinct branches:
 * **`master`:** Historical failed codebase containing pre-silicon simulation fallacies (assumed 2 MB external XIP flash, 770 KB bloat, empty `BASEPRI` stubs, RVC instruction traps masked by Renode). **DO NOT TOUCH.**
-* **`rebuild` / `rebuild-after`:** Active, verified working codebase designed for physical silicon reality ($< 248\text{ KB}$ SRAM execution, `0x00202000` base, 0 RVC instructions, `#define CONFIG_IN_RAM`, Timer 1 non-blocking PWM). **Phases 01–20 are complete; current work is Post-Beta Hardware Bringup on `rebuild-after` (motors verified on hardware; next target: GNSS).**
+* **`rebuild` / `rebuild-after` / `optimization/*`:** Active, verified working branches designed for physical silicon reality ($< 248\text{ KB}$ SRAM execution, `0x00202000` base, 0 RVC instructions, `#define CONFIG_IN_RAM`, Timer 1 non-blocking PWM). **Phases 01–20 are complete; current work follows the optimization/GNSS bringup plan on permitted non-`master` branches.**
 
 ### Onboarding Step 1: Verify Active Branch
 Run:
 ```bash
 git branch --show-current
 ```
-* Confirm the output is `rebuild-after` (current post-beta bringup branch) or `rebuild`. Never work on `master`.
+* Confirm the output matches an active working branch (`rebuild`, `rebuild-after`, or active `optimization/*` branch permitted in `src/test/unit/aries/build_verify.sh`). Never work on `master`.
 
 ---
 
@@ -74,7 +74,7 @@ Every agent must memorize and respect these physical hardware constraints:
 
 When joining a session or starting a new task, follow this exact procedure:
 
-1. **Verify Git Branch & Milestone:** Ensure `git branch --show-current` reports `rebuild-after` (or `rebuild`). Note that **Phases 01–20 are complete** and the project is in **Post-Beta Hardware Bringup** (motors verified; next target: **GNSS**).
+1. **Verify Git Branch & Milestone:** Ensure `git branch --show-current` reports `optimization/*`, `rebuild-after`, or `rebuild` (never `master`), and consult `knowledgebase/optimization/06_10_PHASE_IMPLEMENTATION_PLAN.md` (if in the optimization track) alongside [`MACRO_PLAN.md`](../../../MACRO_PLAN.md).
 2. **Review Knowledge Base Index & Gaps:** Open [`knowledgebase/INDEX.md`](../../../knowledgebase/INDEX.md), [`PORTING_KNOWLEDGE_GRAPH.md`](../../../knowledgebase/PORTING_KNOWLEDGE_GRAPH.md), and check [`CRITICAL_KNOWLEDGE_GAPS_AND_ASSUMPTIONS.md`](../../../knowledgebase/CRITICAL_KNOWLEDGE_GAPS_AND_ASSUMPTIONS.md) to avoid making assumptions on pending hardware confirmations.
 3. **Check Target Drivers:** Inspect files in `src/platform/ARIES/` and corresponding evaluation notes in [`knowledgebase/codebase_evaluations/`](../../../knowledgebase/codebase_evaluations).
 4. **Consult Before Modifying:** If tasked with altering any peripheral, driver, or build setting, use the `knowledge-search` skill first. When investigating an unexplained hardware failure or handshake/serial timeout, activate the [`hardware-debug`](../hardware-debug/SKILL.md) skill first to prove the root cause on silicon before writing permanent TDD tests and fixes.
@@ -88,7 +88,7 @@ When joining a session or starting a new task, follow this exact procedure:
 7. **VM Environment & Manual Host Flashing:**
    - The development environment runs inside a Virtual Machine (VM) without direct USB device or hardware debug passthrough.
    - The agent **MUST NEVER** attempt direct device flashing or OpenOCD commands.
-   - After compiling each time, copy the generated `.bin` to `tempfiles/` (e.g. `cp obj/main/betaflight_bootstrap.bin tempfiles/`) so the user can easily flash it manually from the host machine.
+   - After compiling for Phase `N`, create `tempfiles/phase_<n>/` and copy the generated `.bin` artifact(s) there (e.g. `mkdir -p tempfiles/phase_2 && cp obj/betaflight_2026.12.0-alpha_ARIESV3.bin tempfiles/phase_2/betaflight_ARIESV3.bin`), plus `obj/main/betaflight_ARIESV3.bin` for `build_verify.sh`, so binaries and user bench logs stay organized by phase.
 8. **Every-Phase Build Briefing & Verification Feedback Loop:**
-   - At every phase, provide compiled binary details (path, exact size, origin address, 0 RVC count), specify what to look for in the build/serial output, and wait for the user to flash and provide serial logs.
-   - Heavily instrument diagnostic firmware with detailed ASCII UART logs and status LED0 toggling.
+   - At every phase, provide compiled binary details (path inside `tempfiles/phase_<n>/`, exact size, origin address, 0 RVC count), specify what to look for in the build/serial output, and wait for the user to flash and provide serial logs.
+   - Pair releases with [`scripts/com_proxy.py`](../../../scripts/com_proxy.py) for host-side protocol/stall/trap decoding; use LED0 (`PA22`) heartbeat + thin probe (`ARIES_PROBE_DEBUG=1 ARIES_DEV_LOGGING=0`) only when needed.

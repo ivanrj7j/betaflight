@@ -20,6 +20,8 @@ uint32_t thejas32_host_mcycle_hi;
 uint32_t thejas32_host_mcycle_lo;
 uint32_t thejas32_host_panic_count;
 uint32_t thejas32_host_reset_count;
+char     thejas32_host_early_uart_log[4096];
+uint32_t thejas32_host_early_uart_len;
 
 void thejas32_host_reset_all(void)
 {
@@ -37,6 +39,8 @@ void thejas32_host_reset_all(void)
     thejas32_host_mcycle_lo = 0U;
     thejas32_host_panic_count = 0U;
     thejas32_host_reset_count = 0U;
+    thejas32_host_early_uart_len = 0U;
+    thejas32_host_early_uart_log[0] = '\0';
 
     // Default UART THRE bits set (ready to transmit) matching idle 16550 hardware
     for (int i = 0; i < 3; i++) {

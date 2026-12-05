@@ -90,9 +90,12 @@ endif
 # ------------------------------------------------------------------------------
 # 4. Aggressive Optimization for 248 KB SRAM Execution
 # ------------------------------------------------------------------------------
-OPTIMISE_DEFAULT := -Os
-OPTIMISE_SPEED   := -Os
-LTO_FLAGS        := $(OPTIMISATION_BASE) -Os
+OPTIMISE_DEFAULT := -Os -msave-restore -fno-jump-tables
+OPTIMISE_SPEED   := -Os -msave-restore -fno-jump-tables
+OPTIMISE_SIZE    := -Os -msave-restore -fno-jump-tables
+LTO_FLAGS        := $(OPTIMISATION_BASE) -Os -msave-restore -fno-jump-tables -flto-partition=one
+SRC_CFLAGS_system.c := -mno-save-restore
+SRC_CFLAGS_pwm_motor_aries.c := -mno-save-restore
 
 MCU_COMMON_SRC := \
     ARIES/startup.S \

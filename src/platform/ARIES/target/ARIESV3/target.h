@@ -149,6 +149,25 @@
 #undef USE_SERIAL_PASSTHROUGH
 #undef USE_GYRO_REGISTER_DUMP
 #undef USE_BEEPER
+// Phase 3: Forgotten common_pre.h racing/info/batch defaults disabled for 242 KB SRAM headroom
+#undef USE_CLI_BATCH
+#undef USE_RESOURCE_MGMT
+#undef USE_GYRO_LPF2
+#undef USE_DYN_LPF
+#undef USE_D_MAX
+#undef USE_THROTTLE_BOOST
+#undef USE_ITERM_RELAX
+#undef USE_RC_SMOOTHING_FILTER
+#undef USE_THRUST_LINEARIZATION
+#undef USE_BOARD_INFO
+#undef USE_GYRO_DLPF_EXPERIMENTAL
+#undef USE_TELEMETRY_SENSORS_DISABLED_DETAILS
+#undef USE_FEEDFORWARD
+#undef USE_SIMPLIFIED_TUNING
+#undef USE_CRAFTNAME_MSGS
+#undef USE_CHIRP
+// Retain only Betaflight's default RATES_TYPE_ACTUAL curve in rc.c (~1.8 KB saved)
+#define USE_SINGLE_RC_RATE_ACTUAL
 // shortcut: USE_ADC disabled until external I2C2 U9 driver is implemented (prevents 0V lockout)
 #undef USE_ADC
 #undef USE_ADC_INTERNAL
@@ -221,6 +240,8 @@
 #endif
 #define USE_UART_POLLED_DRAIN
 #define UART_TX_BUFFER_SIZE     1024
+#define UART1_TX_BUFFER_SIZE    128
+#define UART2_TX_BUFFER_SIZE    128
 
 // Onboard USB-UART Bridge (CP2102N, dedicated SoC pins 108/107)
 #define USE_UART0

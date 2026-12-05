@@ -161,12 +161,22 @@ timeMs_t millis(void)
     uint32_t hi, lo;
     getCycleCounterWords(&hi, &lo);
 
+    // Pure 32-bit exact reduction (zero __udivdi3 / __muldi3): 2^32 = 42949 * 100000 + 67296, 67296 = (1<<16) + 1760
     uint32_t r_hi = hi % 100000U;
-    uint64_t add = (uint64_t)r_hi * 67296ULL;
-    uint64_t rem = add + lo;
-    uint32_t carry = (uint32_t)(rem >> 32);
-    uint32_t lo_sum = (uint32_t)rem;
-    uint32_t q_rem = (carry * 42949U) + (uint32_t)(((uint64_t)carry * 67296ULL + (uint64_t)lo_sum) / 100000ULL);
+    uint32_t lo_s1 = (r_hi << 16);
+    uint32_t carry = (r_hi >> 16);
+    uint32_t mul_1760 = r_hi * 1760U;
+    uint32_t lo_s2 = lo_s1 + mul_1760;
+    if (lo_s2 < lo_s1) {
+        carry++;
+    }
+    uint32_t lo_sum = lo_s2 + lo;
+    if (lo_sum < lo_s2) {
+        carry++;
+    }
+    uint32_t q_lo = lo_sum / 100000U;
+    uint32_t r_lo = lo_sum - (q_lo * 100000U);
+    uint32_t q_rem = (carry * 42949U) + q_lo + (((carry * 67296U) + r_lo) / 100000U);
     return (r_hi * 42949U) + q_rem;
 }
 
@@ -228,6 +238,14 @@ void thejas32_early_uart_putc(char c)
     }
     THEJAS32_UART(0).UART_DR = (uint8_t)c;
     THEJAS32_MEMORY_FENCE();
+#ifdef UNIT_TEST
+    extern char thejas32_host_early_uart_log[4096];
+    extern uint32_t thejas32_host_early_uart_len;
+    if (thejas32_host_early_uart_len + 1U < (uint32_t)sizeof(thejas32_host_early_uart_log)) {
+        thejas32_host_early_uart_log[thejas32_host_early_uart_len++] = c;
+        thejas32_host_early_uart_log[thejas32_host_early_uart_len] = '\0';
+    }
+#endif
 }
 
 void thejas32_early_uart_puts(const char *s)
@@ -275,16 +293,25 @@ __attribute__((weak)) void ariesPwmEmergencyStop(void)
 
 static void handle_trap_panic(uint32_t mcause, uint32_t mepc, uint32_t *sp)
 {
+    uint32_t mtval = 0U;
+#ifndef UNIT_TEST
+    __asm__ volatile ("csrr %0, mtval" : "=r"(mtval));
+#endif
+    uint32_t ra = sp ? sp[1] : 0U;
+
     ariesPwmEmergencyStop();
     thejas32_early_uart_puts("\r\n\r\n[FATAL TRAP PANIC]\r\n");
     thejas32_early_uart_puts("mcause=0x");
     thejas32_early_uart_print_hex(mcause);
     thejas32_early_uart_puts(" mepc=0x");
     thejas32_early_uart_print_hex(mepc);
+    thejas32_early_uart_puts(" mtval=0x");
+    thejas32_early_uart_print_hex(mtval);
+    thejas32_early_uart_puts(" ra=0x");
+    thejas32_early_uart_print_hex(ra);
     thejas32_early_uart_puts(" sp=0x");
     thejas32_early_uart_print_hex((uint32_t)(uintptr_t)sp);
     thejas32_early_uart_puts("\r\n");
-    ariesProbeDumpReport("TRAP_PANIC", mcause); // [HARDWARE-DEBUG-PROBE: DBG-01]
 #ifdef UNIT_TEST
     extern uint32_t thejas32_host_panic_count;
     thejas32_host_panic_count++;
@@ -359,13 +386,6 @@ __attribute__((used)) int __ctzsi2(int val)
  */
 uint32_t handle_trap(uint32_t mcause, uint32_t mepc, uint32_t *sp)
 {
-#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
-    // [HARDWARE-DEBUG-PROBE: DBG-02]
-    gProbeInTrap++;
-    uint32_t probeMstatusIn = 0U;
-    __asm__ volatile ("csrr %0, mstatus" : "=r"(probeMstatusIn));
-    // [/HARDWARE-DEBUG-PROBE: DBG-02]
-#endif
     if (mcause & 0x80000000UL) {
         uint32_t cause_num = mcause & 0x7FFFFFFFUL;
         // Machine External Interrupt (cause 11)
@@ -374,7 +394,6 @@ uint32_t handle_trap(uint32_t mcause, uint32_t mepc, uint32_t *sp)
             uint32_t status = THEJAS32_INTR_CTRL.INTR_STATUS;
             while (status != 0U) {
                 uint32_t i = (uint32_t)__ctzsi2((int)status);
-                ariesProbeRecordIrq((uint8_t)i, status); // [HARDWARE-DEBUG-PROBE: DBG-01]
                 if (i < 32 && interrupt_table[i]) {
                     interrupt_table[i]();
                 } else {
@@ -395,23 +414,11 @@ uint32_t handle_trap(uint32_t mcause, uint32_t mepc, uint32_t *sp)
 #else
             __asm__ volatile ("csrc mie, %0" : : "r"(1UL << cause_num));
 #endif
-            ariesProbeDumpReport("UNEXP_INTR", mcause); // [HARDWARE-DEBUG-PROBE: DBG-06]
         }
-#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
-        // [HARDWARE-DEBUG-PROBE: DBG-02 / DBG-06]
-        uint32_t probeMstatusOut = 0U;
-        __asm__ volatile ("csrr %0, mstatus" : "=r"(probeMstatusOut));
-        ariesProbeRecordTrap(mcause, mepc, probeMstatusIn, probeMstatusOut, sp);
-        gProbeInTrap--;
-        // [/HARDWARE-DEBUG-PROBE: DBG-02 / DBG-06]
-#endif
         return mepc;
     } else {
         // Synchronous exception (Illegal instruction, Load/Store fault, etc.)
         handle_trap_panic(mcause, mepc, sp);
-#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
-        gProbeInTrap--;
-#endif
         return mepc + 4;
     }
 }
@@ -420,7 +427,9 @@ void targetPreInit(void)
 {
     // RV32IM boots with mstatus.MIE=0 and mie.MEIE=0 (unlike ARM PRIMASK=0); arm CPU IRQs before peripheral init
     __enable_irq();
-    ariesProbeRunSiliconLab(); // [HARDWARE-DEBUG-PROBE: DBG-03]
+#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
+    ariesProbeInit();
+#endif
 #if defined(ARIES_DEV_LOGGING) && (ARIES_DEV_LOGGING > 0)
     thejas32_early_uart_puts("[ARIES v3] EEPROM & Config Initialized Successfully! (IRQ Enabled)\r\n");
 #endif

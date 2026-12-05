@@ -34,6 +34,7 @@
  * =============================================================================
  */
 
+#if defined(UNIT_TEST) || defined(ARIES_ENABLE_LIBATOMIC_SHIMS)
 #ifdef UNIT_TEST
 #define ARIES_ATOMIC_FN(name) aries_test_##name
 #else
@@ -127,6 +128,7 @@ void ARIES_ATOMIC_FN(__atomic_store_4)(volatile void *ptr, unsigned int val, int
     *(volatile unsigned int *)ptr = val;
     thejas32_atomic_exit(prev);
 }
+#endif // UNIT_TEST || ARIES_ENABLE_LIBATOMIC_SHIMS
 
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------

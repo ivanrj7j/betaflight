@@ -629,7 +629,9 @@ static uint8_t applySelectAdjustment(adjustmentFunction_e adjustmentFunction, ui
             // Apply PID update immediately if changed
             if (newValue != currentPidProfile->simplified_master_multiplier) {
                 currentPidProfile->simplified_master_multiplier = newValue;
+#ifdef USE_SIMPLIFIED_TUNING
                 applySimplifiedTuningPids(currentPidProfile);
+#endif
                 pidInitConfig(currentPidProfile);
                 blackboxLogInflightAdjustmentEvent(ADJUSTMENT_SIMPLIFIED_MASTER_MULTIPLIER, newValue);
                 beeps = 1;

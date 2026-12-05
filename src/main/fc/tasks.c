@@ -149,27 +149,19 @@ static void taskMain(timeUs_t currentTimeUs)
 
 #if defined(USE_UART_POLLED_DRAIN)
     // Drain non-FIFO UART TX at 1 kHz (>= 1 KB/s) without arming flaky DW_apb_uart ETBEI
-#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
-    ariesProbeBreadcrumb('T', (uint32_t)currentTimeUs);
-#endif
     uartPollTx();
 #endif
 
 #ifdef USE_MOTOR
     // Keep disarmed motor test outputs active when no gyro is detected (TASK_PID is disabled).
     if (!sensors(SENSOR_GYRO)) {
-#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
-        ariesProbeBreadcrumb('M', (uint32_t)currentTimeUs);
-#endif
         writeDisarmedMotors();
     }
 #endif
 
-// [HARDWARE-DEBUG-PROBE: DBG-01]
 #if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
-    ariesProbeTickMain();
+    ariesProbeTickMain(currentTimeUs);
 #endif
-// [/HARDWARE-DEBUG-PROBE: DBG-01]
 }
 
 static void taskHandleSerial(timeUs_t currentTimeUs)
@@ -183,10 +175,6 @@ static void taskHandleSerial(timeUs_t currentTimeUs)
 #endif
 
     UNUSED(currentTimeUs);
-
-#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
-    ariesProbeBreadcrumb('H', (uint32_t)currentTimeUs);
-#endif
 
 #if defined(USE_VCP)
     DEBUG_SET(DEBUG_USB, 0, usbCableIsInserted());  //!< USB Cable Inserted
@@ -202,9 +190,6 @@ static void taskHandleSerial(timeUs_t currentTimeUs)
 
 #if defined(USE_UART_POLLED_DRAIN)
     uartPollTx();
-#endif
-#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
-    ariesProbeBreadcrumb('h', (uint32_t)currentTimeUs);
 #endif
 }
 

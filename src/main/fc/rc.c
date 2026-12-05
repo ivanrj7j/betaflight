@@ -171,6 +171,7 @@ static float rcLookupThrottle(float throttle)
 #define SETPOINT_RATE_LIMIT_MAX 1998.0f
 STATIC_ASSERT(CONTROL_RATE_CONFIG_RATE_LIMIT_MAX <= (uint16_t)SETPOINT_RATE_LIMIT_MAX, CONTROL_RATE_CONFIG_RATE_LIMIT_MAX_too_large);
 
+#ifndef USE_SINGLE_RC_RATE_ACTUAL
 #define RC_RATE_INCREMENTAL 14.54f
 
 static float applyBetaflightRates(const int axis, float rcCommandf, const float rcCommandfAbs)
@@ -214,6 +215,7 @@ static float applyKissRates(const int axis, float rcCommandf, const float rcComm
 
     return kissAngle;
 }
+#endif // !USE_SINGLE_RC_RATE_ACTUAL
 
 static float applyActualRates(const int axis, float rcCommandf, const float rcCommandfAbs)
 {
@@ -227,6 +229,7 @@ static float applyActualRates(const int axis, float rcCommandf, const float rcCo
     return angleRate;
 }
 
+#ifndef USE_SINGLE_RC_RATE_ACTUAL
 static float applyQuickRates(const int axis, float rcCommandf, const float rcCommandfAbs)
 {
     const uint16_t rcRate = currentControlRateProfile->rcRates[axis] * 2;
@@ -250,6 +253,7 @@ static float applyQuickRates(const int axis, float rcCommandf, const float rcCom
 
     return angleRate;
 }
+#endif // !USE_SINGLE_RC_RATE_ACTUAL
 
 STATIC_UNIT_TESTED void scaleRawSetpointToFpvCamAngle(void)
 {
@@ -837,6 +841,9 @@ void initRcProcessing(void)
         lookupThrottleRC[i] = y;
     }
 
+#ifdef USE_SINGLE_RC_RATE_ACTUAL
+    applyRates = applyActualRates;
+#else
     switch (currentControlRateProfile->rates_type) {
     case RATES_TYPE_BETAFLIGHT:
     default:
@@ -855,6 +862,7 @@ void initRcProcessing(void)
         applyRates = applyQuickRates;
         break;
     }
+#endif
 
 #ifdef USE_RC_SMOOTHING_FILTER
     rcSmoothingData.debugAxis = rxConfig()->rc_smoothing_debug_axis;

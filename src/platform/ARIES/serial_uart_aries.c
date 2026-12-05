@@ -33,15 +33,7 @@
 #include "drivers/serial_uart_impl.h"
 
 #include "platform/bsp_thejas32.h"
-// [HARDWARE-DEBUG-PROBE: DBG-01]
 #include "platform/aries_probe.h"
-
-#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
-static volatile uint8_t probeUartRxSrcTag = 'X';
-static volatile bool probeUartInIsr = false;
-static volatile uint32_t probeUartLastLsr = 0U;
-#endif
-// [/HARDWARE-DEBUG-PROBE: DBG-01]
 
 // -----------------------------------------------------------------------------
 // Hardware UART Resource Table for C-DAC ARIES v3.0
@@ -274,10 +266,6 @@ void uartReconfigure(uartPort_t *uartPort)
     }
 
     THEJAS32_MEMORY_FENCE();
-    // [HARDWARE-DEBUG-PROBE: DBG-01]
-    ariesProbeRecordUartReconfig((uint8_t)ch, uartPort->port.baudRate, (uint8_t)uartPort->port.mode,
-                                 (uint8_t)(THEJAS32_UART(ch).UART_IE & 0xFFU));
-    // [/HARDWARE-DEBUG-PROBE: DBG-01]
 }
 
 // -----------------------------------------------------------------------------
@@ -311,13 +299,6 @@ void uartEnableTxInterrupt(uartPort_t *uartPort)
     }
     // H22 / Ground Truth 8: Never set UART_IE bit 1 (ETBEI); TX drains via LSR polling.
     thejas32_atomic_exit(prev);
-// [HARDWARE-DEBUG-PROBE: DBG-01]
-#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
-    if (bytesWritten > 0U) {
-        ariesProbeRecordUartTxBytes((uint8_t)ch, bytesWritten, probeUartInIsr);
-    }
-#endif
-// [/HARDWARE-DEBUG-PROBE: DBG-01]
 }
 
 // Periodic / polled transmit queue drain hook for background tasks and scheduler
@@ -341,21 +322,7 @@ void thejas32_uart_poll_rx(void)
         if (s->USARTx && s->port.rxBuffer && s->port.rxBufferSize > 0) {
             int8_t ch = uartGetIndex(s->USARTx);
             uint32_t prev = thejas32_atomic_enter();
-            // [HARDWARE-DEBUG-PROBE: DBG-01]
-            if (ch == 0) {
-                ariesProbeRecordUartPollTick('P');
-            }
-            // [/HARDWARE-DEBUG-PROBE: DBG-01]
-#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
-            uint8_t savedFast = gProbeFastArmed;
-            gProbeFastArmed = 0U;
-            uint8_t prevTag = probeUartRxSrcTag;
-            probeUartRxSrcTag = 'P';
-#endif
             uartIrqHandler(s);
-#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
-            probeUartRxSrcTag = prevTag;
-#endif
             if ((ch >= 1) && (ch < 3) && uartIrqSuppressed[ch] && (s->port.mode & MODE_RX)) {
                 if (!uartLineNoiseSeen[ch]) {
                     if (++uartCleanIdleTicks[ch] >= UART_IDLE_REARM_TICKS) {
@@ -365,18 +332,12 @@ void thejas32_uart_poll_rx(void)
                         THEJAS32_UART(ch).UART_IE = 0x01U;
                         thejas32_interrupt_enable(thejas32_uart_irq_num((uint8_t)ch));
                         THEJAS32_MEMORY_FENCE();
-                        if (ch == 1) {
-                            ariesProbeRecordUart1Event(3U); // [HARDWARE-DEBUG-PROBE: DBG-01]
-                        }
                     }
                 } else {
                     uartCleanIdleTicks[ch] = 0U;
                 }
             }
             thejas32_atomic_exit(prev);
-#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
-            gProbeFastArmed = savedFast;
-#endif
         }
     }
 }
@@ -393,7 +354,6 @@ void uartPollTx(void)
 
 static inline void uartIngestRxByte(uartPort_t *s, uint8_t rxChar)
 {
-    bool dropped = false;
     if (s->port.rxCallback) {
         s->port.rxCallback(rxChar, s->port.rxCallbackData);
     } else {
@@ -405,18 +365,8 @@ static inline void uartIngestRxByte(uartPort_t *s, uint8_t rxChar)
         if (nextHead != s->port.rxBufferTail) {
             s->port.rxBuffer[s->port.rxBufferHead] = rxChar;
             s->port.rxBufferHead = nextHead;
-        } else {
-            dropped = true;
         }
     }
-#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
-    int8_t ch = uartGetIndex(s->USARTx);
-    if (ch >= 0) {
-        ariesProbeRecordUartRxByte((uint8_t)ch, probeUartRxSrcTag, (uint8_t)(probeUartLastLsr & 0xFFU), rxChar, dropped);
-    }
-#else
-    (void)dropped;
-#endif
 }
 
 // -----------------------------------------------------------------------------
@@ -441,28 +391,17 @@ FAST_IRQ_HANDLER void uartIrqHandler(uartPort_t *s)
 
     // Check Data Ready (LSR Bit 0) and ingest up to 32 bytes per pass (prevents lockup on break condition)
     uint8_t rxLimit = 32U;
-#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
-    uint8_t rxCountInPass = 0U;
-#endif
     while ((lsr & 0x01) && rxLimit--) {
         uint8_t rxChar = thejas32_uart_read_rx((uint8_t)ch);
-#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
-        probeUartLastLsr = lsr;
-#endif
         if (ch == 0) {
             // Phase 13.3 / VEGA SDK: UART0 CLI & binary MSP ingest every DR byte; protocol CRCs guard corrupted frames
             uartIngestRxByte(s, rxChar);
-#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
-            rxCountInPass++;
-#endif
         } else if ((lsr & 0x1CU) == 0U) {
             // External UART1/UART2 reject PE/FE/BI line noise while tolerating OE so valid RC/telemetry recovers
             uartErrorStreak[ch] = 0U;
             uartIngestRxByte(s, rxChar);
         } else {
-            if (ch == 1) {
-                ariesProbeRecordUart1Event(1U); // [HARDWARE-DEBUG-PROBE: DBG-01]
-            }
+            ariesProbeRecordBusErr((ch == 1) ? PROBE_ERR_UART1 : PROBE_ERR_UART2);
             passSawNoise = true;
             uartCleanIdleTicks[ch] = 0U;
             if (uartErrorStreak[ch] < UART_NOISE_SUPPRESS_THRESHOLD) {
@@ -473,9 +412,6 @@ FAST_IRQ_HANDLER void uartIrqHandler(uartPort_t *s)
                 THEJAS32_UART(ch).UART_IE = 0x00U;
                 thejas32_interrupt_disable(thejas32_uart_irq_num((uint8_t)ch));
                 uartIrqSuppressed[ch] = true;
-                if (ch == 1) {
-                    ariesProbeRecordUart1Event(2U); // [HARDWARE-DEBUG-PROBE: DBG-01]
-                }
             }
         }
         lsr = thejas32_uart_read_lsr((uint8_t)ch);
@@ -493,11 +429,6 @@ FAST_IRQ_HANDLER void uartIrqHandler(uartPort_t *s)
     }
 
     THEJAS32_MEMORY_FENCE();
-#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
-    if (ch == 0 && probeUartRxSrcTag == 'I') {
-        ariesProbeRecordUart0IsrDone(rxCountInPass);
-    }
-#endif
 }
 
 static inline void thejas32_uart_isr_common(uint8_t ch, uartDeviceIdx_e devIdx)
@@ -505,22 +436,7 @@ static inline void thejas32_uart_isr_common(uint8_t ch, uartDeviceIdx_e devIdx)
     // C-DAC HardwareSerial.cpp: ack IIR strictly inside hardware ISR entry (never inside polled paths)
     volatile uint32_t iir = THEJAS32_UART(ch).UART_IIR_FCR;
     (void)iir;
-#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
-    uint8_t prevTag = probeUartRxSrcTag;
-    bool prevIsr = probeUartInIsr;
-    if (ch == 0) {
-        ariesProbeRecordUart0IsrEntry((uint8_t)(iir & 0xFFU), (uint8_t)(THEJAS32_UART(0).UART_LSR & 0xFFU));
-        probeUartRxSrcTag = 'I';
-    } else if (ch == 1) {
-        ariesProbeRecordUart1Event(0U);
-    }
-    probeUartInIsr = true;
-#endif
     uartIrqHandler(&uartDevice[devIdx].port);
-#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
-    probeUartRxSrcTag = prevTag;
-    probeUartInIsr = prevIsr;
-#endif
 }
 
 static void thejas32_uart0_isr(void)

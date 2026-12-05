@@ -57,9 +57,6 @@
 #include "pg/msp.h"
 
 #include "msp/msp_serial.h"
-#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
-#include "platform/aries_probe.h"
-#endif
 
 #include "pg/pg.h"
 #include "pg/pg_ids.h"
@@ -635,9 +632,6 @@ bool serialIsPortAvailable(serialPortIdentifier_e identifier)
 
 void waitForSerialPortToFinishTransmitting(serialPort_t *serialPort)
 {
-#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
-    ariesProbeBreadcrumb('W', (uint32_t)(uintptr_t)serialPort);
-#endif
     while (!isSerialTransmitBufferEmpty(serialPort)) {
 #ifdef USE_UART_POLLED_DRAIN
         uartPollTx();
@@ -646,9 +640,6 @@ void waitForSerialPortToFinishTransmitting(serialPort_t *serialPort)
         delay(10);
 #endif
     };
-#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
-    ariesProbeBreadcrumb('w', (uint32_t)(uintptr_t)serialPort);
-#endif
 }
 
 #if defined(USE_GPS) || defined(USE_SERIAL_PASSTHROUGH)
