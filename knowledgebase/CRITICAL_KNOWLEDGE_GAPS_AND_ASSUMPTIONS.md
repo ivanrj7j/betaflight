@@ -68,7 +68,7 @@ graph TD
   - **SBUS / SmartPort Limitation:** Standard SBUS uses inverted UART logic ($V_{\text{idle}} = \text{LOW}$, $3.3\text{V} = \text{SPACE}$). Connecting an SBUS receiver directly to `PA17` will yield 100% frame errors and corrupted bytes unless an external transistor inverter circuit is added.
   - **CRSF / ExpressLRS Compatibility:** CRSF/ELRS uses non-inverted UART logic ($V_{\text{idle}} = \text{HIGH}$), making it natively compatible with `PA17`.
 * **Guardrail Rule for Agents:**
-  > **DO NOT** configure SBUS or SmartPort telemetry without explicitly alerting the user that an external hardware inverter is electrically required. Recommend **ExpressLRS (CRSF)** at 420,000 baud as the native non-inverted protocol for ARIES v3.
+  > **DO NOT** configure SBUS or SmartPort telemetry without explicitly alerting the user that an external hardware inverter is electrically required. Recommend **ExpressLRS (CRSF)** at 420,000 baud as the native non-inverted protocol for ARIES v3, and verify whether NIDAR Ver 2.2 whitelisted receivers (`TARANG - RC` / [`REC BT-101`](https://recnaile.com/product/bt-101-remote-controller) — `SBUS`/`PPM`/`PWM`) require external inversion on `UART1 RX` (`PB3` / `J2_15` per [`io_def_generated.h#L116-L135`](../src/platform/ARIES/io_def_generated.h#L116-L135)) or should run `PPM` on a free GPIO.
 
 ---
 
@@ -77,7 +77,7 @@ graph TD
   - Motor outputs 1..4 (`PA1`–`PA4`) use Hardware Timer 1 (IRQ 8) ascending deadline event scheduling.
   - Generates 400 Hz Standard PWM ($1000\text{--}2000\,\mu\text{s}$) or OneShot125 ($125\text{--}250\,\mu\text{s}$) consuming $< 3\,\mu\text{s}$ CPU total.
 * **The Gap [PENDING TEAM CONFIRMATION]:**
-  - **ESC Protocol Support:** What 4-in-1 ESC is installed? Does it support OneShot125 or does it require DShot (digital pulse-width encoding)?
+  - **ESC Protocol Support:** [`NIDAR-26-27-Rulebook-Ver_2_2.pdf`](NIDAR-26-27-Rulebook-Ver_2_2.pdf) `Annexure 7` (`PDF p. 50`) prescribes [`RD S-Series ESC 25A`](https://reflexdrive.in/product/rd-s-series-esc-25a/) (`PWM` `1100–1900 us` `50 Hz` rec., `DShot300`, **NO BEC**) with `3110 900kv` motors. Does `RD S-Series ESC 25A` accept [`target.h#L246`](../src/platform/ARIES/target/ARIESV3/target.h#L246) `400 Hz` PWM ([`pwm_motor_aries.c#L380`](../src/platform/ARIES/pwm_motor_aries.c#L380)), or require `50–200 Hz`?
   - **DShot Feasibility:** THEJAS32 lacks STM32-style timer DMA burst engines. Bit-banged DShot300 requires tight timing loops that conflict with soft-float processing.
 * **Guardrail Rule for Agents:**
   > **DO NOT** attempt to write a bit-banged DShot driver on THEJAS32 unless Timer 1 OneShot125 is proven insufficient. OneShot125 provides sub-millisecond response latency with zero CPU blocking overhead.
@@ -97,8 +97,9 @@ graph TD
         UI data_reg;    // 32-bit conversion
     } ADCReg_type;
     ```
-* **The Gap [PENDING TEAM CONFIRMATION]:**
-  - Exact `U9` I2C ADC chip part number / 7-bit I2C address, divider scaling, and external pull-up configuration remain `[PENDING TEAM CONFIRMATION]` (do not probe `0x10001000` as 32-bit `ADCReg_type` on silicon).
+* **The Gap [PENDING SILICON READBACK]:**
+  - [`lib/vega-bsp/cores/arduino/wiring_analog.cpp#L162-L231`](../lib/vega-bsp/cores/arduino/wiring_analog.cpp#L162-L231) and [`wiring_analog.h#L24-L47`](../lib/vega-bsp/cores/arduino/wiring_analog.h#L24-L47) identify ARIES v3's `U9` I2C ADC as **`ADS1015`** (**7-bit address `0x48`**, 12-bit, `3300 SPS`, `PGA_4_096V`, 4 single-ended channels on `I2C2 = 0x10001000` `_REG8`).
+  - Hardware `I2C2` `0x48` ACK on physical silicon, PDB analog voltage/current divider scaling (`<= 3.3V` max at `J10_2`/`J10_4`), and external pull-up status remain `[PENDING TEAM CONFIRMATION]` (do not probe `0x10001000` as 32-bit `ADCReg_type` on silicon, and replace blocking `Wire8.cpp` `while` loops with a non-blocking async driver).
   - Currently, `target.h` defines `#undef USE_ADC` to avoid `stub_drivers.c` returning `0V`, which permanently locks arming under `ARMING_DISABLED_BATTERY`.
 * **Guardrail Rule for Agents:**
   > **DO NOT** enable `#define USE_ADC` until either:
@@ -115,9 +116,9 @@ graph TD
   - **Current Reality (`19B`/`19E`/`19F`):** Warm soft-reboot persistence works in `.noinit`, while cold power-off persistence still requires `MDP_SPI_3`. `Erratum 19` (`write_word()` upper-bounds guard, `isEEPROMStructureValid()` `+2` `sizeof(*storedCrc)` stride, and `32 B` guard band below `.stack`) is remediated and host/ELF verified in [`phase_19f_audit1_memory_atomics_remediation.md`](../logs/dev/phase_19f_audit1_memory_atomics_remediation.md).
 * **The Proven Solution from C-DAC SDK:**
   - C-DAC's reference example [`lib/vega-sdk/vega-sdk/examples/spi/spi_write_read_pgm/main.c`](../lib/vega-sdk/vega-sdk/examples/spi/spi_write_read_pgm/main.c) proves how to access persistent storage safely:
-    - Target controller: `MDP_SPI_3` (`0x10200100`).
+    - Target controller: `MDP_SPI_3` at **`0x10200200`** (`SPI_BASE_ADDR(3) + 0x100` per [`spi.h#L156`](../lib/vega-sdk/vega-sdk/bsp/include/spi.h#L156) & [`lib/vega-bsp/thejas32/include/platform.h#L26`](../lib/vega-bsp/thejas32/include/platform.h#L26); `0x10200100` is `SPI2`!), connected to onboard `U5` (`AT25SF161`, JEDEC `1f:86:01`, `2 MB` flash).
     - Use `SPI_set_CSAAT_pin(MDP_SPI_3, 1)` to assert Chip Select.
-    - Read via command `0x03` (`RD_DATA_BYTES_SPI_CMD`) and write via `0x02` (`BYTE_PAGE_PGM_SPI_CMD`) with `0x20` (Sector Erase).
+    - Read via command `0x03` (`RD_DATA_BYTES_SPI_CMD`) and write via `0x02` (`BYTE_PAGE_PGM_SPI_CMD`) with `0x20` (Sector Erase, non-blocking state machine required during flight).
 * **Guardrail Rule for Agents:**
   > **NEVER** write pointer dereferences (`*(uint32_t *)0x20000000 = val`) for flash persistence. If cold-reboot persistence is requested, implement the `MDP_SPI_3` command-based driver following the C-DAC example.
 
@@ -139,6 +140,20 @@ graph TD
     ```
 * **Guardrail Rule for Agents:**
   > **DO NOT** instruct users to flash `.hex` files directly to `0x20000000` without specifying the target memory medium (SRAM vs SPI flash) and conversion steps.
+
+---
+
+### Gap 7: NIDAR 2026-27 Rulebook (Ver 2.2) PS 3 (`VEGAPilot`) Hardware, BOM & Navigation Gaps
+* **Current Knowledge Base Reality ([`optimization/README.md`](optimization/README.md), [`optimization/01..04`](optimization/04_DEEP_SRAM_OPTIMIZATION_PLAYBOOK.md), [`NIDAR_26_27_RULEBOOK_VER_2_2_ANALYSIS.md`](NIDAR_26_27_RULEBOOK_VER_2_2_ANALYSIS.md), [`NIDAR-26-27-Rulebook-Ver_2_2.pdf`](NIDAR-26-27-Rulebook-Ver_2_2.pdf)):**
+  - [`target.h#L37-L157`](../src/platform/ARIES/target/ARIESV3/target.h#L37-L157) & [`target.mk#L17-L137`](../src/platform/ARIES/target/ARIESV3/target.mk#L17-L137) currently disable `USE_GPS`, `USE_GPS_RESCUE`, `USE_ALTITUDE_HOLD`, `USE_POSITION_HOLD`, `USE_BARO`, `USE_MAG`, `USE_TELEMETRY`, `USE_SERIALRX_MAVLINK`, `USE_ADC`, and `USE_BLACKBOX`, leaving `18,308 B` SRAM headroom (`229,500 / 247,808 B`, [`phase_19h...md#L75`](../logs/dev/phase_19h_uart_i2c_accuracy_remediation.md#L75)).
+  - **3-UART Pinch (`RF-01`) & RC Inversion (`RF-02`):** [`ARIESv3 0_Datasheet_14-10-24.pdf`](../oldfiles/logs/ARIESv3%200_Datasheet_14-10-24.pdf) pp. 11, 13–14/17 wires `UART0` only to `CP2102N` USB-UART, leaving only `UART1` (`J2_13/15`) + `UART2` (`J5_2/1`) for `3` airborne links (RC, GNSS, Telemetry), while [`REC BT-101`](https://recnaile.com/product/bt-101-remote-controller) outputs `SBUS`/`PPM`/`PWM` (no CRSF) and [`TARANG`](https://enercomp.in) uses `SBUS`/`MAVLink`.
+  - **ESC & RF Band Gaps (`RF-07`, `YF-01`):** [`RD S-Series ESC 25A`](https://reflexdrive.in/product/rd-s-series-esc-25a/) lists `PWM` (`1100–1900 us`, `50 Hz` recommended) and `DShot300` with **NO BEC**; [`FxMesh V1.2`](https://www.fxuav.com) runs `902–928 MHz` (`9–55V`) vs. [`TARANG Tele 86520`](https://enercomp.in/tarang-tele-86520) `865–867 MHz` (`3.3–5V`).
+* **The Gaps [PENDING TEAM CONFIRMATION]:**
+  - **Autonomous Navigation (`420/600` Marks) & `242 KB` (`247,808 B`) SRAM Budget:** Rulebook `§8.35`, `§8.41` (`PDF pp. 18–19`), and `§9` Phase 4D (`PDF p. 27`) require `AltHold` (`±1 m`), `PosHold` (`±3 m`), `5`-WP mission, `RTL`, and failsafes; upstream modules (`01` §3) overflow (`259–287 KB` w/ Blackbox). Recovering `~101–128 KB` (`01` + `04`: `CLI`, `MSP`, `-msave-restore -fno-jump-tables` in [`ARIES.mk`](../src/platform/ARIES/mk/ARIES.mk#L93-L95), [`common_pre.h#L355-L441`](../src/main/target/common_pre.h#L355-L441), `EEPROM_SIZE 4096` + `rc_adjustments`, `mixTable`, `millis` `__udivdi3`, `.stack`) enables lean custom Nav/MAVLink/Logger (`~137–178 KB` total).
+  - **GCS / Telemetry / Blackbox (`100/600` Marks + `§8.39`):** [`msp_protocol.h#L186,L246`](../src/main/msp/msp_protocol.h#L186) (`MSP_WP`) has zero cases in `msp.c`; mission upload requires MAVLink ([`mavlink_mission.c#L792-L795`](../src/main/telemetry/mavlink_mission.c#L792-L795), fixing [`mavlink.c#L412`](../src/main/telemetry/mavlink.c#L412) `(double)` cast that pulls `__extendsfdf2`/`__gtdf2`) plus §8.39 logging via `SPI3` (`0x10200200` `AT25SF161`) or telemetry.
+  - **Whitelisted Hardware Selection (`Annexure 7`, `PDF p. 50`):** Confirmed selection & bench check of `GNSS` ([`BotNavigator GNSS V1`](https://www.botlabdynamics.store/products/botnavigator-gnss-v1-module) `UBX`+`LIS3MDLTR` vs [`Orbit Sam`](https://aeroatoms.com/products/orbit-sam) `UBX`+`IST8310`), `RC` (`REC BT-101` `PPM` vs `TARANG-RC`), `Telemetry` (`TARANG Tele 86520` vs `FxMesh V1.2`), `RD S-Series ESC 25A` `400 Hz` vs `50 Hz` PWM, `PDB` (`RD PDB 150A` / `SVMFG` / [`REC CS-200A`](https://recnaile.com/product/rec-cs-200a-current-sensor)) analog `<= 3.3V` scaling, non-Chinese `3.3V` Barometer (`Annexure 7 Note 2`), and non-Chinese BOM documentation (`§8.42–8.43`, `PDF p. 40`) remain `[PENDING TEAM CONFIRMATION]`.
+* **Guardrail Rule for Agents:**
+  > **DO NOT** propose companion computers, auxiliary MCUs (`PDF pp. 40–41`), or Chinese-origin autopilot components (including passives/connectors). Before enabling GNSS/Hold/MAVLink/Blackbox modules, budget SRAM impact against [`aries_v3.ld#L28,L164`](../src/platform/ARIES/link/aries_v3.ld#L28) (`242 KB` = `247,808 B` / `0x0023E7FF`) and confirm whitelisted module interfaces with the user.
 
 ---
 
