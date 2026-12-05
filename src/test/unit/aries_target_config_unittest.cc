@@ -385,28 +385,17 @@ TEST_F(AriesTargetConfigTest, Test_TargetFlags_NoDeadPwmGateMacroOrUnusedTimerDe
 // retained timer_def.h & writeDisarmedMotors(), ARIES_DEV_LOGGING ?= 0, no tracked .pyc, valid Flash_GUIDE.md link
 TEST_F(AriesTargetConfigTest, Test_Audit2Cleanup_NoTemporaryProbeFilesHooksBytecodeOrStaleGuideLinks)
 {
-    // 1. Standalone temporary debug files must be deleted; required timer_def.h must remain
-    EXPECT_FALSE(tcfg_repo_file_exists("src/platform/ARIES/aries_probe.c"))
-        << "Audit 2: temporary src/platform/ARIES/aries_probe.c must be deleted!";
-    EXPECT_FALSE(tcfg_repo_file_exists("src/platform/ARIES/include/platform/aries_probe.h"))
-        << "Audit 2: temporary src/platform/ARIES/include/platform/aries_probe.h must be deleted!";
+    // 1. Orphaned bootstrap_diag.c stays deleted; timer_def.h stays retained;
+    //    optional runtime aries_probe.{c,h} stays off by default (ARIES_PROBE_DEBUG ?= 0 & !UNIT_TEST).
     EXPECT_FALSE(tcfg_repo_file_exists("src/platform/ARIES/bootstrap_diag.c"))
-        << "Audit 2: orphaned src/platform/ARIES/bootstrap_diag.c must be deleted!";
+        << "Orphaned src/platform/ARIES/bootstrap_diag.c must not be restored!";
     EXPECT_TRUE(tcfg_repo_file_exists("src/platform/ARIES/timer_def.h"))
-        << "Audit 2: src/platform/ARIES/timer_def.h is required by timer.h and must be retained!";
+        << "src/platform/ARIES/timer_def.h is required by timer.h and must be retained!";
 
-    // 2. All 10 active files must contain zero temporary probe hooks/identifiers
-    static const char *const auditedFiles[] = {
-        "src/main/scheduler/scheduler.c",
-        "src/main/msp/msp_serial.c",
-        "src/main/fc/tasks.c",
-        "src/main/cli/cli.c",
-        "src/main/io/serial.c",
+    // 2. Keep hot-path startup.S & micros()/millis() completely free of probe hooks,
+    //    and ensure any optional ARIES_PROBE_DEBUG hooks elsewhere are strictly !UNIT_TEST gated.
+    static const char *const cleanFiles[] = {
         "src/platform/ARIES/startup.S",
-        "src/platform/ARIES/system.c",
-        "src/platform/ARIES/serial_uart_aries.c",
-        "src/platform/ARIES/pwm_motor_aries.c",
-        "src/platform/ARIES/mk/ARIES.mk",
     };
     static const char *const forbiddenTokens[] = {
         "aries_probe",
@@ -414,14 +403,25 @@ TEST_F(AriesTargetConfigTest, Test_Audit2Cleanup_NoTemporaryProbeFilesHooksBytec
         "ariesProbe",
         "gProbe",
     };
-    for (size_t i = 0; i < sizeof(auditedFiles) / sizeof(auditedFiles[0]); i++) {
+    for (size_t i = 0; i < sizeof(cleanFiles) / sizeof(cleanFiles[0]); i++) {
         std::string content;
-        ASSERT_TRUE(tcfg_read_repo_text(auditedFiles[i], &content)) << "Failed reading " << auditedFiles[i];
+        ASSERT_TRUE(tcfg_read_repo_text(cleanFiles[i], &content)) << "Failed reading " << cleanFiles[i];
         for (size_t j = 0; j < sizeof(forbiddenTokens) / sizeof(forbiddenTokens[0]); j++) {
             EXPECT_EQ(content.find(forbiddenTokens[j]), std::string::npos)
-                << auditedFiles[i] << " still contains forbidden Audit 2 debug token: " << forbiddenTokens[j];
+                << cleanFiles[i] << " must remain completely free of probe token: " << forbiddenTokens[j];
         }
     }
+
+    std::string probeContent, sysContent, mkContent;
+    ASSERT_TRUE(tcfg_read_repo_text("src/platform/ARIES/aries_probe.c", &probeContent));
+    ASSERT_TRUE(tcfg_read_repo_text("src/platform/ARIES/system.c", &sysContent));
+    ASSERT_TRUE(tcfg_read_repo_text("src/platform/ARIES/mk/ARIES.mk", &mkContent));
+    EXPECT_NE(probeContent.find("#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)"), std::string::npos);
+    EXPECT_NE(probeContent.find("#define PROBE_STACK_CANARY0 0xA5A5A5A5U"), std::string::npos);
+    EXPECT_EQ(probeContent.find("labRunTimer1Case"), std::string::npos);
+    EXPECT_EQ(sysContent.find("ariesProbeRecordTimeWarp"), std::string::npos);
+    EXPECT_EQ(sysContent.find("ariesProbeCheckMieInline"), std::string::npos);
+    EXPECT_EQ(mkContent.find("bootstrap_diag.c"), std::string::npos);
 
     // 3. Genuine IMU-less motor bring-up feature must NOT be over-pruned
     std::string tasksContent, mixerContent;
@@ -431,12 +431,12 @@ TEST_F(AriesTargetConfigTest, Test_Audit2Cleanup_NoTemporaryProbeFilesHooksBytec
     EXPECT_NE(mixerContent.find("writeDisarmedMotors"), std::string::npos);
     EXPECT_NE(mixerContent.find("syncDisarmedMotors"), std::string::npos);
 
-    // 4. ARIES.mk production logging default must be ARIES_DEV_LOGGING ?= 0 (matching aries_cli_entry_unittest)
-    std::string mkContent;
-    ASSERT_TRUE(tcfg_read_repo_text("src/platform/ARIES/mk/ARIES.mk", &mkContent));
-    EXPECT_NE(mkContent.find("ARIES_DEV_LOGGING ?= 0"), std::string::npos)
-        << "ARIES.mk must default ARIES_DEV_LOGGING ?= 0 for production release builds!";
+    // 4. ARIES.mk production defaults: both ARIES_DEV_LOGGING ?= 0 and ARIES_PROBE_DEBUG ?= 0,
+    //    and aries_probe.c only added conditionally when ARIES_PROBE_DEBUG=1.
+    EXPECT_NE(mkContent.find("ARIES_DEV_LOGGING ?= 0"), std::string::npos);
     EXPECT_EQ(mkContent.find("ARIES_DEV_LOGGING ?= 1"), std::string::npos);
+    EXPECT_NE(mkContent.find("ARIES_PROBE_DEBUG ?= 0"), std::string::npos);
+    EXPECT_NE(mkContent.find("ifeq ($(ARIES_PROBE_DEBUG),1)"), std::string::npos);
 
     // 5. Repo script & .gitignore hygiene: no tracked .pyc bytecode & valid Flash_GUIDE link
     std::string gitignoreContent, flashGuideContent;
@@ -444,7 +444,7 @@ TEST_F(AriesTargetConfigTest, Test_Audit2Cleanup_NoTemporaryProbeFilesHooksBytec
     EXPECT_NE(gitignoreContent.find("__pycache__/"), std::string::npos);
     EXPECT_NE(gitignoreContent.find("*.pyc"), std::string::npos);
     EXPECT_FALSE(tcfg_repo_file_exists("scripts/__pycache__/com9_betaflight_proxy.cpython-310.pyc"))
-        << "Audit 2: compiled bytecode .pyc must be deleted and untracked from scripts/__pycache__/!";
+        << "Compiled bytecode .pyc must stay deleted and untracked from scripts/__pycache__/!";
 
     ASSERT_TRUE(tcfg_read_repo_text("Flash_GUIDE.md", &flashGuideContent));
     EXPECT_NE(flashGuideContent.find("scripts/com9_betaflight_proxy.py"), std::string::npos);

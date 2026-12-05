@@ -263,6 +263,14 @@ The following architectural guardrails and silicon quirks were confirmed through
   4. **I2C Register Map & Open-Drain Ordering (`HIGH-1`/`HIGH-3`/`LOW`):** Added `_REG8` `thejas32_i2c_t` (`I2C0=0x10000800`, `I2C1=0x10000900`, `I2C2=0x10001000`) in [`bsp_thejas32.h`](../src/platform/ARIES/include/platform/bsp_thejas32.h) + `I2CDEV_COUNT 3` in [`platform.h`](../src/platform/ARIES/include/platform/platform.h) while keeping `USE_I2C` & `USE_ADC` disabled pending `[PENDING TEAM CONFIRMATION]`, ordered `*reg = 0; fence;` before `*dir` in open-drain [`io_aries.c`](../src/platform/ARIES/io_aries.c), and excluded `bus_i2c_*.c` + `serial_softserial.c` in [`target.mk`](../src/platform/ARIES/target/ARIESV3/target.mk).
 * **Guardrail Rule:** Never reuse `portOptions_e` bits locally (`SERIAL_BIDIR == 0x08`); keep `PA` GPIOs disjoint from dedicated `PB0..PB5` UART tags; always clear `*reg = 0` with `fence` before setting `DIR` in open-drain `IOLo()`.
 
+### Erratum 22: Optional Runtime Debug Probe Restoration Hazards on `temp/debug-probe-restore` — **HARDENED IN PHASE 19I (`2026-12-04`)**
+* **Restored Checkpoint ([`temp_debug_probe_restore_log.md`](../logs/dev/temp_debug_probe_restore_log.md), commits `edbaa843b` -> `8acd7d4bd` off `fb0c10dd4`):**
+  1. **SRAM Overflow & `Erratum 15` CSR Lab:** With `UART2` (`+1,424 B` `.bss`), including retired `labRunTimer1Case()` (`H1..H21` CSR tests) overflowed `242 KB` SRAM by `816 B` and introduced `csrc mstatus` + duplicate `__enable_irq()`. Deleted `labTimer1Isr()`/`labRunTimer1Case()` and the duplicate `__enable_irq()`, yielding `242,058 / 247,808 B` (`5,750 B` headroom) and `0` runtime `csrc mstatus`.
+  2. **`USE_STACK_CHECK` Canary Collision:** `aries_probe.c` previously wrote `0xCAFEBABE`/`0xDEADBEEF` into `_sstack[0..1]`, breaking [`stack_check.c`](../src/main/drivers/stack_check.c) `0xA5` scan; changed `PROBE_STACK_CANARY0/1` to `0xA5A5A5A5U`.
+  3. **Production Default Isolation:** `ARIES_PROBE_DEBUG ?= 0` + `ifeq ($(ARIES_PROBE_DEBUG),1)` in [`ARIES.mk`](../src/platform/ARIES/mk/ARIES.mk) keeps default builds identical to `rebuild-after` (`195,108 B`, `test_10` clean), while `ARIES_PROBE_DEBUG=1 ARIES_DEV_LOGGING=1` activates UART/MSP/CLI/Trap/Timer2 telemetry (`205,908 B`).
+  4. **Historical Rollback Pointer:** Unpruned full `3,539`-line restore (including `bootstrap_diag.c` and retired CSR lab) remains preserved at commit `edbaa843b`; pruned clean runtime probe sits at `8acd7d4bd`..HEAD.
+* **Guardrail Rule:** Keep `ARIES_PROBE_DEBUG ?= 0` and `ARIES_DEV_LOGGING ?= 0` by default in `ARIES.mk`, never overwrite `_sstack` with non-`0xA5` sentinels, and never reintroduce `labRunTimer1Case` `csrc mstatus` tests or `lastUs`/`lastMs` ISR races into `system.c`.
+
 ---
 
 ## 4. Mandatory Agent Operational Rules Summary
@@ -270,3 +278,5 @@ The following architectural guardrails and silicon quirks were confirmed through
 1. **Before writing code touching these areas:** Check this document first.
 2. **If an item is marked [PENDING TEAM CONFIRMATION]:** Ask the user for clarification rather than assuming default STM32/ESP32 behavior.
 3. **If a team member provides physical hardware details or audits:** Immediately invoke `knowledge-update` to document findings and track technical debt!
+4. **Compilation & Sandbox Split:** Run host C++ tests (`make -C src/test ...`) sandboxed (`BypassSandbox: false`). Run RISC-V cross-compiles (`make TARGET=ARIESV3 ...`), `aries_elf_invariants_unittest.py -v`, `./src/test/unit/aries/build_verify.sh`, and `riscv32-esp-elf-*` inspections with **`BypassSandbox: true`** (toolchain lives outside the sandbox mount), and copy `obj/betaflight_2026.12.0-alpha_ARIESV3.bin` to `obj/main/betaflight_ARIESV3.bin` and `tempfiles/betaflight_ARIESV3.bin`.
+5. **Proxy Connection Check:** When inspecting `com*_proxy_*.txt` captures, verify `[CLIENT CONNECTED]` and `Board: ARV3` are present — `Board: , version: 0` + `UID: 0x0` with zero proxy TX/RX indicates Configurator connected to its built-in `Virtual` simulator instead of `Manual` (`ws://127.0.0.1:5761` / `tcp://127.0.0.1:5761`).

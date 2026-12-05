@@ -50,6 +50,9 @@
 #include "scheduler.h"
 
 #include "sensors/gyro_init.h"
+#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
+#include "platform/aries_probe.h"
+#endif
 
 // DEBUG_SCHEDULER, timings for:
 // 0 - Average time spent executing check function
@@ -513,6 +516,9 @@ FAST_CODE void scheduler(void)
 
 #if !defined(UNIT_TEST)
     const timeUs_t schedulerStartTimeUs = micros();
+#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0)
+    ariesProbeBreadcrumb('S', scheduleCount);
+#endif
 #endif
     timeUs_t currentTimeUs;
     uint32_t nowCycles;
@@ -789,6 +795,9 @@ FAST_CODE void scheduler(void)
 
             if (!gyroEnabled || firstSchedulingOpportunity || (taskRequiredTimeCycles < schedLoopRemainingCycles)) {
                 uint32_t antipatedEndCycles = nowCycles + taskRequiredTimeCycles;
+#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
+                ariesProbeBreadcrumb('X', (uint32_t)(selectedTask - tasks));
+#endif
                 taskExecutionTimeUs += schedulerExecuteTask(selectedTask, currentTimeUs);
                 nowCycles = getCycleCounter();
                 int32_t cyclesOverdue = cmpTimeCycles(nowCycles, antipatedEndCycles);
@@ -841,6 +850,9 @@ FAST_CODE void scheduler(void)
     UNUSED(taskExecutionTimeUs);
 #else
     DEBUG_SET(DEBUG_SCHEDULER, 2, micros() - schedulerStartTimeUs - taskExecutionTimeUs);  //!< Scheduler Overhead [unit:us]
+#if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0)
+    ariesProbeBreadcrumb('s', scheduleCount);
+#endif
 #endif
 
     scheduleCount++;

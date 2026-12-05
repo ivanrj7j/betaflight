@@ -17,8 +17,8 @@ echo "======================================================================"
 # 1. Active Branch Verification
 ACTIVE_BRANCH=$(git branch --show-current)
 echo -n "[Audit 1/10] Git Branch Check: "
-if [ "$ACTIVE_BRANCH" != "rebuild" ] && [ "$ACTIVE_BRANCH" != "rebuild-after" ]; then
-    echo "FAIL (Branch is '$ACTIVE_BRANCH', must be 'rebuild' or 'rebuild-after'!)"
+if [ "$ACTIVE_BRANCH" != "rebuild" ] && [ "$ACTIVE_BRANCH" != "rebuild-after" ] && [ "$ACTIVE_BRANCH" != "temp/debug-probe-restore" ]; then
+    echo "FAIL (Branch is '$ACTIVE_BRANCH', must be 'rebuild', 'rebuild-after', or 'temp/debug-probe-restore'!)"
     exit 1
 fi
 echo "PASS ($ACTIVE_BRANCH)"
