@@ -52,6 +52,9 @@
 #define USE_GPS
 #define USE_DASHBOARD
 #define USE_TELEMETRY
+#ifndef USE_MSP
+#define USE_MSP
+#endif
 #define USE_LED_STRIP
 #define USE_SERVOS
 #define USE_TRANSPONDER

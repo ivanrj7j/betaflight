@@ -30,15 +30,26 @@ typedef struct box_s {
 
 #define PERMANENT_ID_NONE 255
 
+struct boxBitmask_s;
+struct sbuf_s;
+typedef int serializeBoxFn(struct sbuf_s *dst, const box_t *box);
+
+#ifdef USE_MSP
 const box_t *findBoxByBoxId(boxId_e boxId);
 const box_t *findBoxByPermanentId(uint8_t permanentId);
-
-struct boxBitmask_s;
 int packFlightModeFlags(struct boxBitmask_s *mspFlightModeFlags);
-struct sbuf_s;
 int serializeBoxNameFn(struct sbuf_s *dst, const box_t *box);
 int serializeBoxPermanentIdFn(struct sbuf_s *dst, const box_t *box);
-typedef int serializeBoxFn(struct sbuf_s *dst, const box_t *box);
 void serializeBoxReply(struct sbuf_s *dst, int page, serializeBoxFn *serializeBox);
 void initActiveBoxIds(void);
 bool getBoxIdState(boxId_e boxid);
+#else
+static inline const box_t *findBoxByBoxId(boxId_e boxId) { (void)boxId; return NULL; }
+static inline const box_t *findBoxByPermanentId(uint8_t permanentId) { (void)permanentId; return NULL; }
+static inline int packFlightModeFlags(struct boxBitmask_s *mspFlightModeFlags) { (void)mspFlightModeFlags; return 0; }
+static inline int serializeBoxNameFn(struct sbuf_s *dst, const box_t *box) { (void)dst; (void)box; return -1; }
+static inline int serializeBoxPermanentIdFn(struct sbuf_s *dst, const box_t *box) { (void)dst; (void)box; return -1; }
+static inline void serializeBoxReply(struct sbuf_s *dst, int page, serializeBoxFn *serializeBox) { (void)dst; (void)page; (void)serializeBox; }
+static inline void initActiveBoxIds(void) {}
+static inline bool getBoxIdState(boxId_e boxid) { (void)boxid; return false; }
+#endif

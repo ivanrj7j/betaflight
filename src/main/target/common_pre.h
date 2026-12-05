@@ -96,6 +96,9 @@
 #define USE_TIMER
 
 #define USE_CLI
+#ifndef USE_MSP
+#define USE_MSP
+#endif
 #define USE_SERIAL_PASSTHROUGH
 #define USE_GYRO_REGISTER_DUMP  // Adds gyroregisters command to cli to dump configured register values
 #define USE_IMU_CALC

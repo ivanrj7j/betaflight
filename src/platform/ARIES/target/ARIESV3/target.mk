@@ -140,3 +140,17 @@ MCU_EXCLUDES += \
     telemetry/smartport.c \
     telemetry/srxl.c \
     telemetry/telemetry.c
+
+# Phase 5: Flight profile source exclusions (BENCH keeps all; LEAN_MSP drops CLI; MAVLINK_ONLY drops CLI + MSP)
+ifneq ($(filter $(ARIES_FLIGHT_MODE),LEAN_MSP MAVLINK_ONLY),)
+MCU_EXCLUDES += \
+    cli/cli.c
+endif
+
+ifeq ($(ARIES_FLIGHT_MODE),MAVLINK_ONLY)
+MCU_EXCLUDES += \
+    cli/settings.c \
+    msp/msp.c \
+    msp/msp_box.c \
+    msp/msp_serial.c
+endif

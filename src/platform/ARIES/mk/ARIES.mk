@@ -58,6 +58,10 @@ INCLUDE_DIRS := \
 HSE_VALUE    := 100000000
 ARIES_DEV_LOGGING ?= 0
 ARIES_PROBE_DEBUG ?= 0
+ARIES_FLIGHT_MODE ?= BENCH
+ifeq ($(filter $(ARIES_FLIGHT_MODE),BENCH LEAN_MSP MAVLINK_ONLY),)
+  $(error Invalid ARIES_FLIGHT_MODE='$(ARIES_FLIGHT_MODE)'; expected BENCH, LEAN_MSP, or MAVLINK_ONLY)
+endif
 # Use pure RV32I (no hardware mul/div): ET1031 (imp=0x80000004) drops mstatus.MIE and corrupts rd when an IRQ hits M-extension ops
 ARCH_FLAGS   = -march=rv32i_zicsr -mabi=ilp32 -mcmodel=medany -mstrict-align
 
@@ -67,7 +71,8 @@ DEVICE_FLAGS = -DARIES -DTHEJAS32 -DUSE_CONFIG \
                -ffast-math -fno-math-errno \
                -fno-builtin-memset -fno-builtin-memcpy -fno-builtin-memmove \
                -DARIES_DEV_LOGGING=$(ARIES_DEV_LOGGING) \
-               -DARIES_PROBE_DEBUG=$(ARIES_PROBE_DEBUG)
+               -DARIES_PROBE_DEBUG=$(ARIES_PROBE_DEBUG) \
+               -DARIES_FLIGHT_MODE_$(ARIES_FLIGHT_MODE)=1
 
 LD_SCRIPT    = $(LINKER_DIR)/aries_v3.ld
 

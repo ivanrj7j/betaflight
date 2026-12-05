@@ -417,18 +417,22 @@ class AriesElfInvariantsTest(unittest.TestCase):
         _, map_text = parse_map_symbols(MAP_PATH)
         self.assertEqual(map_text.count("getreent.o"), 0, "libnosys.a(getreent.o) NULL __getreent stub must not be linked!")
 
-        # Verify __getreent exists and lies in .text (not returning 0)
+        # Verify __errno is non-NULL whenever linked (needed by sqrtf(x < 0)), and __getreent is
+        # non-NULL whenever strtoll/strtoull (CLI) keep it reachable (CLI-free flight builds GC __getreent).
         objdump = find_riscv_tool("objdump")
         if not objdump:
             self.skipTest("RISC-V objdump tool not available in environment")
         proc = subprocess.run([objdump, "-d", ELF_PATH], capture_output=True, text=True, check=True)
+        has_strtoll = ("_strtoll_l" in map_text) or ("_strtoull_l" in map_text) or (" strtoll\n" in map_text) or (" strtoull\n" in map_text)
         m_reent = re.search(r"^[0-9a-f]+ <__getreent>:\n(.*?)(?=\n[0-9a-f]+ <|\Z)", proc.stdout, re.MULTILINE | re.DOTALL)
-        self.assertIsNotNone(m_reent, "<__getreent> missing from linked ELF")
-        reent_asm = m_reent.group(1)
-        self.assertIsNone(
-            re.search(r"\b(?:li\s+a0,0|addi\s+a0,zero,0)\b", reent_asm),
-            f"<__getreent> still returns NULL (0x00000000):\n{reent_asm}",
-        )
+        if has_strtoll:
+            self.assertIsNotNone(m_reent, "<__getreent> missing while strtoll/strtoull are linked!")
+        if m_reent:
+            reent_asm = m_reent.group(1)
+            self.assertIsNone(
+                re.search(r"\b(?:li\s+a0,0|addi\s+a0,zero,0)\b", reent_asm),
+                f"<__getreent> still returns NULL (0x00000000):\n{reent_asm}",
+            )
         m_errno = re.search(r"^[0-9a-f]+ <__errno>:\n(.*?)(?=\n[0-9a-f]+ <|\Z)", proc.stdout, re.MULTILINE | re.DOTALL)
         if m_errno:
             self.assertIsNone(

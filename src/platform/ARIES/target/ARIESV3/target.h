@@ -249,6 +249,27 @@
 #if defined(ARIES_DEV_LOGGING) && (ARIES_DEV_LOGGING > 0)
 #define USE_IMMEDIATE_CLI
 #endif
+
+// Phase 5: Bench vs Flight Build Profile Isolation (BENCH | LEAN_MSP | MAVLINK_ONLY)
+// BENCH preserves CLI + Full MSP; LEAN_MSP strips CLI and trims non-essential MSP handlers;
+// MAVLINK_ONLY strips both CLI and MSP while retaining 8 KB stack & 1 kHz flight loop.
+#if defined(ARIES_FLIGHT_MODE_LEAN_MSP) || defined(ARIES_FLIGHT_MODE_MAVLINK_ONLY)
+#undef USE_CLI
+#undef USE_CLI_BATCH
+#undef USE_IMMEDIATE_CLI
+#undef USE_SERIAL_PASSTHROUGH
+#undef USE_GYRO_REGISTER_DUMP
+#endif
+
+#if defined(ARIES_FLIGHT_MODE_LEAN_MSP)
+#ifndef USE_MSP
+#define USE_MSP
+#endif
+#define USE_MSP_LEAN
+#elif defined(ARIES_FLIGHT_MODE_MAVLINK_ONLY)
+#undef USE_MSP
+#undef USE_MSP_LEAN
+#endif
 #define USE_UART_POLLED_DRAIN
 #define UART_TX_BUFFER_SIZE     1024
 #define UART1_TX_BUFFER_SIZE    128

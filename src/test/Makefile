@@ -695,6 +695,38 @@ aries_phase4_opt_unittest_DEFINES := \
 aries_phase4_opt_unittest_INCLUDE_DIRS := \
 		$(ARIES_UNIT_INCLUDE_DIRS)
 
+aries_phase5_opt_unittest_SRC := \
+		$(ARIES_UNIT_COMMON_SRC) \
+		$(ARIES_DIR)/serial_uart_aries.c \
+		$(ARIES_DIR)/io_aries.c \
+		$(ARIES_DIR)/system.c \
+		$(ARIES_DIR)/stub_drivers.c \
+		$(USER_DIR)/drivers/serial_uart.c \
+		$(USER_DIR)/drivers/serial.c \
+		$(USER_DIR)/drivers/serial_impl.c \
+		$(USER_DIR)/io/serial_resource.c \
+		$(USER_DIR)/drivers/io.c \
+		$(USER_DIR)/msp/msp.c \
+		$(USER_DIR)/msp/msp_serial.c \
+		$(USER_DIR)/msp/msp_box.c \
+		$(USER_DIR)/fc/rc_modes.c \
+		$(USER_DIR)/fc/runtime_config.c \
+		$(USER_DIR)/common/bitarray.c \
+		$(USER_DIR)/common/crc.c \
+		$(USER_DIR)/common/maths.c \
+		$(USER_DIR)/common/streambuf.c \
+		$(USER_DIR)/pg/pg.c
+
+aries_phase5_opt_unittest_DEFINES := \
+		$(ARIES_UNIT_DEFINES) \
+		ARIES_FLIGHT_MODE_LEAN_MSP=1
+
+aries_phase5_opt_unittest_C_FLAGS := -ffunction-sections -fdata-sections
+aries_phase5_opt_unittest_LDFLAGS := -Wl,--gc-sections
+
+aries_phase5_opt_unittest_INCLUDE_DIRS := \
+		$(ARIES_UNIT_INCLUDE_DIRS)
+
 alignsensor_unittest_SRC := \
 		$(USER_DIR)/sensors/boardalignment.c \
 		$(USER_DIR)/common/sensor_alignment.c \

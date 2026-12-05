@@ -158,6 +158,7 @@ typedef struct mspPort_s {
 
 #define MSP_ACTIVITY_DEFAULT_TIMEOUT_MS 5000
 
+#ifdef USE_MSP
 void mspSerialInit(void);
 bool mspSerialWaiting(void);
 void mspSerialProcess(mspEvaluateNonMspData_e evaluateNonMspData, mspProcessCommandFnPtr mspProcessCommandFn, mspProcessReplyFnPtr mspProcessReplyFn);
@@ -168,3 +169,19 @@ mspDescriptor_t getMspSerialPortDescriptor(const serialPortIdentifier_e portIden
 int mspSerialPush(serialPortIdentifier_e port, uint8_t cmd, uint8_t *data, int datalen, mspDirection_e direction, mspVersion_e mspVersion);
 uint32_t mspSerialTxBytesFree(void);
 bool mspSerialIsConfiguratorActive(void);
+#else
+static inline void mspSerialInit(void) {}
+static inline bool mspSerialWaiting(void) { return false; }
+#define mspSerialProcess(evaluateNonMspData, mspProcessCommandFn, mspProcessReplyFn) do { (void)(evaluateNonMspData); } while (0)
+static inline void mspSerialAllocatePorts(void) {}
+static inline void mspSerialReleasePortIfAllocated(struct serialPort_s *serialPort) { (void)serialPort; }
+static inline void mspSerialReleaseSharedTelemetryPorts(void) {}
+static inline mspDescriptor_t getMspSerialPortDescriptor(const serialPortIdentifier_e portIdentifier) { (void)portIdentifier; return 0; }
+static inline int mspSerialPush(serialPortIdentifier_e port, uint8_t cmd, uint8_t *data, int datalen, mspDirection_e direction, mspVersion_e mspVersion)
+{
+    (void)port; (void)cmd; (void)data; (void)datalen; (void)direction; (void)mspVersion;
+    return 0;
+}
+static inline uint32_t mspSerialTxBytesFree(void) { return 0U; }
+static inline bool mspSerialIsConfiguratorActive(void) { return false; }
+#endif

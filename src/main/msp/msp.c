@@ -1265,9 +1265,11 @@ RAM_CODE static bool mspProcessOutCommand(mspDescriptor_t srcDesc, int16_t cmdMS
         break;
     }
 
+#ifndef USE_MSP_LEAN
 case MSP_NAME:
         sbufWriteString(dst, pilotConfig()->craftName);
         break;
+#endif
 
 #ifdef USE_SERVOS
     case MSP_SERVO:
@@ -1312,6 +1314,7 @@ case MSP_NAME:
         }
         break;
 
+#ifndef USE_MSP_LEAN
     // Added in API version 1.42
     case MSP_MOTOR_TELEMETRY:
         sbufWriteU8(dst, getMotorCount());
@@ -1389,6 +1392,7 @@ case MSP_NAME:
             }
         }
         break;
+#endif // !USE_MSP_LEAN
 
 #ifdef USE_VTX_COMMON
     case MSP2_GET_VTX_DEVICE_STATUS: {
@@ -1452,6 +1456,7 @@ case MSP_NAME:
 #endif
         break;
 
+#ifndef USE_MSP_LEAN
     case MSP_SONAR_ALTITUDE:
 #if defined(USE_RANGEFINDER)
         sbufWriteU32(dst, rangefinderGetLatestAltitude());
@@ -1459,6 +1464,7 @@ case MSP_NAME:
         sbufWriteU32(dst, 0);
 #endif
         break;
+#endif
 
     case MSP_BOARD_ALIGNMENT_CONFIG:
         sbufWriteU16(dst, boardAlignment()->rollDegrees);
@@ -1513,6 +1519,7 @@ case MSP_NAME:
         }
         break;
 
+#ifndef USE_MSP_LEAN
     case MSP_PIDNAMES:
         for (const char *c = pidNames; *c; c++) {
             sbufWriteU8(dst, *c);
@@ -1522,6 +1529,7 @@ case MSP_NAME:
     case MSP_PID_CONTROLLER:
         sbufWriteU8(dst, PID_CONTROLLER_BETAFLIGHT);
         break;
+#endif
 
     case MSP_MODE_RANGES:
         for (int i = 0; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; i++) {
@@ -2305,6 +2313,7 @@ case MSP_NAME:
     }
 #endif
 
+#ifndef USE_MSP_LEAN
     case MSP_TX_INFO:
         sbufWriteU8(dst, rssiSource);
         uint8_t rtcDateTimeIsSet = 0;
@@ -2318,6 +2327,7 @@ case MSP_NAME:
 #endif
         sbufWriteU8(dst, rtcDateTimeIsSet);
         break;
+#endif // !USE_MSP_LEAN
 
 #ifdef USE_RTC_TIME
     case MSP_RTC: {
@@ -2335,6 +2345,7 @@ case MSP_NAME:
     }
 #endif
 
+#ifndef USE_MSP_LEAN
     case MSP_WING: {
         for (int i = 0; i < XYZ_AXIS_COUNT; i++) {
             sbufWriteU8(dst, currentPidProfile->pid[i].S);
@@ -2376,6 +2387,7 @@ case MSP_NAME:
         sbufWriteU32(dst, 0);
 #endif
         break;
+#endif // !USE_MSP_LEAN
 
     default:
         unsupportedCommand = true;
@@ -2509,10 +2521,13 @@ RAM_CODE static void writePidfs(pidProfile_t* pidProfile, sbuf_t *dst)
 }
 #endif // USE_SIMPLIFIED_TUNING
 
+#ifndef USE_MSP_LEAN
 static mspResult_e mspFcProcessOutCommand(mspDescriptor_t srcDesc, int16_t cmdMSP, mspPacket_t *reply, mspPostProcessFnPtr *mspPostProcessFn);
+#endif
 
 RAM_CODE static mspResult_e mspFcProcessOutCommandWithArg(mspDescriptor_t srcDesc, int16_t cmdMSP, sbuf_t *src, sbuf_t *dst, mspPostProcessFnPtr *mspPostProcessFn)
 {
+    UNUSED(srcDesc);
 
     switch (cmdMSP) {
     case MSP_BOXNAMES:
@@ -2570,6 +2585,7 @@ RAM_CODE static mspResult_e mspFcProcessOutCommandWithArg(mspDescriptor_t srcDes
         }
 
         break;
+#ifndef USE_MSP_LEAN
     case MSP_MULTIPLE_MSP:
         {
             uint8_t maxMSPs = 0;
@@ -2604,6 +2620,7 @@ RAM_CODE static mspResult_e mspFcProcessOutCommandWithArg(mspDescriptor_t srcDes
             dst->ptr = packetOut.buf.ptr;
         }
         break;
+#endif
 
 #ifdef USE_VTX_TABLE
     case MSP_VTXTABLE_BAND:
@@ -3050,6 +3067,7 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
     uint8_t value;
     const unsigned int dataSize = sbufBytesRemaining(src);
     switch (cmdMSP) {
+#ifndef USE_MSP_LEAN
     case MSP_SELECT_SETTING:
         value = sbufReadU8(src);
         if (value & BATTERYPROFILE_MASK) {
@@ -3086,6 +3104,7 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
             copyControlRateProfile(dstProfileIndex, srcProfileIndex);
         }
         break;
+#endif // !USE_MSP_LEAN
 
     case MSP_SET_RAW_RC:
 #ifdef USE_RX_MSP
@@ -3121,8 +3140,10 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
         }
         break;
 
+#ifndef USE_MSP_LEAN
     case MSP_SET_PID_CONTROLLER:
         break;
+#endif
 
     case MSP_SET_PID:
         for (int i = 0; i < PID_ITEM_COUNT; i++) {
@@ -4066,6 +4087,7 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
         break;
 #endif
 
+#ifndef USE_MSP_LEAN
     case MSP2_SET_MOTOR_OUTPUT_REORDERING:
         {
             if (dataSize < 1) {
@@ -4087,6 +4109,7 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
             }
         }
         break;
+#endif // !USE_MSP_LEAN
 
 #ifdef USE_DSHOT
     case MSP2_SEND_DSHOT_COMMAND:
@@ -4477,6 +4500,7 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
         break;
 #endif
 
+#ifndef USE_MSP_LEAN
     case MSP_SET_NAME:
         memset(pilotConfigMutable()->craftName, 0, sizeof(pilotConfigMutable()->craftName));
         sbufReadData(src, pilotConfigMutable()->craftName, MIN(ARRAYLEN(pilotConfigMutable()->craftName) - 1, dataSize));
@@ -4484,6 +4508,7 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
         osdAnalyzeActiveElements();
 #endif
         break;
+#endif
 
 #ifdef USE_RTC_TIME
     case MSP_SET_RTC:
@@ -4500,10 +4525,12 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
         break;
 #endif
 
+#ifndef USE_MSP_LEAN
     case MSP_SET_TX_INFO:
         setRssiMsp(sbufReadU8(src));
 
         break;
+#endif
 
 #if defined(USE_BOARD_INFO)
     case MSP_SET_BOARD_INFO:
@@ -4675,6 +4702,7 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
         break;
     }
 
+#ifndef USE_MSP_LEAN
     case MSP_SET_WING: {
         const unsigned expectedSize =
             (sizeof(uint8_t) * (2 * XYZ_AXIS_COUNT + 5)) +
@@ -4726,6 +4754,7 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
         pidInitConfig(currentPidProfile);
         break;
     }
+#endif // !USE_MSP_LEAN
 
     default:
         // we do not know how to handle the (valid) message, indicate error MSP $M!
@@ -5084,6 +5113,7 @@ RAM_CODE mspResult_e mspFcProcessCommand(mspDescriptor_t srcDesc, mspPacket_t *c
     return ret;
 }
 
+#ifndef USE_MSP_LEAN
 RAM_CODE static mspResult_e mspFcProcessOutCommand(mspDescriptor_t srcDesc, int16_t cmdMSP, mspPacket_t *reply, mspPostProcessFnPtr *mspPostProcessFn)
 {
     int ret = MSP_RESULT_CMD_UNKNOWN;
@@ -5099,6 +5129,7 @@ RAM_CODE static mspResult_e mspFcProcessOutCommand(mspDescriptor_t srcDesc, int1
     reply->result = ret;
     return ret;
 }
+#endif
 
 RAM_CODE void mspFcProcessReply(mspPacket_t *reply)
 {

@@ -61,8 +61,22 @@ typedef void (*mspPostProcessFnPtr)(struct serialPort_s *port); // msp post proc
 typedef mspResult_e (*mspProcessCommandFnPtr)(mspDescriptor_t srcDesc, mspPacket_t *cmd, mspPacket_t *reply, mspPostProcessFnPtr *mspPostProcessFn);
 typedef void (*mspProcessReplyFnPtr)(mspPacket_t *cmd);
 
+#ifdef USE_MSP
 void mspInit(void);
 mspResult_e mspFcProcessCommand(mspDescriptor_t srcDesc, mspPacket_t *cmd, mspPacket_t *reply, mspPostProcessFnPtr *mspPostProcessFn);
 void mspFcProcessReply(mspPacket_t *reply);
 
 mspDescriptor_t mspDescriptorAlloc(void);
+#else
+static inline void mspInit(void) {}
+static inline mspResult_e mspFcProcessCommand(mspDescriptor_t srcDesc, mspPacket_t *cmd, mspPacket_t *reply, mspPostProcessFnPtr *mspPostProcessFn)
+{
+    (void)srcDesc;
+    (void)cmd;
+    (void)reply;
+    (void)mspPostProcessFn;
+    return MSP_RESULT_CMD_UNKNOWN;
+}
+static inline void mspFcProcessReply(mspPacket_t *reply) { (void)reply; }
+static inline mspDescriptor_t mspDescriptorAlloc(void) { return 0; }
+#endif
