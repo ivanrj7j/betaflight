@@ -24,6 +24,8 @@ void thejas32_host_reset_all(void);
 void thejas32_host_mcycle_set(uint64_t cycles);
 void thejas32_host_mcycle_advance(uint64_t delta);
 void thejas32_host_mcycle_read(uint32_t *hi_out, uint32_t *lo_out);
+void thejas32_host_set_i2c_hook(thejas32_i2c_mmio_hook_t hook);
+void thejas32_host_invoke_i2c_hook(uint8_t busIdx, uint8_t regOffset, uint8_t value, bool isWrite);
 
 #ifdef __cplusplus
 }

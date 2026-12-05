@@ -60,6 +60,8 @@ aries_atomics_unittest_SRC := \
 		$(ARIES_UNIT_COMMON_SRC) \
 		$(ARIES_DIR)/io_aries.c \
 		$(ARIES_DIR)/system.c \
+		$(ARIES_DIR)/bus_i2c_aries.c \
+		$(ARIES_DIR)/adc_aries.c \
 		$(USER_DIR)/drivers/io.c \
 		$(ARIES_DIR)/stub_drivers.c
 
@@ -115,6 +117,8 @@ aries_pg_bounds_unittest_INCLUDE_DIRS := \
 aries_uart_hw_unittest_SRC := \
 		$(ARIES_UNIT_COMMON_SRC) \
 		$(ARIES_DIR)/stub_drivers.c \
+		$(ARIES_DIR)/bus_i2c_aries.c \
+		$(ARIES_DIR)/adc_aries.c \
 		$(ARIES_DIR)/serial_uart_aries.c \
 		$(ARIES_DIR)/io_aries.c \
 		$(ARIES_DIR)/system.c \
@@ -131,6 +135,8 @@ aries_uart_hw_unittest_INCLUDE_DIRS := \
 aries_uart_rx_unittest_SRC := \
 		$(ARIES_UNIT_COMMON_SRC) \
 		$(ARIES_DIR)/stub_drivers.c \
+		$(ARIES_DIR)/bus_i2c_aries.c \
+		$(ARIES_DIR)/adc_aries.c \
 		$(ARIES_DIR)/serial_uart_aries.c \
 		$(ARIES_DIR)/io_aries.c \
 		$(ARIES_DIR)/system.c \
@@ -147,6 +153,8 @@ aries_uart_rx_unittest_INCLUDE_DIRS := \
 aries_uart_tx_drain_unittest_SRC := \
 		$(ARIES_UNIT_COMMON_SRC) \
 		$(ARIES_DIR)/stub_drivers.c \
+		$(ARIES_DIR)/bus_i2c_aries.c \
+		$(ARIES_DIR)/adc_aries.c \
 		$(ARIES_DIR)/serial_uart_aries.c \
 		$(ARIES_DIR)/io_aries.c \
 		$(ARIES_DIR)/system.c \
@@ -238,9 +246,12 @@ aries_spi_hw_unittest_SRC := \
 		$(ARIES_UNIT_COMMON_SRC) \
 		$(ARIES_DIR)/stub_drivers.c \
 		$(ARIES_DIR)/bus_spi_aries.c \
+		$(ARIES_DIR)/bus_i2c_aries.c \
+		$(ARIES_DIR)/adc_aries.c \
 		$(ARIES_DIR)/io_aries.c \
 		$(ARIES_DIR)/system.c \
 		$(USER_DIR)/drivers/bus_spi.c \
+		$(USER_DIR)/drivers/bus_i2c_busdev.c \
 		$(USER_DIR)/drivers/bus.c \
 		$(USER_DIR)/drivers/io.c
 
@@ -265,6 +276,8 @@ aries_icm42688p_unittest_INCLUDE_DIRS := \
 aries_rx_crsf_unittest_SRC := \
 		$(ARIES_UNIT_COMMON_SRC) \
 		$(ARIES_DIR)/stub_drivers.c \
+		$(ARIES_DIR)/bus_i2c_aries.c \
+		$(ARIES_DIR)/adc_aries.c \
 		$(ARIES_DIR)/serial_uart_aries.c \
 		$(ARIES_DIR)/io_aries.c \
 		$(USER_DIR)/drivers/serial_uart.c \
@@ -305,6 +318,8 @@ aries_rx_crsf_unittest_INCLUDE_DIRS := \
 aries_config_flash_unittest_SRC := \
 		$(ARIES_UNIT_COMMON_SRC) \
 		$(ARIES_DIR)/stub_drivers.c \
+		$(ARIES_DIR)/bus_i2c_aries.c \
+		$(ARIES_DIR)/adc_aries.c \
 		$(ARIES_DIR)/io_aries.c \
 		$(ARIES_DIR)/system.c \
 		$(USER_DIR)/drivers/io.c \
@@ -326,12 +341,15 @@ aries_scheduler_integration_unittest_SRC := \
 		$(ARIES_DIR)/stub_drivers.c \
 		$(ARIES_DIR)/pwm_motor_aries.c \
 		$(ARIES_DIR)/bus_spi_aries.c \
+		$(ARIES_DIR)/bus_i2c_aries.c \
+		$(ARIES_DIR)/adc_aries.c \
 		$(ARIES_DIR)/exti_aries.c \
 		$(ARIES_DIR)/serial_uart_aries.c \
 		$(ARIES_DIR)/io_aries.c \
 		$(ARIES_DIR)/system.c \
 		$(USER_DIR)/scheduler/scheduler.c \
 		$(USER_DIR)/drivers/bus_spi.c \
+		$(USER_DIR)/drivers/bus_i2c_busdev.c \
 		$(USER_DIR)/drivers/bus.c \
 		$(USER_DIR)/drivers/serial_uart.c \
 		$(USER_DIR)/drivers/serial.c \
@@ -354,6 +372,8 @@ aries_scheduler_integration_unittest_INCLUDE_DIRS := \
 aries_preflight_uart_msp_unittest_SRC := \
 		$(ARIES_UNIT_COMMON_SRC) \
 		$(ARIES_DIR)/stub_drivers.c \
+		$(ARIES_DIR)/bus_i2c_aries.c \
+		$(ARIES_DIR)/adc_aries.c \
 		$(ARIES_DIR)/serial_uart_aries.c \
 		$(ARIES_DIR)/io_aries.c \
 		$(ARIES_DIR)/system.c \
@@ -378,8 +398,11 @@ aries_imu_pipeline_integration_unittest_SRC := \
 		$(ARIES_DIR)/io_aries.c \
 		$(ARIES_DIR)/system.c \
 		$(ARIES_DIR)/stub_drivers.c \
+		$(ARIES_DIR)/bus_i2c_aries.c \
+		$(ARIES_DIR)/adc_aries.c \
 		$(USER_DIR)/drivers/bus_spi.c \
 		$(USER_DIR)/drivers/bus_spi_config.c \
+		$(USER_DIR)/drivers/bus_i2c_busdev.c \
 		$(USER_DIR)/drivers/bus.c \
 		$(USER_DIR)/drivers/io.c \
 		$(USER_DIR)/drivers/accgyro/accgyro_spi_icm426xx.c \
@@ -443,6 +466,8 @@ aries_fc_flight_safety_unittest_INCLUDE_DIRS := \
 aries_adc_i2c_battery_unittest_SRC := \
 		$(ARIES_UNIT_COMMON_SRC) \
 		$(ARIES_DIR)/stub_drivers.c \
+		$(ARIES_DIR)/bus_i2c_aries.c \
+		$(ARIES_DIR)/adc_aries.c \
 		$(ARIES_DIR)/io_aries.c \
 		$(ARIES_DIR)/system.c \
 		$(USER_DIR)/drivers/io.c \
@@ -616,6 +641,8 @@ aries_silicon_runtime_edge_unittest_SRC := \
 		$(ARIES_DIR)/io_aries.c \
 		$(ARIES_DIR)/system.c \
 		$(ARIES_DIR)/stub_drivers.c \
+		$(ARIES_DIR)/bus_i2c_aries.c \
+		$(ARIES_DIR)/adc_aries.c \
 		$(USER_DIR)/drivers/io.c \
 		$(USER_DIR)/common/crc.c \
 		$(USER_DIR)/common/streambuf.c
@@ -646,6 +673,8 @@ aries_thin_probe_unittest_INCLUDE_DIRS := \
 aries_phase3_opt_unittest_SRC := \
 		$(ARIES_UNIT_COMMON_SRC) \
 		$(ARIES_DIR)/stub_drivers.c \
+		$(ARIES_DIR)/bus_i2c_aries.c \
+		$(ARIES_DIR)/adc_aries.c \
 		$(ARIES_DIR)/serial_uart_aries.c \
 		$(ARIES_DIR)/io_aries.c \
 		$(ARIES_DIR)/system.c \
@@ -669,6 +698,8 @@ aries_phase3_opt_unittest_INCLUDE_DIRS := \
 aries_phase4_opt_unittest_SRC := \
 		$(ARIES_UNIT_COMMON_SRC) \
 		$(ARIES_DIR)/stub_drivers.c \
+		$(ARIES_DIR)/bus_i2c_aries.c \
+		$(ARIES_DIR)/adc_aries.c \
 		$(ARIES_DIR)/io_aries.c \
 		$(ARIES_DIR)/system.c \
 		$(USER_DIR)/drivers/io.c \
@@ -725,6 +756,55 @@ aries_phase5_opt_unittest_C_FLAGS := -ffunction-sections -fdata-sections
 aries_phase5_opt_unittest_LDFLAGS := -Wl,--gc-sections
 
 aries_phase5_opt_unittest_INCLUDE_DIRS := \
+		$(ARIES_UNIT_INCLUDE_DIRS)
+
+aries_phase6_i2c_sensors_unittest_SRC := \
+		$(ARIES_UNIT_COMMON_SRC) \
+		$(ARIES_DIR)/bus_i2c_aries.c \
+		$(ARIES_DIR)/adc_aries.c \
+		$(ARIES_DIR)/io_aries.c \
+		$(ARIES_DIR)/system.c \
+		$(ARIES_DIR)/stub_drivers.c \
+		$(USER_DIR)/drivers/bus.c \
+		$(USER_DIR)/drivers/bus_i2c_busdev.c \
+		$(USER_DIR)/drivers/barometer/barometer_bmp388.c \
+		$(USER_DIR)/drivers/compass/compass_lis3mdl.c \
+		$(USER_DIR)/drivers/io.c \
+		$(USER_DIR)/pg/bus_i2c.c \
+		$(USER_DIR)/pg/adc.c \
+		$(USER_DIR)/sensors/barometer.c \
+		$(USER_DIR)/sensors/compass.c \
+		$(USER_DIR)/sensors/battery.c \
+		$(USER_DIR)/sensors/voltage.c \
+		$(USER_DIR)/sensors/current.c \
+		$(USER_DIR)/sensors/boardalignment.c \
+		$(USER_DIR)/common/sensor_alignment.c \
+		$(USER_DIR)/common/filter.c \
+		$(USER_DIR)/common/maths.c \
+		$(USER_DIR)/common/vector.c \
+		$(USER_DIR)/common/crc.c \
+		$(USER_DIR)/common/streambuf.c \
+		$(USER_DIR)/config/feature.c \
+		$(USER_DIR)/fc/runtime_config.c \
+		$(USER_DIR)/pg/pg.c \
+		$(USER_DIR)/build/debug.c
+
+aries_phase6_i2c_sensors_unittest_DEFINES := \
+		$(ARIES_UNIT_DEFINES) \
+		USE_I2C= \
+		USE_I2C_DEVICE_0= \
+		USE_I2C_DEVICE_2= \
+		USE_ADC= \
+		USE_BARO= \
+		USE_BARO_BMP388= \
+		USE_MAG= \
+		USE_MAG_SINGLE_DRIVER= \
+		USE_MAG_LIS3MDL=
+
+aries_phase6_i2c_sensors_unittest_C_FLAGS := -ffunction-sections -fdata-sections
+aries_phase6_i2c_sensors_unittest_LDFLAGS := -Wl,--gc-sections
+
+aries_phase6_i2c_sensors_unittest_INCLUDE_DIRS := \
 		$(ARIES_UNIT_INCLUDE_DIRS)
 
 alignsensor_unittest_SRC := \

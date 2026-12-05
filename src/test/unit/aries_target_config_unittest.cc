@@ -179,14 +179,17 @@ TEST_F(AriesTargetConfigTest, Test_TargetConfig_FeaturePruning_SRAMBudget) {
     FAIL() << "SDCard/FlashFS storage subsystems must NOT be enabled in ARIES v3.0 target!";
 #endif
 
-    // 3. Navigation & Unused Sensors (Saves ~90 KB)
-#if defined(USE_GPS) || defined(USE_BARO) || defined(USE_MAG)
-    FAIL() << "GPS/Baro/Mag navigation subsystems must NOT be enabled in ARIES v3.0 target!";
+    // 3. GPS Navigation Deferred to Phase 8; Provisional BMP388 Baro & LIS3MDL Mag Enabled in Phase 6
+#if defined(USE_GPS)
+    FAIL() << "GPS navigation subsystem must remain deferred until Phase 8!";
+#endif
+#if !defined(USE_BARO) || !defined(USE_BARO_BMP388) || !defined(USE_MAG) || !defined(USE_MAG_LIS3MDL)
+    FAIL() << "Phase 6 provisional BMP388 Baro and LIS3MDL Mag must be enabled!";
 #endif
 
-    // 4. ADC & Analog Telemetry (Saves ~20 KB)
-#if defined(USE_ADC) || defined(USE_ADC_INTERNAL)
-    FAIL() << "ADC subsystem must NOT be enabled without hardware confirmation!";
+    // 4. External ADS1015 ADC Enabled in Phase 6; No Internal SAR ADC
+#if !defined(USE_ADC) || defined(USE_ADC_INTERNAL)
+    FAIL() << "External USE_ADC (ADS1015 U9) must be enabled and USE_ADC_INTERNAL must remain undefined!";
 #endif
 
     // 5. USB Virtual COM Port (Saves ~30 KB - ARIES uses physical CP2102N UART0)
@@ -456,7 +459,10 @@ TEST_F(AriesTargetConfigTest, Test_Audit2Cleanup_NoTemporaryProbeFilesHooksBytec
         << "Flash_GUIDE.md must not link to gitignored tempfiles/com9_betaflight_proxy.py!";
 }
 
-// F8: Production target invariants (UART_TX_BUFFER_SIZE >= 512, PERSISTENT, !USE_ADC, !USE_IMMEDIATE_CLI, LOG=0)
+#define TCFG_STR_HELPER(x) #x
+#define TCFG_STR(x) TCFG_STR_HELPER(x)
+
+// F8: Production target invariants (UART_TX_BUFFER_SIZE >= 512, PERSISTENT, USE_ADC, !USE_IMMEDIATE_CLI, LOG=0)
 TEST_F(AriesTargetConfigTest, Test_TargetConfig_ProductionBufferPersistenceLoggingAndCliInvariants)
 {
     size_t configuredTxBuf = 256U; // Default fallback in drivers/serial_uart_impl.h
@@ -477,9 +483,12 @@ TEST_F(AriesTargetConfigTest, Test_TargetConfig_ProductionBufferPersistenceLoggi
 #ifdef USE_ADC
     useAdc = true;
 #endif
-    EXPECT_FALSE(useAdc) << "THEJAS32 SoC has no internal ADC; USE_ADC must remain undefined!";
+    EXPECT_TRUE(useAdc) << "Phase 6 enables external ADS1015 (U9) USE_ADC over I2C2!";
+#ifdef USE_ADC_INTERNAL
+    FAIL() << "THEJAS32 SoC has no internal ADC; USE_ADC_INTERNAL must remain undefined!";
+#endif
 #ifdef DEFAULT_VOLTAGE_METER_SOURCE
-    EXPECT_EQ((int)DEFAULT_VOLTAGE_METER_SOURCE, 0); // VOLTAGE_METER_NONE == 0
+    EXPECT_STREQ(TCFG_STR(DEFAULT_VOLTAGE_METER_SOURCE), "VOLTAGE_METER_ADC");
 #endif
 
     bool useImmediateCli = false;
@@ -505,11 +514,8 @@ TEST_F(AriesTargetConfigTest, Test_TargetConfig_ProductionBufferPersistenceLoggi
 
     // Real-world flight consequence:
     // Keeps bench Enter/'#' CLI telemetry ergonomic when ARIES_DEV_LOGGING=1 while ARIES_DEV_LOGGING=0
-    // automatically yields a Configurator-safe quiet-guard build alongside 512B TX buffers and !USE_ADC.
+    // automatically yields a Configurator-safe quiet-guard build alongside 512B TX buffers and external ADS1015.
 }
-
-#define TCFG_STR_HELPER(x) #x
-#define TCFG_STR(x) TCFG_STR_HELPER(x)
 
 // F9 (Erratum 11): PA22 is active-LOW LD1 Green (not Blue LED), LED0_INVERTED stays unset
 TEST_F(AriesTargetConfigTest, Test_TargetConfig_Led0GreenActiveLowAndLd1PolarityDocs) {
@@ -565,13 +571,13 @@ TEST_F(AriesTargetConfigTest, Test_Audit3UartAndI2cConfig_Uart2EnabledAndUnusedI
     useUart2 = true;
 #endif
     EXPECT_TRUE(useUart2) << "Audit 3 High-2: USE_UART2 (0x10000300, IRQ 2) must be defined in target.h!";
-#ifdef USE_I2C
-    FAIL() << "USE_I2C must stay disabled until U9/external pull-ups are confirmed!";
+#if !defined(USE_I2C) || !defined(USE_I2C_DEVICE_0) || !defined(USE_I2C_DEVICE_2)
+    FAIL() << "Phase 6 enables USE_I2C on I2C0 (baro/mag) and I2C2 (U9 ADS1015)!";
 #endif
 
     std::string targetMk, gapsDoc;
     ASSERT_TRUE(tcfg_read_repo_text("src/platform/ARIES/target/ARIESV3/target.mk", &targetMk));
-    EXPECT_NE(targetMk.find("drivers/bus_i2c_busdev.c"), std::string::npos);
+    EXPECT_EQ(targetMk.find("drivers/bus_i2c_busdev.c"), std::string::npos);
     EXPECT_NE(targetMk.find("drivers/bus_i2c_utils.c"), std::string::npos);
     EXPECT_NE(targetMk.find("drivers/bus_i2c_soft.c"), std::string::npos);
     EXPECT_NE(targetMk.find("drivers/serial_softserial.c"), std::string::npos);

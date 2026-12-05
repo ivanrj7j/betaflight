@@ -113,13 +113,19 @@
 #define DEFIO_REC__PA31   DEFIO_REC_INDEXED(31)
 
 // Dedicated non-GPIO peripheral package pads (Virtual Port B, gpioid = 1; IOGetByTag returns IO_NONE)
-// Prevents UART0 (108/107), UART1 (45/50 J2_13/15), and UART2 (106/105 J5_2/1) from aliasing PA16/17/30/31 GPIOs.
+// Prevents UART0/1/2 and I2C0/1/2 (PB6..PB11) from aliasing PA16..PA31 GPIOs.
 #define DEFIO_TAG__PB0    DEFIO_TAG_MAKE(1,0)
 #define DEFIO_TAG__PB1    DEFIO_TAG_MAKE(1,1)
 #define DEFIO_TAG__PB2    DEFIO_TAG_MAKE(1,2)
 #define DEFIO_TAG__PB3    DEFIO_TAG_MAKE(1,3)
 #define DEFIO_TAG__PB4    DEFIO_TAG_MAKE(1,4)
 #define DEFIO_TAG__PB5    DEFIO_TAG_MAKE(1,5)
+#define DEFIO_TAG__PB6    DEFIO_TAG_MAKE(1,6)
+#define DEFIO_TAG__PB7    DEFIO_TAG_MAKE(1,7)
+#define DEFIO_TAG__PB8    DEFIO_TAG_MAKE(1,8)
+#define DEFIO_TAG__PB9    DEFIO_TAG_MAKE(1,9)
+#define DEFIO_TAG__PB10   DEFIO_TAG_MAKE(1,10)
+#define DEFIO_TAG__PB11   DEFIO_TAG_MAKE(1,11)
 
 #define DEFIO_TAG_E__PB0  DEFIO_TAG__PB0
 #define DEFIO_TAG_E__PB1  DEFIO_TAG__PB1
@@ -127,6 +133,12 @@
 #define DEFIO_TAG_E__PB3  DEFIO_TAG__PB3
 #define DEFIO_TAG_E__PB4  DEFIO_TAG__PB4
 #define DEFIO_TAG_E__PB5  DEFIO_TAG__PB5
+#define DEFIO_TAG_E__PB6  DEFIO_TAG__PB6
+#define DEFIO_TAG_E__PB7  DEFIO_TAG__PB7
+#define DEFIO_TAG_E__PB8  DEFIO_TAG__PB8
+#define DEFIO_TAG_E__PB9  DEFIO_TAG__PB9
+#define DEFIO_TAG_E__PB10 DEFIO_TAG__PB10
+#define DEFIO_TAG_E__PB11 DEFIO_TAG__PB11
 
 #define DEFIO_REC__PB0    NULL
 #define DEFIO_REC__PB1    NULL
@@ -134,3 +146,9 @@
 #define DEFIO_REC__PB3    NULL
 #define DEFIO_REC__PB4    NULL
 #define DEFIO_REC__PB5    NULL
+#define DEFIO_REC__PB6    NULL
+#define DEFIO_REC__PB7    NULL
+#define DEFIO_REC__PB8    NULL
+#define DEFIO_REC__PB9    NULL
+#define DEFIO_REC__PB10   NULL
+#define DEFIO_REC__PB11   NULL

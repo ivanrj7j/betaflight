@@ -579,11 +579,11 @@ TEST_F(AriesIntegrationTest, Test_Integration_12_ModularDriverStrippingMacroInva
 #ifdef USE_SDCARD
     FAIL() << "USE_SDCARD must be stripped!";
 #endif
-#ifdef USE_BARO
-    FAIL() << "USE_BARO must be stripped!";
+#if !defined(USE_BARO) || !defined(USE_BARO_BMP388)
+    FAIL() << "Phase 6 provisional BMP388 barometer must be enabled!";
 #endif
-#ifdef USE_MAG
-    FAIL() << "USE_MAG must be stripped!";
+#if !defined(USE_MAG) || !defined(USE_MAG_LIS3MDL)
+    FAIL() << "Phase 6 provisional LIS3MDL magnetometer must be enabled!";
 #endif
 
     SUCCEED();

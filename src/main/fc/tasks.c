@@ -128,6 +128,9 @@
 #include "platform/aries_probe.h"
 #endif
 // [/HARDWARE-DEBUG-PROBE: DBG-01]
+#if defined(ARIES) && defined(USE_ADC) && !defined(UNIT_TEST)
+#include "platform/adc_aries.h"
+#endif
 
 // taskUpdateRxMain() has occasional peaks in execution time so normal moving average duration estimation doesn't work
 // Decay the estimated max task duration by 1/(1 << RX_TASK_DECAY_SHIFT) on every invocation
@@ -157,6 +160,10 @@ static void taskMain(timeUs_t currentTimeUs)
     if (!sensors(SENSOR_GYRO)) {
         writeDisarmedMotors();
     }
+#endif
+
+#if defined(ARIES) && defined(USE_ADC) && !defined(UNIT_TEST)
+    ariesAdcUpdate(currentTimeUs);
 #endif
 
 #if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)

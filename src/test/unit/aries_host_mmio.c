@@ -9,7 +9,9 @@ thejas32_intr_ctrl_t thejas32_host_intr_ctrl;
 thejas32_intr_lock_state_t thejas32_intr_state;
 thejas32_uart_reg_t  thejas32_host_uart[3];
 thejas32_timer_reg_t thejas32_host_timer[3];
+thejas32_i2c_t       thejas32_host_i2c[3];
 thejas32_spi_reg_t   thejas32_host_spi[4];
+static thejas32_i2c_mmio_hook_t thejas32_host_i2c_hook = NULL;
 uint16_t            thejas32_host_gpio_dir[2];
 uint16_t            thejas32_host_gpio_data[2][16];
 uint32_t            thejas32_host_fence_count;
@@ -29,6 +31,8 @@ void thejas32_host_reset_all(void)
     memset(&thejas32_intr_state, 0, sizeof(thejas32_intr_state));
     memset(thejas32_host_uart, 0, sizeof(thejas32_host_uart));
     memset(thejas32_host_timer, 0, sizeof(thejas32_host_timer));
+    memset(thejas32_host_i2c, 0, sizeof(thejas32_host_i2c));
+    thejas32_host_i2c_hook = NULL;
     memset(thejas32_host_spi, 0, sizeof(thejas32_host_spi));
     memset(thejas32_host_gpio_dir, 0, sizeof(thejas32_host_gpio_dir));
     memset(thejas32_host_gpio_data, 0, sizeof(thejas32_host_gpio_data));
@@ -68,5 +72,17 @@ void thejas32_host_mcycle_read(uint32_t *hi_out, uint32_t *lo_out)
     }
     if (lo_out) {
         *lo_out = thejas32_host_mcycle_lo;
+    }
+}
+
+void thejas32_host_set_i2c_hook(thejas32_i2c_mmio_hook_t hook)
+{
+    thejas32_host_i2c_hook = hook;
+}
+
+void thejas32_host_invoke_i2c_hook(uint8_t busIdx, uint8_t regOffset, uint8_t value, bool isWrite)
+{
+    if (thejas32_host_i2c_hook) {
+        thejas32_host_i2c_hook(busIdx, regOffset, value, isWrite);
     }
 }

@@ -112,7 +112,9 @@ MCU_COMMON_SRC := \
     ARIES/stub_drivers.c \
     drivers/serial_pinconfig.c \
     drivers/bus_spi_config.c \
-    ARIES/bus_spi_aries.c
+    ARIES/bus_spi_aries.c \
+    ARIES/bus_i2c_aries.c \
+    ARIES/adc_aries.c
 
 ifeq ($(ARIES_PROBE_DEBUG),1)
 MCU_COMMON_SRC += ARIES/aries_probe.c
@@ -189,7 +191,6 @@ MCU_EXCLUDES += \
     drivers/barometer/barometer_2smpb_02b.c \
     drivers/barometer/barometer_bmp085.c \
     drivers/barometer/barometer_bmp280.c \
-    drivers/barometer/barometer_bmp388.c \
     drivers/barometer/barometer_bmp5xx.c \
     drivers/barometer/barometer_dps310.c \
     drivers/barometer/barometer_lps22df.c \
@@ -204,7 +205,6 @@ MCU_EXCLUDES += \
     drivers/compass/compass_hmc5883l.c \
     drivers/compass/compass_ist8310.c \
     drivers/compass/compass_lis2mdl.c \
-    drivers/compass/compass_lis3mdl.c \
     drivers/compass/compass_mmc560x.c \
     drivers/compass/compass_mpu925x_ak8963.c \
     drivers/compass/compass_qmc5883.c \

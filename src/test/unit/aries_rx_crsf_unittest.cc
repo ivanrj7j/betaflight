@@ -1382,15 +1382,16 @@ TEST_F(AriesRxCrsfTest, Test_UART1_CRSF_420kBaud_Erratum1_ZeroOreUnder20usCritic
 // F5: ADC disabled / DEFAULT_VOLTAGE_METER_NONE safely guards stale VOLTAGE_METER_ADC configs
 TEST_F(AriesRxCrsfTest, Test_BatterySafety_AdcDisabledOrDefaultVoltageMeterNoneGuardsFaultyConversion)
 {
-    // Arrange & Assert 1: Target compiles without USE_ADC and defaults voltage meter to NONE
-    bool hasUseAdc = false;
-#ifdef USE_ADC
-    hasUseAdc = true;
+    // Arrange & Assert 1: Target compiles without internal SAR ADC and uninitialized U9 ADC reads 0 cleanly
+    bool hasInternalAdc = false;
+#ifdef USE_ADC_INTERNAL
+    hasInternalAdc = true;
 #endif
-    EXPECT_FALSE(hasUseAdc) << "THEJAS32 has no internal ADC peripheral!";
+    EXPECT_FALSE(hasInternalAdc) << "THEJAS32 has no internal ADC peripheral!";
 
     pgResetAll();
-    EXPECT_EQ(batteryConfig()->voltageMeterSource, VOLTAGE_METER_NONE);
+    EXPECT_EQ(batteryConfig()->voltageMeterSource, VOLTAGE_METER_ADC);
+    batteryConfigMutable()->voltageMeterSource = VOLTAGE_METER_NONE;
 
     // Act 1: Default batteryInit() with VOLTAGE_METER_NONE holds BATTERY_INIT (never CRITICAL/WARNING)
     batteryConfigMutable()->currentMeterSource = CURRENT_METER_NONE;

@@ -178,12 +178,36 @@
 #undef BATTERY_PROFILE_COUNT
 #define BATTERY_PROFILE_COUNT               1
 #define MAX_MODE_ACTIVATION_CONDITION_COUNT 10
-// shortcut: USE_ADC disabled until external I2C2 U9 driver is implemented (prevents 0V lockout)
-#undef USE_ADC
-#undef USE_ADC_INTERNAL
+// Phase 6: Non-blocking I2C (_REG8 I2C0/I2C2), ADS1015 U9 @ 0x48 Battery V/I, and provisional Baro/Mag
+// NOTE [PENDING CONFIRMATION]: BMP388, LIS3MDL, and PDB divider scaling (110/400) are provisional until hardware lock.
+#define USE_I2C
+#define USE_I2C_DEVICE_0
+#define USE_I2C_DEVICE_2
+#define I2C_DEVICE              I2CDEV_0
+#define I2C0_SCL_PIN            PB6     // Dedicated SoC Pin 33 -> J10_12
+#define I2C0_SDA_PIN            PB7     // Dedicated SoC Pin 34 -> J10_10
+#define I2C0_CLOCKSPEED         400     // Fast-mode 400 kHz max for LIS3MDL/BMP388 safety
+#define I2C2_SCL_PIN            PB10    // Dedicated SoC Pin 32 -> Onboard U9_10 (ADS1015)
+#define I2C2_SDA_PIN            PB11    // Dedicated SoC Pin 31 -> Onboard U9_9  (ADS1015)
+#define I2C2_CLOCKSPEED         400
 
-#undef USE_MAG
-#undef USE_BARO
+#define USE_ADC
+#undef USE_ADC_INTERNAL
+#define ADC_VBAT_PIN            PB10    // Virtual Port B (routes via ADS1015 AIN0 on I2C2)
+#define ADC_CURR_PIN            PB11    // Virtual Port B (routes via ADS1015 AIN1 on I2C2)
+#define DEFAULT_VOLTAGE_METER_SOURCE VOLTAGE_METER_ADC
+#define DEFAULT_CURRENT_METER_SOURCE CURRENT_METER_ADC
+#define DEFAULT_VOLTAGE_METER_SCALE  110
+#define DEFAULT_CURRENT_METER_SCALE  400
+
+#define USE_BARO
+#define USE_BARO_BMP388
+#define BARO_I2C_INSTANCE       I2CDEV_0
+
+#define USE_MAG
+#define USE_MAG_SINGLE_DRIVER
+#define USE_MAG_LIS3MDL
+#define MAG_I2C_INSTANCE        I2CDEV_0
 
 // Core flight features
 #define TARGET_PREINIT
@@ -238,6 +262,8 @@
  *   - PB0/PB1: UART0 TX/RX (Dedicated SoC Pins 108/107 -> CP2102N USB Bridge)
  *   - PB2/PB3: UART1 TX/RX (Dedicated SoC Pins 45/50 -> Header J2_13/J2_15, CRSF)
  *   - PB4/PB5: UART2 TX/RX (Dedicated SoC Pins 106/105 -> Header J5_2/J5_1)
+ *   - PB6/PB7: I2C0 SCL/SDA (Dedicated SoC Pins 33/34 -> Header J10_12/J10_10, Baro/Mag)
+ *   - PB10/PB11: I2C2 SCL/SDA (Dedicated SoC Pins 32/31 -> Onboard U9 ADS1015 @ 0x48)
  * -----------------------------------------------------------------------------
  */
 

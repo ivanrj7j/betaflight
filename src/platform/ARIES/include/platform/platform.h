@@ -247,6 +247,7 @@ __attribute__((always_inline)) static inline void __enable_irq(void)
 #define SPIDEV_COUNT                1
 #define MAX_SPI_PIN_SEL             3
 #define I2CDEV_COUNT                3
+#define I2C_TRAIT_STATE             1
 #ifndef GYRO_COUNT
 #define GYRO_COUNT                  1
 #endif

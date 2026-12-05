@@ -39,7 +39,6 @@ MCU_EXCLUDES += \
     drivers/accgyro/accgyro_mpu6500.c \
     drivers/accgyro/accgyro_spi_bmi270.c \
     drivers/accgyro/accgyro_spi_mpu6500.c \
-    drivers/bus_i2c_busdev.c \
     drivers/bus_i2c_soft.c \
     drivers/bus_i2c_utils.c \
     drivers/bus_octospi.c \
@@ -120,8 +119,6 @@ MCU_EXCLUDES += \
     rx/sumh.c \
     rx/xbus.c \
     sensors/adcinternal.c \
-    sensors/barometer.c \
-    sensors/compass.c \
     sensors/esc_sensor.c \
     sensors/opticalflow.c \
     sensors/pitot.c \

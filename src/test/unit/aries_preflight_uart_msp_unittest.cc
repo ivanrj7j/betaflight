@@ -614,12 +614,12 @@ TEST_F(AriesPreflightUartMspTest, Preflight_18_NoinitSectionIsolation_StartupZer
 }
 
 // =============================================================================
-// TEST 19: #undef USE_ADC Guard & adcGetValue Returns Zero Safely Without Panic
+// TEST 19: External U9 ADS1015 Guard & adcGetValue Returns Zero Safely When Idle
 // =============================================================================
 TEST_F(AriesPreflightUartMspTest, Preflight_19_NoAdcGuard_Uart0AndBatterySafeUnderVoltageMeterAdcConfig)
 {
-#ifdef USE_ADC
-    FAIL() << "USE_ADC must stay undefined until physical U9/0x10001000 hardware confirmation!";
+#ifdef USE_ADC_INTERNAL
+    FAIL() << "USE_ADC_INTERNAL must stay undefined on THEJAS32 (external U9 ADS1015 on I2C2)!";
 #endif
     EXPECT_EQ(adcGetValue(ADC_BATTERY), 0U);
     EXPECT_EQ(adcGetValue(ADC_CURRENT), 0U);

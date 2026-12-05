@@ -78,6 +78,8 @@ extern "C" {
     #include "rx/rx.h"
     #include "scheduler/scheduler.h"
     #include "sensors/acceleration.h"
+    #include "sensors/barometer.h"
+    #include "sensors/compass.h"
     #include "sensors/battery.h"
     #include "sensors/boardalignment.h"
     #include "sensors/current.h"
@@ -171,6 +173,13 @@ extern "C" {
     PG_REGISTER(currentSensorADCConfig_t, currentSensorADCConfig, PG_CURRENT_SENSOR_ADC_CONFIG, 0);
     PG_REGISTER_ARRAY(voltageSensorADCConfig_t, MAX_VOLTAGE_SENSOR_ADC, voltageSensorADCConfig, PG_VOLTAGE_SENSOR_ADC_CONFIG, 0);
     PG_REGISTER_ARRAY(batteryProfile_t, BATTERY_PROFILE_COUNT, batteryProfiles, PG_BATTERY_PROFILES, 1);
+    PG_REGISTER(barometerConfig_t, barometerConfig, PG_BAROMETER_CONFIG, 1);
+    PG_REGISTER(compassConfig_t, compassConfig, PG_COMPASS_CONFIG, 4);
+    mag_t mag;
+    void compassStartCalibration(void) {}
+    int16_t getEstimatedVario(void) { return 0; }
+    uint16_t i2cGetErrorCounter(void) { return 0; }
+    uint8_t i2cGetRegisteredDeviceCount(void) { return 0; }
 
     void setRebootRequired(void) {}
     void motorShutdown(void) {}

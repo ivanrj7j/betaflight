@@ -194,6 +194,10 @@ void delayMicroseconds(uint32_t us)
 {
     timeUs_t start = micros();
     while ((timeUs_t)(micros() - start) < us) {
+#ifdef UNIT_TEST
+        extern void thejas32_host_mcycle_advance(uint64_t delta);
+        thejas32_host_mcycle_advance(100ULL);
+#endif
         __NOP();
     }
 }
@@ -203,6 +207,10 @@ void delay(uint32_t ms)
     // Finding 5: Measure elapsed monotonic time via millis() to eliminate accumulated loop drift
     timeMs_t start = millis();
     while ((timeMs_t)(millis() - start) < ms) {
+#ifdef UNIT_TEST
+        extern void thejas32_host_mcycle_advance(uint64_t delta);
+        thejas32_host_mcycle_advance(100000ULL);
+#endif
         __NOP();
     }
 }

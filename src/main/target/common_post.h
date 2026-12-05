@@ -196,7 +196,7 @@
 #error At least one USE_GYRO device definition required
 #endif
 
-#if defined(USE_MAG) && !defined(USE_VIRTUAL_MAG)
+#if defined(USE_MAG) && !defined(USE_VIRTUAL_MAG) && !defined(USE_MAG_SINGLE_DRIVER)
 
 #ifndef USE_MAG_DATA_READY_SIGNAL
 #define USE_MAG_DATA_READY_SIGNAL

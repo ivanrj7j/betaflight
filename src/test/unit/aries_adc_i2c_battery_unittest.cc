@@ -139,16 +139,17 @@ TEST_F(AriesAdcI2cBatteryTest, Test_I2c2BaseAddressCollisionGuard_VegaI2cReg2Col
 }
 
 // =============================================================================
-// TEST 02: #undef USE_ADC Guard & Safe Zero Return Without Unconfirmed 0x10001000 Read
+// TEST 02: Phase 6 External U9 ADS1015 Guard & Safe Zero Return When Uninitialized
 // =============================================================================
 TEST_F(AriesAdcI2cBatteryTest, Test_NoAdcGuard_AdcGetValueReturnsZeroWithoutHardwareGuessing)
 {
-#ifdef USE_ADC
-    FAIL() << "USE_ADC must stay undefined while U9/ADS1015 vs 0x10001000 ADC is PENDING TEAM CONFIRMATION!";
+#ifdef USE_ADC_INTERNAL
+    FAIL() << "USE_ADC_INTERNAL must stay undefined; THEJAS32 has no internal SAR ADC!";
 #endif
     static char tgtBuf[32768];
     ASSERT_TRUE(adc_read_repo_file("src/platform/ARIES/target/ARIESV3/target.h", tgtBuf, sizeof(tgtBuf)));
-    EXPECT_NE(strstr(tgtBuf, "#undef USE_ADC"), nullptr);
+    EXPECT_NE(strstr(tgtBuf, "#define USE_ADC"), nullptr);
+    EXPECT_NE(strstr(tgtBuf, "#undef USE_ADC_INTERNAL"), nullptr);
 
     voltageMeter_t meter;
     voltageMeterReset(&meter);
@@ -235,11 +236,8 @@ TEST_F(AriesAdcI2cBatteryTest, Test_BatteryProfileSwitch_ClampsInvalidProfileInd
 // =============================================================================
 TEST_F(AriesAdcI2cBatteryTest, Test_BspThejas32_I2c012BaseAddressesAndReg8StructMatchVegaBsp)
 {
-#ifdef USE_I2C
-    FAIL() << "USE_I2C must remain disabled pending U9 chip & pull-up confirmation!";
-#endif
-#ifdef USE_ADC
-    FAIL() << "USE_ADC must remain disabled pending U9 chip confirmation!";
+#if !defined(USE_I2C) || !defined(USE_ADC) || defined(USE_ADC_INTERNAL)
+    FAIL() << "Phase 6 enables USE_I2C and external U9 ADS1015 USE_ADC over 0x10001000 while keeping USE_ADC_INTERNAL disabled!";
 #endif
     static char bspBuf[32768];
     static char platBuf[32768];

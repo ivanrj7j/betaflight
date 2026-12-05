@@ -97,10 +97,10 @@ graph TD
         UI data_reg;    // 32-bit conversion
     } ADCReg_type;
     ```
-* **The Gap [PENDING SILICON READBACK]:**
-  - [`lib/vega-bsp/cores/arduino/wiring_analog.cpp#L162-L231`](../lib/vega-bsp/cores/arduino/wiring_analog.cpp#L162-L231) and [`wiring_analog.h#L24-L47`](../lib/vega-bsp/cores/arduino/wiring_analog.h#L24-L47) identify ARIES v3's `U9` I2C ADC as **`ADS1015`** (**7-bit address `0x48`**, 12-bit, `3300 SPS`, `PGA_4_096V`, 4 single-ended channels on `I2C2 = 0x10001000` `_REG8`).
-  - Hardware `I2C2` `0x48` ACK on physical silicon, PDB analog voltage/current divider scaling (`<= 3.3V` max at `J10_2`/`J10_4`), and external pull-up status remain `[PENDING TEAM CONFIRMATION]` (do not probe `0x10001000` as 32-bit `ADCReg_type` on silicon, and replace blocking `Wire8.cpp` `while` loops with a non-blocking async driver).
-  - Currently, `target.h` defines `#undef USE_ADC` to avoid `stub_drivers.c` returning `0V`, which permanently locks arming under `ARMING_DISABLED_BATTERY`.
+* **Phase 6 Silicon Update & Remaining Gap [PROVISIONAL — PENDING HARDWARE LOCK]:**
+  - [`lib/vega-bsp/cores/arduino/wiring_analog.cpp#L162-L231`](../lib/vega-bsp/cores/arduino/wiring_analog.cpp#L162-L231), [`wiring_analog.h#L24-L47`](../lib/vega-bsp/cores/arduino/wiring_analog.h#L24-L47), and [`datasheets/ads1015.pdf`](datasheets/ads1015.pdf) identify ARIES v3's `U9` I2C ADC as **`ADS1015`** (**7-bit address `0x48`**, 12-bit, `3300 SPS`, `PGA ±4.096 V` = `2 mV/LSB`, `0xC3C3` config on `I2C2 = 0x10001000` `_REG8`).
+  - **Verified on Silicon (`2026-12-05`, [`phase6.log`](../tempfiles/phase6.log)):** Non-blocking [`bus_i2c_aries.c`](../src/platform/ARIES/bus_i2c_aries.c) + [`adc_aries.c`](../src/platform/ARIES/adc_aries.c) ran for `240 s` with **`i2c2Err=0`** and live `MSP_ANALOG` readings (`0x023A..0x023D`), while bare-board `I2C0` stayed NACK-safe (`i2c0Err=2` at boot only).
+  - **Still `[PROVISIONAL — PENDING TEAM CONFIRMATION]`:** PDB analog voltage/current divider scaling (`ADC_VOLTAGE_SCALE_DEFAULT = 110`, `ADC_CURRENT_SCALE_DEFAULT = 400` in [`target.h`](../src/platform/ARIES/target/ARIESV3/target.h)) and external `BMP388` / `LIS3MDL` sensor selection on `I2C0` until final hardware lock.
 * **Guardrail Rule for Agents:**
   > **DO NOT** enable `#define USE_ADC` until either:
   > 1. Register reads on `0x10001000` are validated on physical hardware, or
@@ -285,6 +285,13 @@ The following architectural guardrails and silicon quirks were confirmed through
   3. **Production Default Isolation:** `ARIES_PROBE_DEBUG ?= 0` + `ifeq ($(ARIES_PROBE_DEBUG),1)` in [`ARIES.mk`](../src/platform/ARIES/mk/ARIES.mk) keeps default builds identical to `rebuild-after` (`195,108 B`, `test_10` clean), while `ARIES_PROBE_DEBUG=1 ARIES_DEV_LOGGING=1` activates UART/MSP/CLI/Trap/Timer2 telemetry (`205,908 B`).
   4. **Historical Rollback Pointer:** Unpruned full `3,539`-line restore (including `bootstrap_diag.c` and retired CSR lab) remains preserved at commit `edbaa843b`; pruned clean runtime probe sits at `8acd7d4bd`..HEAD.
 * **Guardrail Rule:** Keep `ARIES_PROBE_DEBUG ?= 0` and `ARIES_DEV_LOGGING ?= 0` by default in `ARIES.mk`, never overwrite `_sstack` with non-`0xA5` sentinels, and never reintroduce `labRunTimer1Case` `csrc mstatus` tests or `lastUs`/`lastMs` ISR races into `system.c`.
+
+### Erratum 23: Phase 6 Provisional Sensor/PDB Flags, Configurator `2027.6.0` UI Observations & Thin-Probe TX Ring Overlap (`phase6.log`) — **FLAGGED (`2026-12-05`)**
+* **Observed in [`opt_phase_06_i2c_sensors_and_ads1015.md`](../logs/dev/opt_phase_06_i2c_sensors_and_ads1015.md) & [`phase6.log`](../tempfiles/phase6.log):**
+  1. **Provisional Hardware (`[PENDING TEAM CONFIRMATION]`):** `USE_BARO_BMP388`, `USE_MAG_LIS3MDL`, and PDB voltage/current divider scales (`110` / `400` in [`ARIESV3/target.h`](../src/platform/ARIES/target/ARIESV3/target.h)) are provisional until external baro/compass/PDB hardware is finalized.
+  2. **Missing "Pilot Name" Field in Configurator `2027.6.0` Configuration Tab ([`phase6.log#L32638`](../tempfiles/phase6.log#L32638)):** User observed the Pilot Name input field missing in Configurator `2027.6.0`. Wire logs show FC answered `MSP2_GET_TEXT` (`12294`) `textType=1` (`PILOT_NAME`) cleanly ([`phase6.log#L314-L319`](../tempfiles/phase6.log#L314-L319)) while `textType=5` (`BUILDKEY`) returned `!` ([`#L304-L307`](../tempfiles/phase6.log#L304-L307)), and [`ARIESV3/target.h`](../src/platform/ARIES/target/ARIESV3/target.h#L167) defines `#undef USE_CRAFTNAME_MSGS` & `#undef USE_OSD`. Flagged for tracking (not a silicon fault).
+  3. **Frequency Tab Static Note ([`phase6.log#L32638`](../tempfiles/phase6.log#L32638)):** Configurator displayed `"Note: Make sure your FC is able to operate at these speeds! Check CPU and cycletime stability Changing this may require PID re-tuning- TIP: Disable Accelerometer and other sensors to gain more performance"` — newly observed by user; `MSP_STATUS` / `MSP_STATUS_EX` showed normal `9–10%` CPU load and `DEFAULT_PID_PROCESS_DENOM 8` keeps ARIES clamped at `1.0 kHz`.
+  4. **Thin-Probe `uartIdle` vs Software TX Ring (`ARIES_PROBE_DEBUG=1` Only):** [`aries_probe.c#L144`](../src/platform/ARIES/aries_probe.c#L144) checks `UART_LSR & 0x60U` without checking software TX ring emptiness, causing `29x` `[BAD CRC MSP1]` / `39x` `[STRAY 0x02]` during 5 s `[HBHEX]` bursts (`MSP_BOXNAMES` / `MSP_STATUS_EX`), while `BENCH` CLI `\x02get esc_sensor_uart` latched `maxLoopUs=49115`. Absent in clean release builds (`ARIES_PROBE_DEBUG=0`).
 
 ---
 

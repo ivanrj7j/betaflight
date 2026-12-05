@@ -165,17 +165,24 @@ typedef struct {
 extern thejas32_intr_ctrl_t thejas32_host_intr_ctrl;
 extern thejas32_uart_reg_t  thejas32_host_uart[3];
 extern thejas32_timer_reg_t thejas32_host_timer[3];
+extern thejas32_i2c_t       thejas32_host_i2c[3];
 extern thejas32_spi_reg_t   thejas32_host_spi[4];
 extern uint16_t            thejas32_host_gpio_dir[2];
 extern uint16_t            thejas32_host_gpio_data[2][16];
 extern uint32_t            thejas32_host_fence_count;
 
+typedef void (*thejas32_i2c_mmio_hook_t)(uint8_t busIdx, uint8_t regOffset, uint8_t value, bool isWrite);
+void thejas32_host_set_i2c_hook(thejas32_i2c_mmio_hook_t hook);
+void thejas32_host_invoke_i2c_hook(uint8_t busIdx, uint8_t regOffset, uint8_t value, bool isWrite);
+
 #undef THEJAS32_INTR_CTRL
 #undef THEJAS32_UART
 #undef THEJAS32_TIMER
+#undef THEJAS32_I2C
 #define THEJAS32_INTR_CTRL (thejas32_host_intr_ctrl)
 #define THEJAS32_UART(n)   (thejas32_host_uart[(n)])
 #define THEJAS32_TIMER(n)  (thejas32_host_timer[(n)])
+#define THEJAS32_I2C(n)    (thejas32_host_i2c[(n)])
 #define THEJAS32_SPI(n)    (thejas32_host_spi[(n)])
 
 #define THEJAS32_MEMORY_FENCE() do { thejas32_host_fence_count++; __atomic_thread_fence(__ATOMIC_SEQ_CST); } while (0)
@@ -254,6 +261,27 @@ __attribute__((always_inline)) static inline uint8_t thejas32_uart_read_rx(uint8
     THEJAS32_UART(ch).UART_LSR &= ~0x01UL;
 #endif
     return dr;
+}
+
+__attribute__((always_inline)) static inline void thejas32_i2c_write_reg(uint8_t ch, uint8_t offset, volatile uint8_t *reg, uint8_t val)
+{
+    *reg = val;
+    THEJAS32_MEMORY_FENCE();
+#ifdef UNIT_TEST
+    thejas32_host_invoke_i2c_hook(ch, offset, val, true);
+#else
+    (void)ch;
+    (void)offset;
+#endif
+}
+
+__attribute__((always_inline)) static inline uint8_t thejas32_i2c_read_rxff(uint8_t ch)
+{
+    uint8_t val = THEJAS32_I2C(ch).RxFF;
+#ifdef UNIT_TEST
+    thejas32_host_invoke_i2c_hook(ch, 0x05U, val, false);
+#endif
+    return val;
 }
 
 #ifdef __cplusplus

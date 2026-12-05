@@ -25,6 +25,9 @@
 #include "drivers/serial.h"
 #include "drivers/persistent.h"
 #include "sensors/esc_sensor.h"
+#include "sensors/barometer.h"
+#include "sensors/sensors.h"
+#include "fc/runtime_config.h"
 
 /*
  * =============================================================================
@@ -313,12 +316,14 @@ escSensorData_t *getEscSensorData(uint8_t motorNumber)
 // ----------------------------------------------------------------------------
 // ADC Voltage Stub (Safe only while USE_ADC is #undef'd -> VOLTAGE_METER_NONE)
 // ----------------------------------------------------------------------------
-// shortcut: adcGetValue returns 0 while USE_ADC is #undef'd in target.h; implement U9 I2C2 / 0x10001000 before enabling USE_ADC
+#ifndef USE_ADC
+// shortcut: adcGetValue returns 0 while USE_ADC is #undef'd in target.h; active U9 ADS1015 driver lives in adc_aries.c
 uint16_t adcGetValue(adcSource_e source)
 {
     UNUSED(source);
     return 0;
 }
+#endif
 
 void expressLrsTimerEnableIRQs(const struct timerHardware_s *timer)
 {
@@ -326,10 +331,20 @@ void expressLrsTimerEnableIRQs(const struct timerHardware_s *timer)
 }
 
 #if !defined(UNIT_TEST) && !defined(USE_POSITION_HOLD) && !defined(USE_ALTITUDE_HOLD)
-// shortcut: minimal nav/altitude stubs while GPS, baro, position hold, and alt hold remain disabled on ARIESV3
+// shortcut: minimal nav/altitude stubs while GPS and Kalman position_estimator.c remain deferred until Phase 8
 void positionInit(void) {}
-int32_t getEstimatedAltitudeCm(void) { return 0; }
+void positionUpdate(void) {}
+int32_t getEstimatedAltitudeCm(void)
+{
+#ifdef USE_BARO
+    return sensors(SENSOR_BARO) ? (int32_t)baro.altitude : 0;
+#else
+    return 0;
+#endif
+}
+int16_t getEstimatedVario(void) { return 0; }
 void autopilotInit(void) {}
+void updateHeadingHold(timeUs_t currentTimeUs) { UNUSED(currentTimeUs); }
 bool isBelowLandingAltitude(void) { return false; }
 bool autopilotYawControlActive(void) { return false; }
 float autopilotGetYawRate(void) { return 0.0f; }

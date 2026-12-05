@@ -87,6 +87,8 @@ extern "C" {
     #include "rx/rx_bind.h"
     #include "scheduler/scheduler.h"
     #include "sensors/acceleration.h"
+    #include "sensors/barometer.h"
+    #include "sensors/compass.h"
     #include "sensors/battery.h"
     #include "sensors/boardalignment.h"
     #include "sensors/current.h"
@@ -178,6 +180,13 @@ extern "C" {
     PG_REGISTER(gyroConfig_t, gyroConfig, PG_GYRO_CONFIG, 0);
     PG_REGISTER(batteryConfig_t, batteryConfig, PG_BATTERY_CONFIG, 0);
     PG_REGISTER(beeperConfig_t, beeperConfig, PG_BEEPER_CONFIG, 0);
+    PG_REGISTER(barometerConfig_t, barometerConfig, PG_BAROMETER_CONFIG, 1);
+    PG_REGISTER(compassConfig_t, compassConfig, PG_COMPASS_CONFIG, 4);
+    mag_t mag;
+    void compassStartCalibration(void) {}
+    int16_t getEstimatedVario(void) { return 0; }
+    uint16_t i2cGetErrorCounter(void) { return 0; }
+    uint8_t i2cGetRegisteredDeviceCount(void) { return 0; }
     PG_REGISTER_ARRAY(controlRateConfig_t, CONTROL_RATE_PROFILE_COUNT, controlRateProfiles, PG_CONTROL_RATE_PROFILES, 0);
     PG_REGISTER_ARRAY(pidProfile_t, PID_PROFILE_COUNT, pidProfiles, PG_PID_PROFILE, 0);
     PG_REGISTER(pidConfig_t, pidConfig, PG_PID_CONFIG, 4);
