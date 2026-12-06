@@ -23,6 +23,7 @@ extern "C" {
 #include "../main/platform.h"
 #include "build/debug.h"
 #include "drivers/io.h"
+#include "drivers/serial_uart.h"
 #include "drivers/time.h"
 #include "platform/ARIES/include/platform/aries_probe.h"
 #include "platform/ARIES/include/platform/bsp_thejas32.h"
@@ -282,6 +283,38 @@ TEST_F(AriesThinProbeTest, Test_05_HbHexEmission_IdleGuardedEvery5s_And_DetectsC
     ariesProbeTickMain(10601000U);
     EXPECT_EQ(debug[7], 0);
     EXPECT_NE(tp_uart_log().find(",0]\r\n"), std::string::npos);
+}
+
+TEST_F(AriesThinProbeTest, Phase7_HeartbeatDue_DefersUntilUart0SoftwareRingDrains)
+{
+    // Arrange the gap reproduced in phase7.log. The UART has shifted out its
+    // last byte, but the software ring still holds the suffix of an MSP reply.
+    serialPinConfig_t pins{};
+    pins.ioTagTx[0] = DEFIO_TAG_E__PA30;
+    pins.ioTagRx[0] = DEFIO_TAG_E__PA31;
+    uartPinConfigure(&pins);
+    serialPort_t *port = uartOpen(SERIAL_PORT_UART0, nullptr, nullptr, 115200, MODE_RXTX, SERIAL_NOT_INVERTED);
+    ASSERT_NE(port, nullptr);
+    ariesProbeInit();
+    THEJAS32_UART(0).UART_LSR = 0x00;
+    for (uint8_t byte : {0x59, 0x74, 0x41, 0x52, 0x4d}) {
+        port->vTable->serialWrite(port, byte);
+    }
+    ASSERT_FALSE(port->vTable->isSerialTransmitBufferEmpty(port));
+    THEJAS32_UART(0).UART_LSR = 0x60;
+    thejas32_host_mcycle_set(550000000ULL);
+
+    // Act and assert. Early UART text between MSP bytes invalidates the frame.
+    ariesProbeTickMain(5500000U);
+    EXPECT_TRUE(tp_uart_log().empty());
+    EXPECT_FALSE(port->vTable->isSerialTransmitBufferEmpty(port));
+
+    tp_uart_clear();
+    uartPollTx();
+    ASSERT_TRUE(port->vTable->isSerialTransmitBufferEmpty(port));
+    thejas32_host_mcycle_set(550100000ULL);
+    ariesProbeTickMain(5501000U);
+    EXPECT_NE(tp_uart_log().find("[HBHEX 5501,"), std::string::npos);
 }
 
 // =============================================================================

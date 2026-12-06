@@ -63,6 +63,7 @@ extern "C" {
     #include "msp/msp_box.h"
     #include "msp/msp_build_info.h"
     #include "msp/msp_protocol.h"
+    #include "msp/msp_protocol_v2_betaflight.h"
     #include "msp/msp_protocol_v2_common.h"
     #include "msp/msp_serial.h"
     #include "pg/gyrodev.h"
@@ -309,6 +310,18 @@ static std::vector<uint8_t> buildMspV1(uint8_t cmd, const std::vector<uint8_t> &
     return f;
 }
 
+static std::vector<uint8_t> buildMspV2(char direction, uint16_t cmd, const std::vector<uint8_t> &payload)
+{
+    std::vector<uint8_t> frame{
+        '$', 'X', static_cast<uint8_t>(direction), 0,
+        static_cast<uint8_t>(cmd), static_cast<uint8_t>(cmd >> 8),
+        static_cast<uint8_t>(payload.size()), static_cast<uint8_t>(payload.size() >> 8),
+    };
+    frame.insert(frame.end(), payload.begin(), payload.end());
+    frame.push_back(crc8_dvb_s2_update(0, frame.data() + 3, frame.size() - 3));
+    return frame;
+}
+
 class AriesMspCliFullProtocolTest : public ::testing::Test {
 protected:
     void SetUp() override {
@@ -403,6 +416,42 @@ TEST_F(AriesMspCliFullProtocolTest, Test_RealMspC_EepromWriteRefusedWhileArmed_A
     EXPECT_EQ(s_eepromWrites, 1U);
     ASSERT_GE(txDisarmed.size(), 6U);
     EXPECT_EQ(txDisarmed[2], '>');
+}
+
+TEST_F(AriesMspCliFullProtocolTest, Phase7_FeatureConfigRetry_EmitsExactAckWithoutInvokingSave)
+{
+    // Replay the Phase 7 capture through the real UART0 and MSP parser.
+    const std::vector<uint8_t> request{0x24, 0x4d, 0x3c, 0x04, 0x25, 0x08, 0x00, 0x40, 0x10, 0x79};
+    const std::vector<uint8_t> ack{0x24, 0x4d, 0x3e, 0x00, 0x25, 0x25};
+
+    for (unsigned attempt = 0; attempt < 3; ++attempt) {
+        SCOPED_TRACE(attempt);
+        std::vector<uint8_t> reply;
+        pushRxAndPumpUart0(request, reply);
+        EXPECT_EQ(reply, ack);
+        EXPECT_EQ(s_eepromWrites, 0U);
+    }
+}
+
+TEST_F(AriesMspCliFullProtocolTest, Phase7_ExplicitPilotNameWrite_ReadsBackAndCallsSaveHandler)
+{
+    // Counterfactual to the capture. Feed the requests that would be needed to
+    // change and save the name after advancing beyond MSP_SET_FEATURE_CONFIG.
+    const std::vector<uint8_t> payload{MSP2TEXT_PILOT_NAME, 4, 'T', 'e', 's', 't'};
+    std::vector<uint8_t> reply;
+    pushRxAndPumpUart0(buildMspV2('<', MSP2_SET_TEXT, payload), reply);
+    ASSERT_EQ(reply, buildMspV2('>', MSP2_SET_TEXT, {}));
+    EXPECT_EQ(s_eepromWrites, 0U);
+
+    reply.clear();
+    pushRxAndPumpUart0(buildMspV1(MSP_EEPROM_WRITE), reply);
+    const std::vector<uint8_t> saveAck{'$', 'M', '>', 0, MSP_EEPROM_WRITE, MSP_EEPROM_WRITE};
+    EXPECT_EQ(reply, saveAck);
+    EXPECT_EQ(s_eepromWrites, 1U);
+
+    reply.clear();
+    pushRxAndPumpUart0(buildMspV2('<', MSP2_GET_TEXT, {MSP2TEXT_PILOT_NAME}), reply);
+    EXPECT_EQ(reply, buildMspV2('>', MSP2_GET_TEXT, payload));
 }
 
 // =============================================================================

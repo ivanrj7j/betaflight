@@ -242,6 +242,21 @@ aries_pwm_motor_unittest_DEFINES := \
 aries_pwm_motor_unittest_INCLUDE_DIRS := \
 		$(ARIES_UNIT_INCLUDE_DIRS)
 
+aries_phase7_nav_pvt_unittest_SRC := \
+		$(USER_DIR)/io/gps.c \
+		$(USER_DIR)/common/gps_conversion.c \
+		$(USER_DIR)/common/maths.c \
+		$(USER_DIR)/fc/runtime_config.c \
+		$(USER_DIR)/pg/pg.c \
+		$(USER_DIR)/pg/gps.c
+
+aries_phase7_nav_pvt_unittest_DEFINES := USE_GPS_UBLOX=
+aries_phase7_nav_pvt_unittest_C_FLAGS := -ffunction-sections -fdata-sections
+aries_phase7_nav_pvt_unittest_LDFLAGS := -Wl,--gc-sections
+
+aries_phase7_ppm_unittest_SRC := $(USER_DIR)/drivers/rx/rx_pwm.c
+aries_phase7_ppm_unittest_DEFINES := USE_RX_PPM= USE_TIMER_AF=
+
 aries_spi_hw_unittest_SRC := \
 		$(ARIES_UNIT_COMMON_SRC) \
 		$(ARIES_DIR)/stub_drivers.c \
@@ -659,7 +674,10 @@ aries_thin_probe_unittest_SRC := \
 		$(ARIES_DIR)/system.c \
 		$(ARIES_DIR)/stub_drivers.c \
 		$(ARIES_DIR)/aries_probe.c \
+		$(ARIES_DIR)/serial_uart_aries.c \
 		$(USER_DIR)/drivers/io.c \
+		$(USER_DIR)/drivers/serial_uart.c \
+		$(USER_DIR)/io/serial_resource.c \
 		$(USER_DIR)/build/debug.c
 
 aries_thin_probe_unittest_DEFINES := \

@@ -1095,6 +1095,50 @@ TEST_F(AriesPwmMotorTest, Test_PwmRateGate_HonorsCustomRateAndOneShotPeriodWitho
     // and fast OneShot125 loops without artificially throttling high-rate protocols.
 }
 
+TEST_F(AriesPwmMotorTest, Phase7_ConfiguredPwmRate_GatesRepeatedFramesAtExactPeriod)
+{
+    // Exercise both candidate rates as explicit inputs pending the ESC bench decision.
+    const struct {
+        uint16_t rateHz;
+        uint32_t periodUs;
+    } candidates[] = {{50, 20000}, {400, 2500}};
+
+    for (const auto &candidate : candidates) {
+        SCOPED_TRACE(candidate.rateHz);
+        motorDevice_t dev = initRealAriesPwm(candidate.rateHz, PWM_TYPE_PWM);
+        const uint32_t initialStartUs = 500U;
+        thejas32_host_mcycle_set(initialStartUs * 100ULL);
+        armMidPulseAllFourMotors(&dev, 1100U, 1100U, 1100U, 1100U);
+        EXPECT_EQ(THEJAS32_TIMER(1).LoadCount, 110000U);
+
+        for (uint32_t frame = 1; frame <= 3; ++frame) {
+            SCOPED_TRACE(frame);
+            const uint32_t nextStartUs = initialStartUs + frame * candidate.periodUs;
+            // Complete the previous, equal-width frame with one Timer 1 interrupt.
+            thejas32_host_mcycle_set((nextStartUs - candidate.periodUs + (frame == 1 ? 1100U : 1900U)) * 100ULL);
+            THEJAS32_INTR_CTRL.INTR_STATUS = 1UL << THEJAS32_IRQ_TIMER1;
+            handle_trap(0x8000000BUL, 0U, nullptr);
+            THEJAS32_INTR_CTRL.INTR_STATUS = 0U;
+            assertAllMotorsHaltedAndLow();
+            for (uint8_t motor = 0; motor < 4U; ++motor) {
+                dev.vTable->writeInt(motor, 1900U);
+            }
+
+            // A rejected update must keep the pins low and leave the actual frame deadline intact.
+            thejas32_host_mcycle_set((nextStartUs - 1U) * 100ULL);
+            dev.vTable->updateComplete();
+            assertAllMotorsHaltedAndLow();
+
+            thejas32_host_mcycle_set(nextStartUs * 100ULL);
+            dev.vTable->updateComplete();
+            ASSERT_NE(THEJAS32_TIMER(1).Control, 0U);
+            EXPECT_EQ(THEJAS32_TIMER(1).LoadCount, 190000U);
+        }
+        dev.vTable->disable();
+        assertAllMotorsHaltedAndLow();
+    }
+}
+
 // A8 (TDD Step 1 / Hurdle A13): Heavy staggered 4-motor slider sweep + 99/100/101-cycle boundary + concurrent INTR_EN peers
 TEST_F(AriesPwmMotorTest, Test_PWM_Staggered4MotorHeavySweep_ThresholdEdgesAndConcurrentIntrEn)
 {

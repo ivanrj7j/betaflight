@@ -416,9 +416,9 @@ void gpsInit(void)
     gpsData.state_ts = millis();
 #ifdef USE_GPS_UBLOX
     gpsData.ubloxUsingFlightModel = false;
+    gpsData.platformVersion = UBX_VERSION_UNDEF;
 #endif
     gpsData.updateRateHz = 10; // initialise at 10hz
-    gpsData.platformVersion = UBX_VERSION_UNDEF;
 
 #ifdef USE_DASHBOARD
     gpsData.errors = 0;
@@ -2102,15 +2102,37 @@ static const uint16_t gpsMonthDays[2][12] = {
     { 0, 31, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335 }  // Leap year
 };
 
-// Convert Unix seconds and milliseconds to gpsDateTime_t
+// Convert Unix seconds and milliseconds to gpsDateTime_t without 64-bit libgcc div/mod helpers
 void gpsUnixSecondsToDateTime(gpsDateTime_t *dt, int64_t unixSeconds, uint16_t millis)
 {
-    dt->sec = unixSeconds % 60;
-    unixSeconds /= 60;
-    dt->min = unixSeconds % 60;
-    unixSeconds /= 60;
-    dt->hour = unixSeconds % 24;
-    int32_t days = unixSeconds / 24;
+    int32_t days = 0;
+    uint32_t secOfDay = 0;
+
+    if (unixSeconds >= 0) {
+        if ((uint64_t)unixSeconds <= 0xFFFFFFFFULL) {
+            const uint32_t sec32 = (uint32_t)unixSeconds;
+            const uint32_t days32 = sec32 / 86400U;
+            days = (int32_t)days32;
+            secOfDay = sec32 - (days32 * 86400U);
+        } else {
+            uint64_t rem = (uint64_t)unixSeconds;
+            uint32_t days32 = 0U;
+            for (int bit = 31; bit >= 0; bit--) {
+                const uint64_t step = 86400ULL << bit;
+                if (rem >= step) {
+                    rem -= step;
+                    days32 |= (1U << bit);
+                }
+            }
+            days = (int32_t)days32;
+            secOfDay = (uint32_t)rem;
+        }
+    }
+
+    dt->sec = (uint8_t)(secOfDay % 60U);
+    secOfDay /= 60U;
+    dt->min = (uint8_t)(secOfDay % 60U);
+    dt->hour = (uint8_t)(secOfDay / 60U);
 
     // Calculate year and day of year from 1970
     int year = 1970;
@@ -2546,6 +2568,10 @@ static void setRtcDateTimeFromGps(void) {
 }
 #endif
 
+STATIC_ASSERT(sizeof(ubxNavPvt_t) == 92, ubx_nav_pvt_payload_size_mismatch);
+
+#define UBX_NAV_DOP_PAYLOAD_SIZE (offsetof(ubxNavDop_t, edop) + sizeof(uint16_t))
+
 static bool UBLOX_parse_gps(void)
 {
 //    lastUbxRcvMsgClass = ubxRcvMsgClass;
@@ -2557,6 +2583,9 @@ static bool UBLOX_parse_gps(void)
     switch (CLSMSG(ubxRcvMsgClass, ubxRcvMsgID)) {
 
     case CLSMSG(CLASS_NAV, MSG_NAV_PVT):
+        if (ubxRcvMsgPayloadLength != sizeof(ubxNavPvt_t)) {
+            return false;
+        }
 #ifdef USE_DASHBOARD
         *dashboardGpsPacketLogCurrentChar = DASHBOARD_LOG_UBLOX_SOL;
 #endif
@@ -2595,6 +2624,10 @@ static bool UBLOX_parse_gps(void)
 #endif
         break;
     case CLSMSG(CLASS_NAV, MSG_NAV_SAT):
+        if (ubxRcvMsgPayloadLength < offsetof(ubxNavSat_t, svs) ||
+            ubxRcvMsgPayloadLength != offsetof(ubxNavSat_t, svs) + ((size_t)ubxRcvMsgPayload.ubxNavSat.numSvs * sizeof(ubxNavSatSv_t))) {
+            return false;
+        }
 #ifdef USE_DASHBOARD
         *dashboardGpsPacketLogCurrentChar = DASHBOARD_LOG_UBLOX_SVINFO; // The display log only shows SVINFO for both SVINFO and SAT.
 #endif
@@ -2626,15 +2659,26 @@ static bool UBLOX_parse_gps(void)
 #endif
         break;
     case CLSMSG(CLASS_MON, MSG_MON_VER):
+        if (ubxRcvMsgPayloadLength < offsetof(ubxMonVer_t, extension)) {
+            return false;
+        }
 #ifdef USE_DASHBOARD
         *dashboardGpsPacketLogCurrentChar = DASHBOARD_LOG_UBLOX_MONVER;
 #endif
-        gpsData.platformVersion = ubloxParseVersion(strtoul(ubxRcvMsgPayload.ubxMonVer.hwVersion, NULL, 16));
+        {
+            char hwVer[sizeof(ubxRcvMsgPayload.ubxMonVer.hwVersion) + 1];
+            memcpy(hwVer, ubxRcvMsgPayload.ubxMonVer.hwVersion, sizeof(ubxRcvMsgPayload.ubxMonVer.hwVersion));
+            hwVer[sizeof(ubxRcvMsgPayload.ubxMonVer.hwVersion)] = '\0';
+            gpsData.platformVersion = ubloxParseVersion(strtoul(hwVer, NULL, 16));
+        }
         gpsData.ubloxM7orAbove = gpsData.platformVersion >= UBX_VERSION_M7;
         gpsData.ubloxM8orAbove = gpsData.platformVersion >= UBX_VERSION_M8;
         gpsData.ubloxM9orAbove = gpsData.platformVersion >= UBX_VERSION_M9;
         break;
     case CLSMSG(CLASS_NAV, MSG_NAV_POSLLH):
+        if (ubxRcvMsgPayloadLength != sizeof(ubxNavPosllh_t)) {
+            return false;
+        }
 #ifdef USE_DASHBOARD
         *dashboardGpsPacketLogCurrentChar = DASHBOARD_LOG_UBLOX_POSLLH;
 #endif
@@ -2648,6 +2692,9 @@ static bool UBLOX_parse_gps(void)
         ubxHaveNewPosition = true;
         break;
     case CLSMSG(CLASS_NAV, MSG_NAV_STATUS):
+        if (ubxRcvMsgPayloadLength != sizeof(ubxNavStatus_t)) {
+            return false;
+        }
 #ifdef USE_DASHBOARD
         *dashboardGpsPacketLogCurrentChar = DASHBOARD_LOG_UBLOX_STATUS;
 #endif
@@ -2656,6 +2703,9 @@ static bool UBLOX_parse_gps(void)
             DISABLE_STATE(GPS_FIX);
         break;
     case CLSMSG(CLASS_NAV, MSG_NAV_DOP):
+        if (ubxRcvMsgPayloadLength != UBX_NAV_DOP_PAYLOAD_SIZE) {
+            return false;
+        }
 #ifdef USE_DASHBOARD
         *dashboardGpsPacketLogCurrentChar = DASHBOARD_LOG_UBLOX_DOP;
 #endif
@@ -2664,6 +2714,9 @@ static bool UBLOX_parse_gps(void)
         gpsSol.dop.vdop = ubxRcvMsgPayload.ubxNavDop.vdop;
         break;
     case CLSMSG(CLASS_NAV, MSG_NAV_SOL):
+        if (ubxRcvMsgPayloadLength != sizeof(ubxNavSol_t)) {
+            return false;
+        }
 #ifdef USE_DASHBOARD
         *dashboardGpsPacketLogCurrentChar = DASHBOARD_LOG_UBLOX_SOL;
 #endif
@@ -2684,6 +2737,9 @@ static bool UBLOX_parse_gps(void)
 #endif
         break;
     case CLSMSG(CLASS_NAV, MSG_NAV_VELNED):
+        if (ubxRcvMsgPayloadLength != sizeof(ubxNavVelned_t)) {
+            return false;
+        }
 #ifdef USE_DASHBOARD
         *dashboardGpsPacketLogCurrentChar = DASHBOARD_LOG_UBLOX_VELNED;
 #endif
@@ -2699,6 +2755,10 @@ static bool UBLOX_parse_gps(void)
 #endif
         break;
     case CLSMSG(CLASS_NAV, MSG_NAV_SVINFO):
+        if (ubxRcvMsgPayloadLength < offsetof(ubxNavSvinfo_t, channel) ||
+            ubxRcvMsgPayloadLength != offsetof(ubxNavSvinfo_t, channel) + ((size_t)ubxRcvMsgPayload.ubxNavSvinfo.numCh * sizeof(ubxNavSvinfoChannel_t))) {
+            return false;
+        }
 #ifdef USE_DASHBOARD
         *dashboardGpsPacketLogCurrentChar = DASHBOARD_LOG_UBLOX_SVINFO;
 #endif
@@ -2724,15 +2784,20 @@ static bool UBLOX_parse_gps(void)
 #endif
         break;
     case CLSMSG(CLASS_CFG, MSG_CFG_GNSS):
+        if (ubxRcvMsgPayloadLength < offsetof(ubxCfgGnss_t, configblocks) ||
+            ubxRcvMsgPayloadLength != offsetof(ubxCfgGnss_t, configblocks) + ((size_t)ubxRcvMsgPayload.ubxCfgGnss.numConfigBlocks * sizeof(ubxConfigblock_t))) {
+            return false;
+        }
         {
-            const uint16_t messageSize = 4 + (ubxRcvMsgPayload.ubxCfgGnss.numConfigBlocks * sizeof(ubxConfigblock_t));
+            const uint8_t blockCount = MIN(ubxRcvMsgPayload.ubxCfgGnss.numConfigBlocks, (uint8_t)ARRAYLEN(ubxRcvMsgPayload.ubxCfgGnss.configblocks));
+            const uint16_t messageSize = offsetof(ubxCfgGnss_t, configblocks) + (blockCount * sizeof(ubxConfigblock_t));
             ubxMessage_t tx_buffer;
 
             // prevent buffer overflow on invalid numConfigBlocks
             const int size = MIN(messageSize, sizeof(tx_buffer.payload));
             memcpy(&tx_buffer.payload, &ubxRcvMsgPayload, size);
 
-            for (int i = 0; i < ubxRcvMsgPayload.ubxCfgGnss.numConfigBlocks; i++) {
+            for (int i = 0; i < blockCount; i++) {
                 if (ubxRcvMsgPayload.ubxCfgGnss.configblocks[i].gnssId == UBLOX_GNSS_SBAS) {
                     if (gpsConfig()->sbasMode == SBAS_NONE) {
                         tx_buffer.payload.cfg_gnss.configblocks[i].flags &= ~UBLOX_GNSS_ENABLE; // Disable SBAS
@@ -2752,11 +2817,17 @@ static bool UBLOX_parse_gps(void)
         }
         break;
     case CLSMSG(CLASS_ACK, MSG_ACK_ACK):
+        if (ubxRcvMsgPayloadLength != sizeof(ubxAck_t)) {
+            return false;
+        }
         if ((gpsData.ackState == UBLOX_ACK_WAITING) && (ubxRcvMsgPayload.ubxAck.msgId == gpsData.ackWaitingMsgId)) {
             gpsData.ackState = UBLOX_ACK_GOT_ACK;
         }
         break;
     case CLSMSG(CLASS_ACK, MSG_ACK_NACK):
+        if (ubxRcvMsgPayloadLength != sizeof(ubxAck_t)) {
+            return false;
+        }
         if ((gpsData.ackState == UBLOX_ACK_WAITING) && (ubxRcvMsgPayload.ubxAck.msgId == gpsData.ackWaitingMsgId)) {
             gpsData.ackState = UBLOX_ACK_GOT_NACK;
         }

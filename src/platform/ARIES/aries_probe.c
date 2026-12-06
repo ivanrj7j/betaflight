@@ -13,6 +13,8 @@
 
 #include "build/debug.h"
 #include "drivers/io.h"
+#include "drivers/serial_uart.h"
+#include "drivers/serial_uart_impl.h"
 #include "drivers/time.h"
 #include "platform/bsp_thejas32.h"
 
@@ -105,6 +107,21 @@ void ariesProbeRecordBusErr(ariesProbeBusErr_e bus)
     }
 }
 
+static inline bool ariesProbeUart0Idle(void)
+{
+    if ((THEJAS32_UART(0).UART_LSR & 0x60U) != 0x60U) {
+        return false;
+    }
+#if defined(USE_UART) && defined(USE_UART0)
+    // Never splice [HBHEX] into an in-flight MSP/CLI reply still queued in the UART0 TX ring.
+    const serialPort_t *uart0 = &uartDevice[UARTDEV_0].port.port;
+    if ((uart0->txBuffer != NULL) && (uart0->txBufferTail != uart0->txBufferHead)) {
+        return false;
+    }
+#endif
+    return true;
+}
+
 void ariesProbeTickMain(uint32_t currentTimeUs)
 {
     const uint32_t nowMs = millis();
@@ -140,8 +157,8 @@ void ariesProbeTickMain(uint32_t currentTimeUs)
     debug[6] = clampS16(gThinProbe.spi3ErrCnt);
     debug[7] = memOk ? 1 : 0;
 
-    // Emit compact hex heartbeat every 5 s strictly when UART0 TX & shift register are idle
-    const bool uartIdle = ((THEJAS32_UART(0).UART_LSR & 0x60U) == 0x60U);
+    // Emit compact hex heartbeat every 5 s strictly when UART0 SW ring & HW TX/shift reg are idle
+    const bool uartIdle = ariesProbeUart0Idle();
     if (uartIdle && ((uint32_t)(nowMs - gThinProbe.lastHbMs) >= 5000U)) {
         gThinProbe.lastHbMs = nowMs;
         thejas32_early_uart_puts("[HBHEX ");

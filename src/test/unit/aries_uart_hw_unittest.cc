@@ -826,4 +826,40 @@ TEST_F(AriesUartHwTest, Test_UART2_Controller_OpenConfigureIsrAndPollDrain)
     EXPECT_EQ(THEJAS32_UART(2).UART_DR & 0xFFU, 0x3CU);
 }
 
+TEST_F(AriesUartHwTest, Phase7_Uart2NavPvtSizedBursts_KeepAllBytesInOrder)
+{
+    thejas32_host_reset_all();
+    IOInitGlobal();
+    serialPinConfig_t pinCfg = {};
+    pinCfg.ioTagTx[2] = DEFIO_TAG_MAKE(1, 4);
+    pinCfg.ioTagRx[2] = DEFIO_TAG_MAKE(1, 5);
+    uartPinConfigure(&pinCfg);
+
+    // Benchmark fixture baud. The byte transport test does not select the GNSS startup baud.
+    serialPort_t *port = uartOpen(SERIAL_PORT_USART2, nullptr, nullptr, 57600U, MODE_RXTX, SERIAL_NOT_INVERTED);
+    ASSERT_NE(port, nullptr);
+    ASSERT_EQ(port->vTable->serialTotalRxWaiting(port), 0U);
+
+    // Push three 100-byte NAV-PVT-sized bursts through the real RX interrupt
+    // and software ring. 300 bytes exercise wrap in the current 256-byte ring.
+    constexpr unsigned burstSize = 100U;
+    for (unsigned burst = 0; burst < 3; ++burst) {
+        SCOPED_TRACE(burst);
+        for (unsigned i = 0; i < burstSize; ++i) {
+            THEJAS32_UART(2).UART_DR = static_cast<uint8_t>(burst * burstSize + i);
+            THEJAS32_UART(2).UART_LSR = LSR_DATA_READY | LSR_THRE_EMPTY | LSR_TRANSMITTER_EMPTY;
+            THEJAS32_INTR_CTRL.INTR_STATUS = 1UL << THEJAS32_IRQ_UART2;
+            handle_trap(0x8000000BUL, 0U, nullptr);
+        }
+        THEJAS32_INTR_CTRL.INTR_STATUS = 0U;
+        THEJAS32_UART(2).UART_LSR = LSR_THRE_EMPTY | LSR_TRANSMITTER_EMPTY;
+
+        ASSERT_EQ(port->vTable->serialTotalRxWaiting(port), burstSize);
+        for (unsigned i = 0; i < burstSize; ++i) {
+            EXPECT_EQ(port->vTable->serialRead(port), static_cast<uint8_t>(burst * burstSize + i)) << "byte " << i;
+        }
+        EXPECT_EQ(port->vTable->serialTotalRxWaiting(port), 0U);
+    }
+}
+
 } // namespace
