@@ -29,6 +29,7 @@
 
 PG_REGISTER_WITH_RESET_FN(mspConfig_t, mspConfig, PG_MSP_CONFIG, 0);
 
+#if defined(USE_MSP) || defined(MSP_UART) || defined(USE_MSP_UART) || defined(MSP_DISPLAYPORT_UART)
 static void claimMspPort(mspConfig_t *mspConfig, unsigned *slot, serialPortIdentifier_e identifier)
 {
     if (identifier == SERIAL_PORT_NONE || *slot >= MAX_MSP_PORT_COUNT) {
@@ -46,6 +47,7 @@ static void claimMspPort(mspConfig_t *mspConfig, unsigned *slot, serialPortIdent
 
     mspConfig->msp_uart[(*slot)++] = identifier;
 }
+#endif
 
 void pgResetFn_mspConfig(mspConfig_t *mspConfig)
 {
@@ -55,9 +57,12 @@ void pgResetFn_mspConfig(mspConfig_t *mspConfig)
         mspConfig->msp_baud[i] = BAUD_115200;
     }
 
-    // The first port is always MSP so a freshly flashed board stays reachable.
+#if defined(USE_MSP) || defined(MSP_UART) || defined(USE_MSP_UART) || defined(MSP_DISPLAYPORT_UART)
     unsigned slot = 0;
+#ifdef USE_MSP
+    // The first port is always MSP so a freshly flashed board stays reachable.
     claimMspPort(mspConfig, &slot, serialPortIdentifiers[0]);
+#endif
 #ifdef MSP_UART
     claimMspPort(mspConfig, &slot, MSP_UART);
 #endif
@@ -66,5 +71,6 @@ void pgResetFn_mspConfig(mspConfig_t *mspConfig)
 #endif
 #ifdef MSP_DISPLAYPORT_UART
     claimMspPort(mspConfig, &slot, MSP_DISPLAYPORT_UART);
+#endif
 #endif
 }

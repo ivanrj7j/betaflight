@@ -30,7 +30,10 @@ extern "C" {
     #include "fc/runtime_config.h"
     #include "io/gps.h"
     #include "pg/autopilot.h"
+    // flight_plan.h uses the C11 spelling, which g++ does not accept in C++.
+    #define _Static_assert static_assert
     #include "pg/flight_plan.h"
+    #undef _Static_assert
     #include "flight/flight_plan_nav.h"
     #include "telemetry/mavlink_mission.h"
 
@@ -111,10 +114,10 @@ protected:
         mavMissionInit();
     }
 
-    void feed(const mavlink_message_t &msg) {
+    void feed(const mavlink_message_t &msg, uint8_t system = GCS_SYS, uint8_t component = GCS_COMP) {
         mavlink_message_t copy = msg;
-        copy.sysid = GCS_SYS;
-        copy.compid = GCS_COMP;
+        copy.sysid = system;
+        copy.compid = component;
         mavMissionHandleMessage(&copy);
     }
 
@@ -138,11 +141,13 @@ protected:
     // Drive one upload item and return the resulting item write.
     void sendItem(uint16_t seq, uint16_t command, uint16_t total,
                   float param1 = 0.0f, int32_t lat = 0, int32_t lon = 0, float alt = 0.0f,
-                  float param4 = 0.0f) {
+                  float param4 = 0.0f, uint8_t frame = MAV_FRAME_GLOBAL_INT,
+                  uint8_t missionType = MAV_MISSION_TYPE_MISSION, float param2 = 0.0f,
+                  float param3 = 0.0f) {
         mavlink_message_t msg;
         mavlink_msg_mission_item_int_pack(GCS_SYS, GCS_COMP, &msg,
-            1, 0, seq, MAV_FRAME_GLOBAL_INT, command, /*current*/ 0, /*autocontinue*/ 1,
-            param1, 0.0f, 0.0f, param4, lat, lon, alt, MAV_MISSION_TYPE_MISSION);
+            1, 0, seq, frame, command, /*current*/ 0, /*autocontinue*/ 1,
+            param1, param2, param3, param4, lat, lon, alt, missionType);
         (void)total;
         feed(msg);
     }
@@ -152,6 +157,40 @@ protected:
         mavlink_msg_mission_count_pack(GCS_SYS, GCS_COMP, &msg,
             1, 0, count, MAV_MISSION_TYPE_MISSION, 0);
         feed(msg);
+    }
+
+    void expectMissionAck(uint8_t result) const {
+        const auto *message = lastOfType(MAVLINK_MSG_ID_MISSION_ACK);
+        ASSERT_NE(message, nullptr);
+        mavlink_mission_ack_t ack{};
+        mavlink_msg_mission_ack_decode(message, &ack);
+        EXPECT_EQ(ack.target_system, GCS_SYS);
+        EXPECT_EQ(ack.target_component, GCS_COMP);
+        EXPECT_EQ(ack.mission_type, MAV_MISSION_TYPE_MISSION);
+        EXPECT_EQ(ack.type, result);
+    }
+
+    void expectRequestedItem(uint16_t sequence) const {
+        const auto *message = lastOfType(MAVLINK_MSG_ID_MISSION_REQUEST_INT);
+        ASSERT_NE(message, nullptr);
+        mavlink_mission_request_int_t request{};
+        mavlink_msg_mission_request_int_decode(message, &request);
+        EXPECT_EQ(request.target_system, GCS_SYS);
+        EXPECT_EQ(request.target_component, GCS_COMP);
+        EXPECT_EQ(request.mission_type, MAV_MISSION_TYPE_MISSION);
+        EXPECT_EQ(request.seq, sequence);
+    }
+
+    void requestList() {
+        mavlink_message_t message{};
+        mavlink_msg_mission_request_list_pack(GCS_SYS, GCS_COMP, &message, 1, 0, MAV_MISSION_TYPE_MISSION);
+        feed(message);
+    }
+
+    void requestItem(uint16_t seq, uint8_t component = GCS_COMP) {
+        mavlink_message_t message{};
+        mavlink_msg_mission_request_int_pack(GCS_SYS, component, &message, 1, 0, seq, MAV_MISSION_TYPE_MISSION);
+        feed(message, GCS_SYS, component);
     }
 };
 
@@ -279,6 +318,156 @@ static waypoint_t makeWaypoint(int32_t lat, int32_t lon, int32_t altCm, uint8_t 
     return wp;
 }
 
+TEST_F(MavlinkMissionTest, Phase8_FiveItems_PublishAndPersistOnlyAfterFinalItem)
+{
+    auto *plan = flightPlanConfigMutable();
+    plan->waypointCount = 1;
+    plan->waypoints[0] = makeWaypoint(123, -456, 900, WAYPOINT_TYPE_FLYBY);
+    sendCount(5);
+    for (uint16_t seq = 0; seq < 5; ++seq) {
+        SCOPED_TRACE(seq);
+        expectRequestedItem(seq);
+        EXPECT_EQ(plan->waypointCount, 1);
+        EXPECT_EQ(plan->waypoints[0].latitude, 123);
+        EXPECT_EQ(s_saveCalls, 0);
+        EXPECT_EQ(countOfType(MAVLINK_MSG_ID_MISSION_ACK), 0);
+        sendItem(seq, MAV_CMD_NAV_WAYPOINT, 5, 0, -470000000 + seq, 810000000 + seq, 20 + seq);
+    }
+    expectMissionAck(MAV_MISSION_ACCEPTED);
+    ASSERT_EQ(plan->waypointCount, 5);
+    EXPECT_EQ(s_saveCalls, 1);
+    for (uint16_t seq = 0; seq < 5; ++seq) {
+        EXPECT_EQ(plan->waypoints[seq].latitude, -470000000 + seq);
+        EXPECT_EQ(plan->waypoints[seq].longitude, 810000000 + seq);
+    }
+}
+
+TEST_F(MavlinkMissionTest, Phase8_LastItemInvalid_RetainsEntireCommittedMission)
+{
+    auto *plan = flightPlanConfigMutable();
+    plan->waypointCount = 1;
+    plan->waypoints[0] = makeWaypoint(123, -456, 900, WAYPOINT_TYPE_FLYBY);
+    sendCount(2);
+    sendItem(0, MAV_CMD_NAV_WAYPOINT, 2, 0, 100, 200, 19);
+    sendItem(1, MAV_CMD_NAV_WAYPOINT, 2, 0, 900000001, 200, 19);
+
+    expectMissionAck(MAV_MISSION_INVALID_PARAM5_X);
+    EXPECT_EQ(s_saveCalls, 0);
+    EXPECT_EQ(plan->waypointCount, 1);
+    EXPECT_EQ(plan->waypoints[0].latitude, 123);
+    EXPECT_EQ(plan->waypoints[0].longitude, -456);
+    EXPECT_EQ(plan->waypoints[0].altitude, 900);
+}
+
+TEST_F(MavlinkMissionTest, Phase8_OverCapacity_DeniesWithoutChangingCommittedMission)
+{
+    auto *plan = flightPlanConfigMutable();
+    plan->waypointCount = 1;
+    plan->waypoints[0] = makeWaypoint(123, -456, 900, WAYPOINT_TYPE_FLYBY);
+    sendCount(MAX_WAYPOINTS + 1);
+    expectMissionAck(MAV_MISSION_NO_SPACE);
+    EXPECT_EQ(countOfType(MAVLINK_MSG_ID_MISSION_REQUEST_INT), 0);
+    EXPECT_EQ(s_saveCalls, 0);
+    EXPECT_EQ(plan->waypointCount, 1);
+    EXPECT_EQ(plan->waypoints[0].latitude, 123);
+}
+
+TEST_F(MavlinkMissionTest, Phase8_ExactlyCapacity_AcceptsAllSignedCoordinateLimits)
+{
+    sendCount(MAX_WAYPOINTS);
+    for (uint16_t seq = 0; seq < MAX_WAYPOINTS; ++seq) {
+        SCOPED_TRACE(seq);
+        expectRequestedItem(seq);
+        const int sign = seq % 2 ? -1 : 1;
+        sendItem(seq, MAV_CMD_NAV_WAYPOINT, MAX_WAYPOINTS, 0,
+            sign * 900000000, -sign * 1800000000, 19);
+    }
+    expectMissionAck(MAV_MISSION_ACCEPTED);
+    ASSERT_EQ(flightPlanConfig()->waypointCount, MAX_WAYPOINTS);
+    EXPECT_EQ(flightPlanConfig()->waypoints[0].longitude, -1800000000);
+    EXPECT_EQ(flightPlanConfig()->waypoints[1].longitude, 1800000000);
+    EXPECT_EQ(s_saveCalls, 1);
+}
+
+TEST_F(MavlinkMissionTest, Phase8_WrongTarget_IsSilentAndDoesNotChangeCommittedMission)
+{
+    auto *plan = flightPlanConfigMutable();
+    plan->waypointCount = 1;
+    plan->waypoints[0] = makeWaypoint(123, -456, 900, WAYPOINT_TYPE_FLYBY);
+    mavlink_message_t message{};
+    mavlink_msg_mission_count_pack(GCS_SYS, GCS_COMP, &message,
+        2, 0, 0, MAV_MISSION_TYPE_MISSION, 0);
+    feed(message);
+    mavlink_msg_mission_count_pack(GCS_SYS, GCS_COMP, &message,
+        1, MAV_COMP_ID_AUTOPILOT1 + 1, 0, MAV_MISSION_TYPE_MISSION, 0);
+    feed(message);
+
+    EXPECT_TRUE(sent.empty());
+    EXPECT_EQ(s_saveCalls, 0);
+    EXPECT_EQ(plan->waypointCount, 1);
+    EXPECT_EQ(plan->waypoints[0].latitude, 123);
+}
+
+TEST_F(MavlinkMissionTest, Phase8_FutureAndDuplicateItems_RequestExpectedSequence)
+{
+    sendCount(2);
+    sendItem(1, MAV_CMD_NAV_WAYPOINT, 2, 0, 100, 200, 19);
+    EXPECT_EQ(countOfType(MAVLINK_MSG_ID_MISSION_REQUEST_INT), 2);
+    expectRequestedItem(0);
+    sendItem(0, MAV_CMD_NAV_WAYPOINT, 2, 0, 100, 200, 19);
+    sendItem(0, MAV_CMD_NAV_WAYPOINT, 2, 0, 300, 400, 21);
+    EXPECT_EQ(countOfType(MAVLINK_MSG_ID_MISSION_ACK), 0);
+    expectRequestedItem(1);
+    sendItem(1, MAV_CMD_NAV_WAYPOINT, 2, 0, 500, 600, 22);
+    expectMissionAck(MAV_MISSION_ACCEPTED);
+    ASSERT_EQ(flightPlanConfig()->waypointCount, 2);
+    EXPECT_EQ(flightPlanConfig()->waypoints[0].latitude, 100);
+    EXPECT_EQ(flightPlanConfig()->waypoints[1].latitude, 500);
+    EXPECT_EQ(s_saveCalls, 1);
+}
+
+TEST_F(MavlinkMissionTest, Phase8_RivalPeerCannotReplaceActiveUpload)
+{
+    sendCount(2);
+    mavlink_message_t rival{};
+    mavlink_msg_mission_count_pack(GCS_SYS, GCS_COMP + 1, &rival,
+        1, 0, 1, MAV_MISSION_TYPE_MISSION, 0);
+    feed(rival, GCS_SYS, GCS_COMP + 1);
+
+    // A competing sender may receive BUSY/DENIED or be ignored. The original
+    // sender must still own the upload and receive its own requests and ACK.
+    sendItem(0, MAV_CMD_NAV_WAYPOINT, 2, 0, 100, 200, 19);
+    expectRequestedItem(1);
+    sendItem(1, MAV_CMD_NAV_WAYPOINT, 2, 0, 300, 400, 21);
+    expectMissionAck(MAV_MISSION_ACCEPTED);
+    EXPECT_EQ(flightPlanConfig()->waypointCount, 2);
+    EXPECT_EQ(s_saveCalls, 1);
+}
+
+TEST_F(MavlinkMissionTest, Phase8_RetryBudgetAcrossClockWrap_AbortsWithoutLosingCommittedMission)
+{
+    auto *plan = flightPlanConfigMutable();
+    plan->waypointCount = 1;
+    plan->waypoints[0] = makeWaypoint(123, -456, 900, WAYPOINT_TYPE_FLYBY);
+    const uint32_t startMs = UINT32_MAX - 500;
+    s_millis = startMs;
+    sendCount(2);
+    sendItem(0, MAV_CMD_NAV_WAYPOINT, 2, 0, 100, 200, 19);
+
+    mavMissionUpdate(startMs + 1499U);
+    EXPECT_EQ(countOfType(MAVLINK_MSG_ID_MISSION_REQUEST_INT), 2);
+    for (uint32_t attempt = 1; attempt <= 5; ++attempt) {
+        mavMissionUpdate(startMs + attempt * 1500U);
+        expectRequestedItem(1);
+        EXPECT_EQ(countOfType(MAVLINK_MSG_ID_MISSION_REQUEST_INT), 2 + static_cast<int>(attempt));
+    }
+    mavMissionUpdate(startMs + 9000U);
+    expectMissionAck(MAV_MISSION_OPERATION_CANCELLED);
+    EXPECT_EQ(s_saveCalls, 0);
+    EXPECT_EQ(plan->waypointCount, 1);
+    EXPECT_EQ(plan->waypoints[0].latitude, 123);
+}
+
 TEST_F(MavlinkMissionTest, DownloadEncodesWaypointsRoundTrip)
 {
     flightPlanConfig_t *plan = flightPlanConfigMutable();
@@ -312,6 +501,200 @@ TEST_F(MavlinkMissionTest, DownloadEncodesWaypointsRoundTrip)
     EXPECT_EQ(requestItem(0), MAV_CMD_NAV_TAKEOFF);
     EXPECT_EQ(requestItem(1), MAV_CMD_NAV_LOITER_TURNS); // ORBIT hold -> LOITER_TURNS
     EXPECT_EQ(requestItem(2), MAV_CMD_NAV_LAND);
+}
+
+TEST_F(MavlinkMissionTest, Phase8_InvalidCoordinatesAltitudeFrameAndCommand_RejectWithoutSaving)
+{
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    const struct {
+        int32_t lat;
+        int32_t lon;
+        float altitude;
+        uint8_t frame;
+        uint16_t command;
+        uint8_t result;
+    } cases[] = {
+        {-900000001, 0, 10, MAV_FRAME_GLOBAL_INT, MAV_CMD_NAV_WAYPOINT, MAV_MISSION_INVALID_PARAM5_X},
+        {900000001, 0, 10, MAV_FRAME_GLOBAL_INT, MAV_CMD_NAV_WAYPOINT, MAV_MISSION_INVALID_PARAM5_X},
+        {0, -1800000001, 10, MAV_FRAME_GLOBAL_INT, MAV_CMD_NAV_WAYPOINT, MAV_MISSION_INVALID_PARAM6_Y},
+        {0, 1800000001, 10, MAV_FRAME_GLOBAL_INT, MAV_CMD_NAV_WAYPOINT, MAV_MISSION_INVALID_PARAM6_Y},
+        {0, 0, nan, MAV_FRAME_GLOBAL_INT, MAV_CMD_NAV_WAYPOINT, MAV_MISSION_INVALID_PARAM7},
+        {0, 0, inf, MAV_FRAME_GLOBAL_INT, MAV_CMD_NAV_WAYPOINT, MAV_MISSION_INVALID_PARAM7},
+        {0, 0, -inf, MAV_FRAME_GLOBAL_INT, MAV_CMD_NAV_WAYPOINT, MAV_MISSION_INVALID_PARAM7},
+        {0, 0, 10, MAV_FRAME_LOCAL_NED, MAV_CMD_NAV_WAYPOINT, MAV_MISSION_UNSUPPORTED_FRAME},
+        {0, 0, 10, MAV_FRAME_GLOBAL_INT, UINT16_MAX, MAV_MISSION_UNSUPPORTED},
+    };
+    for (const auto &entry : cases) {
+        SCOPED_TRACE(&entry - cases);
+        sent.clear();
+        sendCount(1);
+        expectRequestedItem(0);
+        sendItem(0, entry.command, 1, 0, entry.lat, entry.lon, entry.altitude, 0, entry.frame);
+        expectMissionAck(entry.result);
+        EXPECT_EQ(flightPlanConfig()->waypointCount, 0);
+        EXPECT_EQ(s_saveCalls, 0);
+    }
+}
+
+TEST_F(MavlinkMissionTest, Phase8_RelativeAltitude_RequiresHomeAndAddsSignedOffsetOnce)
+{
+    DISABLE_STATE(GPS_FIX_HOME);
+    sendCount(1);
+    sendItem(0, MAV_CMD_NAV_WAYPOINT, 1, 0, 100, -200, -2.5f, 0, MAV_FRAME_GLOBAL_RELATIVE_ALT_INT);
+    expectMissionAck(MAV_MISSION_INVALID);
+    EXPECT_EQ(s_saveCalls, 0);
+
+    sent.clear();
+    ENABLE_STATE(GPS_FIX_HOME);
+    GPS_home_llh.altCm = 10000;
+    sendCount(1);
+    sendItem(0, MAV_CMD_NAV_WAYPOINT, 1, 0, 100, -200, -2.5f, 0, MAV_FRAME_GLOBAL_RELATIVE_ALT_INT);
+    expectMissionAck(MAV_MISSION_ACCEPTED);
+    ASSERT_EQ(flightPlanConfig()->waypointCount, 1);
+    EXPECT_EQ(flightPlanConfig()->waypoints[0].altitude, 9750);
+    EXPECT_EQ(s_saveCalls, 1);
+}
+
+TEST_F(MavlinkMissionTest, Phase8_ZeroCount_ProducesEmptyDownloadAndNoExtraSave)
+{
+    flightPlanConfigMutable()->waypointCount = 1;
+    sendCount(0);
+    expectMissionAck(MAV_MISSION_ACCEPTED);
+    EXPECT_EQ(countOfType(MAVLINK_MSG_ID_MISSION_REQUEST_INT), 0);
+    EXPECT_EQ(s_saveCalls, 1);
+
+    sent.clear();
+    requestList();
+    const auto *message = lastOfType(MAVLINK_MSG_ID_MISSION_COUNT);
+    ASSERT_NE(message, nullptr);
+    mavlink_mission_count_t count{};
+    mavlink_msg_mission_count_decode(message, &count);
+    EXPECT_EQ(count.count, 0);
+    EXPECT_EQ(count.target_system, GCS_SYS);
+    EXPECT_EQ(count.target_component, GCS_COMP);
+    EXPECT_EQ(count.mission_type, MAV_MISSION_TYPE_MISSION);
+    requestItem(0);
+    EXPECT_EQ(countOfType(MAVLINK_MSG_ID_MISSION_ITEM_INT), 0);
+    EXPECT_EQ(s_saveCalls, 1);
+}
+
+TEST_F(MavlinkMissionTest, Phase8_Download_ResendsSameItemAndIgnoresWrongPeer)
+{
+    auto *plan = flightPlanConfigMutable();
+    plan->waypointCount = 2;
+    plan->waypoints[0] = makeWaypoint(-188, 211, -325, WAYPOINT_TYPE_FLYBY);
+    plan->waypoints[1] = makeWaypoint(250, -420, 1100, WAYPOINT_TYPE_FLYBY);
+    requestList();
+
+    requestItem(0, GCS_COMP + 1);
+    EXPECT_EQ(countOfType(MAVLINK_MSG_ID_MISSION_ITEM_INT), 0);
+    for (uint16_t seq : {0, 0, 1}) {
+        sent.clear();
+        requestItem(seq);
+        ASSERT_EQ(countOfType(MAVLINK_MSG_ID_MISSION_ITEM_INT), 1);
+        mavlink_mission_item_int_t item{};
+        mavlink_msg_mission_item_int_decode(lastOfType(MAVLINK_MSG_ID_MISSION_ITEM_INT), &item);
+        EXPECT_EQ(item.seq, seq);
+        EXPECT_EQ(item.target_system, GCS_SYS);
+        EXPECT_EQ(item.target_component, GCS_COMP);
+        EXPECT_EQ(item.x, plan->waypoints[seq].latitude);
+        EXPECT_EQ(item.y, plan->waypoints[seq].longitude);
+        EXPECT_NEAR(item.z, static_cast<float>(plan->waypoints[seq].altitude) / 100.0f, 0.001f);
+    }
+    EXPECT_EQ(s_saveCalls, 0);
+}
+
+TEST_F(MavlinkMissionTest, Phase8_DownloadIdleExpiry_AllowsFreshRequestListAcrossClockWrap)
+{
+    auto *plan = flightPlanConfigMutable();
+    plan->waypointCount = 1;
+    plan->waypoints[0] = makeWaypoint(101, 201, 321, WAYPOINT_TYPE_FLYBY);
+    const uint32_t start = UINT32_MAX - 2000;
+    s_millis = start;
+    requestList();
+
+    s_millis = start + 4999U;
+    mavMissionUpdate(s_millis);
+    requestItem(0);
+    ASSERT_EQ(countOfType(MAVLINK_MSG_ID_MISSION_ITEM_INT), 1);
+
+    s_millis += 5000U;
+    mavMissionUpdate(s_millis);
+    requestItem(0);
+    EXPECT_EQ(countOfType(MAVLINK_MSG_ID_MISSION_ITEM_INT), 1);
+    requestList();
+    requestItem(0);
+    EXPECT_EQ(countOfType(MAVLINK_MSG_ID_MISSION_ITEM_INT), 2);
+    EXPECT_EQ(s_saveCalls, 0);
+}
+
+TEST_F(MavlinkMissionTest, Phase8_CancelledUpload_DoesNotAcceptLateItemOrLosePriorMission)
+{
+    auto *plan = flightPlanConfigMutable();
+    plan->waypointCount = 1;
+    plan->waypoints[0] = makeWaypoint(123, -456, 900, WAYPOINT_TYPE_FLYBY);
+    sendCount(2);
+    sendItem(0, MAV_CMD_NAV_WAYPOINT, 2, 0, 100, 200, 19);
+    mavlink_message_t cancellation{};
+    mavlink_msg_mission_ack_pack(GCS_SYS, GCS_COMP, &cancellation,
+        1, 0, MAV_MISSION_OPERATION_CANCELLED, MAV_MISSION_TYPE_MISSION, 0);
+    feed(cancellation);
+    sent.clear();
+    sendItem(1, MAV_CMD_NAV_WAYPOINT, 2, 0, 300, 400, 20);
+
+    EXPECT_TRUE(sent.empty());
+    EXPECT_EQ(plan->waypointCount, 1);
+    EXPECT_EQ(plan->waypoints[0].latitude, 123);
+    EXPECT_EQ(s_saveCalls, 0);
+}
+
+TEST_F(MavlinkMissionTest, Phase8_UnexpectedMissionType_DoesNotCommitOrPublish)
+{
+    sendCount(1);
+    sendItem(0, MAV_CMD_NAV_WAYPOINT, 1, 0, 100, 200, 19, 0,
+             MAV_FRAME_GLOBAL_INT, MAV_MISSION_TYPE_RALLY);
+    expectMissionAck(MAV_MISSION_UNSUPPORTED);
+    EXPECT_EQ(flightPlanConfig()->waypointCount, 0);
+    EXPECT_EQ(s_saveCalls, 0);
+}
+
+TEST_F(MavlinkMissionTest, Phase8_CurrentMessage_ReportsEmptyReadyActiveAndCompleteAtOneHertz)
+{
+    struct State {
+        uint8_t count;
+        bool active;
+        flightPlanNavState_e navState;
+        uint8_t index;
+        uint8_t reportedState;
+        uint16_t reportedSequence;
+    };
+    const State states[] = {
+        {0, false, FP_NAV_IDLE, 0, MISSION_STATE_NO_MISSION, 0},
+        {5, false, FP_NAV_IDLE, 3, MISSION_STATE_NOT_STARTED, 0},
+        {5, true, FP_NAV_TARGETING, 2, MISSION_STATE_ACTIVE, 2},
+        {5, true, FP_NAV_COMPLETE, 4, MISSION_STATE_COMPLETE, 4},
+    };
+    for (const auto &state : states) {
+        SCOPED_TRACE(state.reportedState);
+        flightPlanConfigMutable()->waypointCount = state.count;
+        s_navActive = state.active;
+        s_navState = state.navState;
+        s_navIndex = state.index;
+        sent.clear();
+        mavMissionUpdate(s_millis + 999);
+        EXPECT_EQ(countOfType(MAVLINK_MSG_ID_MISSION_CURRENT), 0);
+        s_millis += 1000;
+        mavMissionUpdate(s_millis);
+        mavMissionUpdate(s_millis);
+        ASSERT_EQ(countOfType(MAVLINK_MSG_ID_MISSION_CURRENT), 1);
+        mavlink_mission_current_t current{};
+        mavlink_msg_mission_current_decode(lastOfType(MAVLINK_MSG_ID_MISSION_CURRENT), &current);
+        EXPECT_EQ(current.seq, state.reportedSequence);
+        EXPECT_EQ(current.total, state.count);
+        EXPECT_EQ(current.mission_state, state.reportedState);
+        EXPECT_EQ(current.mission_mode, state.active ? 1 : 2);
+    }
 }
 
 TEST_F(MavlinkMissionTest, DownloadGivesTheRadiusTheOrbitIsFlownAt)

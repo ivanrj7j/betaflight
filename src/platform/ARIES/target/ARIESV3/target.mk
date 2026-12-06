@@ -131,17 +131,22 @@ MCU_EXCLUDES += \
     telemetry/ibus_shared.c \
     telemetry/jetiexbus.c \
     telemetry/ltm.c \
-    telemetry/mavlink.c \
     telemetry/mavlink_mission.c \
     telemetry/msp_shared.c \
     telemetry/smartport.c \
-    telemetry/srxl.c \
-    telemetry/telemetry.c
+    telemetry/srxl.c
 
 # Phase 5: Flight profile source exclusions (BENCH keeps all; LEAN_MSP drops CLI; MAVLINK_ONLY drops CLI + MSP)
 ifneq ($(filter $(ARIES_FLIGHT_MODE),LEAN_MSP MAVLINK_ONLY),)
 MCU_EXCLUDES += \
     cli/cli.c
+endif
+
+# TEMPORARY (Phase 8 USB bench test): keep telemetry.c + mavlink.c enabled in MAVLINK_ONLY
+ifneq ($(ARIES_FLIGHT_MODE),MAVLINK_ONLY)
+MCU_EXCLUDES += \
+    telemetry/mavlink.c \
+    telemetry/telemetry.c
 endif
 
 ifeq ($(ARIES_FLIGHT_MODE),MAVLINK_ONLY)

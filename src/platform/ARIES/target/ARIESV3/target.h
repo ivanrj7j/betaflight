@@ -295,6 +295,14 @@
 #elif defined(ARIES_FLIGHT_MODE_MAVLINK_ONLY)
 #undef USE_MSP
 #undef USE_MSP_LEAN
+// TEMPORARY (Phase 8 USB bench test): route MAVLink v2 over UART0 (CP2102N USB @ 115200)
+// until [PENDING CONFIRMATION 1..3] locks the airborne TARANG UART1/2 wiring.
+#undef MSP_UART
+#define USE_TELEMETRY
+#define USE_TELEMETRY_MAVLINK
+#define DEFAULT_FEATURES        FEATURE_TELEMETRY
+#define MAVLINK_TELEMETRY_UART  SERIAL_PORT_UART0
+#define MAVLINK_TELEMETRY_BAUD  BAUD_115200
 #endif
 #define USE_UART_POLLED_DRAIN
 #define UART_TX_BUFFER_SIZE     1024
@@ -305,7 +313,9 @@
 #define USE_UART0
 #define UART0_TX_PIN            PB0
 #define UART0_RX_PIN            PB1
+#if !defined(ARIES_FLIGHT_MODE_MAVLINK_ONLY)
 #define MSP_UART                SERIAL_PORT_UART0
+#endif
 
 // RC Receiver Interface (CRSF / ExpressLRS @ 420k Baud, dedicated SoC pins 45/50 on Header J2_13/15)
 #define USE_UART1

@@ -99,6 +99,13 @@ void pgResetFn_telemetryConfig(telemetryConfig_t *telemetryConfig)
     telemetryConfig->providers[0].protocol = TELEMETRY_PROTOCOL_SMARTPORT;
     telemetryConfig->providers[0].uart = SBUS_TELEMETRY_UART;
 #endif
+#if defined(MAVLINK_TELEMETRY_UART) && defined(USE_TELEMETRY_MAVLINK)
+    telemetryConfig->providers[0].protocol = TELEMETRY_PROTOCOL_MAVLINK;
+    telemetryConfig->providers[0].uart = MAVLINK_TELEMETRY_UART;
+#ifdef MAVLINK_TELEMETRY_BAUD
+    telemetryConfig->providers[0].baud = MAVLINK_TELEMETRY_BAUD;
+#endif
+#endif
 }
 
 void telemetryValidateProviders(void)

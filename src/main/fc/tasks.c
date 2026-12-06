@@ -385,7 +385,11 @@ static void taskUpdateOpticalflow(timeUs_t currentTimeUs)
 #ifdef USE_TELEMETRY
 static void taskTelemetry(timeUs_t currentTimeUs)
 {
+#ifdef USE_CLI
     if (!cliMode && featureIsEnabled(FEATURE_TELEMETRY)) {
+#else
+    if (featureIsEnabled(FEATURE_TELEMETRY)) {
+#endif
         subTaskTelemetryPollSensors(currentTimeUs);
 
         telemetryProcess(currentTimeUs);

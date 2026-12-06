@@ -75,6 +75,7 @@
 #include "pg/displayport_profiles.h"
 #include "pg/gyrodev.h"
 #include "pg/motor.h"
+#include "pg/msp.h"
 #include "pg/pg.h"
 #include "pg/pg_ids.h"
 #include "pg/rx.h"
@@ -214,6 +215,38 @@ static void validateAndFixRatesSettings(void)
     }
 }
 
+#if defined(ARIES_FLIGHT_MODE_MAVLINK_ONLY) && defined(USE_TELEMETRY_MAVLINK) && defined(MAVLINK_TELEMETRY_UART)
+static void ensureMavlinkOnlyBenchTelemetryConfig(void)
+{
+    // TEMPORARY (Phase 8 USB bench test): guarantee MAVLINK_ONLY boots with
+    // exclusive MAVLINK_TELEMETRY_UART ownership even when .noinit SRAM EEPROM
+    // retains stale BENCH configuration across firmware uploads.
+    featureEnableImmediate(FEATURE_TELEMETRY);
+    for (unsigned i = 0; i < MAX_MSP_PORT_COUNT; i++) {
+        if (mspConfig()->msp_uart[i] == MAVLINK_TELEMETRY_UART) {
+            mspConfigMutable()->msp_uart[i] = SERIAL_PORT_NONE;
+        }
+    }
+#ifdef USE_TELEMETRY_PROVIDERS
+    telemetryConfigMutable()->providers[0].protocol = TELEMETRY_PROTOCOL_MAVLINK;
+    telemetryConfigMutable()->providers[0].uart = MAVLINK_TELEMETRY_UART;
+#ifdef MAVLINK_TELEMETRY_BAUD
+    telemetryConfigMutable()->providers[0].baud = MAVLINK_TELEMETRY_BAUD;
+#else
+    telemetryConfigMutable()->providers[0].baud = BAUD_AUTO;
+#endif
+    for (unsigned i = 1; i < MAX_TELEMETRY_PROVIDERS; i++) {
+        const telemetryProvider_t *provider = &telemetryConfig()->providers[i];
+        if (provider->protocol == TELEMETRY_PROTOCOL_MAVLINK || provider->uart == MAVLINK_TELEMETRY_UART) {
+            telemetryConfigMutable()->providers[i].protocol = TELEMETRY_PROTOCOL_NONE;
+            telemetryConfigMutable()->providers[i].uart = SERIAL_PORT_NONE;
+            telemetryConfigMutable()->providers[i].baud = BAUD_AUTO;
+        }
+    }
+#endif
+}
+#endif
+
 static void validateAndFixConfig(void)
 {
 #if !defined(USE_QUAD_MIXER_ONLY)
@@ -231,6 +264,10 @@ static void validateAndFixConfig(void)
             mixerConfigMutable()->mixerMode = MIXER_CUSTOM_AIRPLANE;
 #endif
     }
+#endif
+
+#if defined(ARIES_FLIGHT_MODE_MAVLINK_ONLY) && defined(USE_TELEMETRY_MAVLINK) && defined(MAVLINK_TELEMETRY_UART)
+    ensureMavlinkOnlyBenchTelemetryConfig();
 #endif
 
 #ifdef USE_TELEMETRY
@@ -259,6 +296,9 @@ static void validateAndFixConfig(void)
 
         if (!isSerialConfigValid()) {
             serialResetFeatureAssignments();
+#if defined(ARIES_FLIGHT_MODE_MAVLINK_ONLY) && defined(USE_TELEMETRY_MAVLINK) && defined(MAVLINK_TELEMETRY_UART)
+            ensureMavlinkOnlyBenchTelemetryConfig();
+#endif
         }
     }
 

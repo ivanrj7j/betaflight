@@ -1462,6 +1462,45 @@ telemetry_mavlink_mission_unittest_DEFINES := \
 		USE_TELEMETRY_MAVLINK= \
 		ENABLE_TELEMETRY_MAVLINK_MISSION=1
 
+aries_phase8_mavlink_unittest_SRC := \
+		$(USER_DIR)/telemetry/mavlink.c \
+		$(USER_DIR)/common/maths.c
+
+aries_phase8_mavlink_unittest_DEFINES := \
+		USE_TELEMETRY_MAVLINK= \
+		ENABLE_TELEMETRY_MAVLINK_COMMANDS=1
+
+aries_phase8_mavlink_boot_unittest_SRC := \
+		$(ARIES_UNIT_COMMON_SRC) \
+		$(USER_DIR)/config/config.c \
+		$(USER_DIR)/config/config_eeprom.c \
+		$(USER_DIR)/config/config_streamer.c \
+		$(USER_DIR)/config/feature.c \
+		$(USER_DIR)/telemetry/telemetry.c \
+		$(USER_DIR)/pg/pg.c \
+		$(USER_DIR)/pg/msp.c \
+		$(USER_DIR)/pg/pilot.c \
+		$(USER_DIR)/pg/motor.c \
+		$(USER_DIR)/pg/rx.c \
+		$(USER_DIR)/pg/adc.c \
+		$(USER_DIR)/pg/gyrodev.c \
+		$(USER_DIR)/io/serial.c \
+		$(USER_DIR)/io/serial_feature_map.c \
+		$(USER_DIR)/io/serial_resource.c \
+		$(USER_DIR)/fc/controlrate_profile.c \
+		$(USER_DIR)/fc/rc_modes.c \
+		$(USER_DIR)/fc/runtime_config.c \
+		$(USER_DIR)/common/bitarray.c \
+		$(USER_DIR)/common/crc.c \
+		$(USER_DIR)/common/streambuf.c
+
+aries_phase8_mavlink_boot_unittest_DEFINES := \
+		$(ARIES_UNIT_DEFINES) \
+		ARIES_FLIGHT_MODE_MAVLINK_ONLY=1
+
+aries_phase8_mavlink_boot_unittest_INCLUDE_DIRS := \
+		$(ARIES_UNIT_INCLUDE_DIRS)
+
 telemetry_mavlink_mission_wing_unittest_SRC := \
 		$(USER_DIR)/telemetry/mavlink_mission.c \
 		$(USER_DIR)/pg/flight_plan.c \
