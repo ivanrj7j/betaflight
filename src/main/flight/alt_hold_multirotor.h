@@ -24,7 +24,9 @@
 #ifdef USE_ALTITUDE_HOLD
 #include "common/time.h"
 
+#ifndef ALTHOLD_TASK_RATE_HZ
 #define ALTHOLD_TASK_RATE_HZ 100         // hz
+#endif
 
 void altHoldInit(void);
 

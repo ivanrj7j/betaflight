@@ -228,6 +228,12 @@
  */
 #define DEFAULT_PID_PROCESS_DENOM 8
 
+// Phase 9: Bounded 50 Hz navigation/hold task cadence for 100 MHz RV32IM soft-float headroom
+// while preserving 2x Nyquist margin over 40 ms baro and 5x over 10 Hz GNSS updates.
+#define TASK_POSITION_RATE_HZ   50
+#define ALTHOLD_TASK_RATE_HZ    50
+#define POSHOLD_TASK_RATE_HZ    50
+
 /*
  * In-SRAM Parameter Group Configuration (Ground Truth 3 + Phase 4 PG Shrinking):
  * Single PID/Rate/Battery profile + 10 mode slots + no RC adjustments/customMotorMixer

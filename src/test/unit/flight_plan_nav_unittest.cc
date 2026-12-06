@@ -608,6 +608,38 @@ TEST_F(FlightPlanNavTest, HoldWithDurationEntersHoldingThenAdvances)
     EXPECT_EQ(g_setTargetCalls, 2);
 }
 
+TEST_F(FlightPlanNavTest, Phase9_FiveWaypointMissionHoldsEachPointForFiveSeconds)
+{
+    constexpr uint8_t waypointCount = 5;
+    constexpr timeUs_t holdUs = 5'000'000;
+    for (uint8_t seq = 0; seq < waypointCount; ++seq) {
+        addWaypoint(10 + seq * 10, 20 + seq * 10, 15000, WAYPOINT_TYPE_HOLD, 0, 50);
+    }
+
+    g_stubMicros = TIMEUS_MAX - 2'000'000;
+    flightPlanNavEngage();
+
+    for (uint8_t seq = 0; seq < waypointCount; ++seq) {
+        SCOPED_TRACE(seq);
+        ASSERT_EQ(flightPlanNavGetState(), FP_NAV_TARGETING);
+        ASSERT_EQ(flightPlanNavGetCurrentIndex(), seq);
+        triggerReached();
+        ASSERT_EQ(flightPlanNavGetState(), FP_NAV_HOLDING);
+
+        // The first hold crosses the clock boundary. Each later hold must get
+        // its own five seconds instead of inheriting time from the previous one.
+        g_stubMicros += holdUs - 1;
+        flightPlanNavUpdate(g_stubMicros);
+        ASSERT_EQ(flightPlanNavGetState(), FP_NAV_HOLDING);
+        EXPECT_EQ(flightPlanNavGetCurrentIndex(), seq);
+        ++g_stubMicros;
+        flightPlanNavUpdate(g_stubMicros);
+    }
+
+    EXPECT_EQ(flightPlanNavGetState(), FP_NAV_COMPLETE);
+    EXPECT_EQ(g_disarmCalls, 0);
+}
+
 TEST_F(FlightPlanNavTest, HoldWithZeroDurationAdvancesImmediately)
 {
     addWaypoint(10, 20, 15000, WAYPOINT_TYPE_HOLD, 0, 0);
@@ -1419,6 +1451,38 @@ TEST_F(FlightPlanNavTest, LandWaypointWithDurationLoitersThenDescends)
     EXPECT_NEAR(g_lastTarget.targetEfM.z, 30.0f - 200.0f, 0.1f);
 }
 
+TEST_F(FlightPlanNavTest, Phase9_TouchdownBounceRestartsTheContinuousQuietTimer)
+{
+    addWaypoint(10, 20, 15000, WAYPOINT_TYPE_LAND);
+    g_stubMicros = 1'000'000;
+    flightPlanNavEngage();
+    triggerReached();
+    ASSERT_EQ(flightPlanNavGetState(), FP_NAV_LANDING);
+
+    auto tickWithVerticalVelocity = [&](timeUs_t elapsedUs, float verticalVelocityCmS) {
+        g_stubMicros += elapsedUs;
+        g_stubEstimate.velocity.v[ENU_U] = verticalVelocityCmS;
+        flightPlanNavUpdate(g_stubMicros);
+    };
+    tickWithVerticalVelocity(20'000, -40.0f);
+    tickWithVerticalVelocity(20'000, 0.0f); // Start the touchdown timer.
+    tickWithVerticalVelocity(900'000, 0.0f);
+    EXPECT_EQ(g_disarmCalls, 0);
+
+    tickWithVerticalVelocity(20'000, 60.0f); // Bounce breaks the quiet window.
+    tickWithVerticalVelocity(20'000, 0.0f);
+    tickWithVerticalVelocity(999'999, 0.0f);
+    ASSERT_EQ(flightPlanNavGetState(), FP_NAV_LANDING);
+    EXPECT_EQ(g_disarmCalls, 0);
+
+    tickWithVerticalVelocity(1, 0.0f);
+    EXPECT_EQ(flightPlanNavGetState(), FP_NAV_COMPLETE);
+    EXPECT_EQ(g_disarmCalls, 1);
+    EXPECT_EQ(g_lastDisarmReason, DISARM_REASON_LANDING);
+    tickWithVerticalVelocity(20'000, 0.0f);
+    EXPECT_EQ(g_disarmCalls, 1);
+}
+
 TEST_F(FlightPlanNavTest, LandLoiterExpiryWithLostTargetRedispatchesLeg)
 {
     const int32_t lonUnitsFor10m = (int32_t)((10.0f / 111319.49f) * 1.0e7f);
@@ -1470,6 +1534,63 @@ TEST_F(FlightPlanNavSafetyTest, EstimatorInvalidAbortsMission)
     EXPECT_EQ(flightPlanNavGetState(), FP_NAV_ABORTED);
     EXPECT_EQ(flightPlanNavGetAbortReason(), FP_ABORT_ESTIMATOR);
     EXPECT_GE(g_clearTargetCalls, 1);
+}
+
+TEST_F(FlightPlanNavSafetyTest, Phase9_EstimatorLossAtHoldDeadlineTakesPriorityOverNextWaypoint)
+{
+    addWaypoint(10, 20, 15000, WAYPOINT_TYPE_HOLD, 0, 50);
+    addWaypoint(30, 40, 15000, WAYPOINT_TYPE_FLYOVER);
+    g_stubMicros = 1'000'000;
+    flightPlanNavEngage();
+    triggerReached();
+    ASSERT_EQ(flightPlanNavGetState(), FP_NAV_HOLDING);
+    const int dispatches = g_setTargetCalls;
+
+    // Both events are due on one tick. Position loss must win over advancing.
+    g_stubValidXY = false;
+    g_stubMicros += 5'000'000;
+    flightPlanNavUpdate(g_stubMicros);
+    ASSERT_EQ(flightPlanNavGetState(), FP_NAV_ABORTED);
+    EXPECT_EQ(flightPlanNavGetAbortReason(), FP_ABORT_ESTIMATOR);
+    EXPECT_EQ(flightPlanNavGetCurrentIndex(), 0);
+    EXPECT_EQ(g_setTargetCalls, dispatches);
+    EXPECT_FALSE(g_lastTarget.valid);
+
+    // Recovery alone must not start the next leg or clear the latched abort.
+    g_stubValidXY = true;
+    g_stubMicros += 40'000;
+    flightPlanNavUpdate(g_stubMicros);
+    EXPECT_EQ(flightPlanNavGetState(), FP_NAV_ABORTED);
+    EXPECT_EQ(g_setTargetCalls, dispatches);
+}
+
+TEST_F(FlightPlanNavSafetyTest, Phase9_LateArrivalCallbackCannotAdvanceAnAbortedMission)
+{
+    addWaypoint(200000, 0, 15000, WAYPOINT_TYPE_HOLD, 0, 50);
+    addWaypoint(300000, 0, 15000, WAYPOINT_TYPE_FLYOVER);
+    g_stubMicros = 1'000'000;
+    flightPlanNavEngage();
+    ASSERT_EQ(flightPlanNavGetState(), FP_NAV_TARGETING);
+    const auto arrival = g_lastTarget.callback;
+    void *const arrivalContext = g_lastTarget.userData;
+    ASSERT_NE(arrival, nullptr);
+    const int dispatchedBeforeAbort = g_setTargetCalls;
+
+    g_stubValidXY = false;
+    g_stubMicros += 20'000;
+    flightPlanNavUpdate(g_stubMicros);
+    ASSERT_EQ(flightPlanNavGetState(), FP_NAV_ABORTED);
+
+    // A callback queued for the abandoned leg can arrive around the abort.
+    // Even if the position estimate has since recovered, only re-engagement
+    // should let the executor issue another target.
+    g_stubValidXY = true;
+    arrival(arrivalContext);
+    EXPECT_EQ(flightPlanNavGetState(), FP_NAV_ABORTED);
+    EXPECT_EQ(flightPlanNavGetAbortReason(), FP_ABORT_ESTIMATOR);
+    EXPECT_EQ(flightPlanNavGetCurrentIndex(), 0);
+    EXPECT_EQ(g_setTargetCalls, dispatchedBeforeAbort);
+    EXPECT_FALSE(g_lastTarget.valid);
 }
 
 TEST_F(FlightPlanNavSafetyTest, NoProgressForStallWindowAborts)

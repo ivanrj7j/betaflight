@@ -1501,6 +1501,53 @@ aries_phase8_mavlink_boot_unittest_DEFINES := \
 aries_phase8_mavlink_boot_unittest_INCLUDE_DIRS := \
 		$(ARIES_UNIT_INCLUDE_DIRS)
 
+aries_phase9_rate_and_nav_unittest_SRC := \
+		$(USER_DIR)/flight/position.c \
+		$(USER_DIR)/flight/position_estimator.c \
+		$(USER_DIR)/flight/position_filter.c \
+		$(USER_DIR)/flight/position_nav.c \
+		$(USER_DIR)/flight/alt_hold_multirotor.c \
+		$(USER_DIR)/flight/pos_hold_multirotor.c \
+		$(USER_DIR)/flight/autopilot_multirotor.c \
+		$(USER_DIR)/flight/flight_plan_nav.c \
+		$(USER_DIR)/flight/gps_rescue_multirotor.c \
+		$(USER_DIR)/flight/failsafe.c \
+		$(USER_DIR)/telemetry/mavlink_mission.c \
+		$(USER_DIR)/pg/pg.c \
+		$(USER_DIR)/pg/autopilot.c \
+		$(USER_DIR)/pg/flight_plan.c \
+		$(USER_DIR)/pg/gps.c \
+		$(USER_DIR)/pg/alt_hold_multirotor.c \
+		$(USER_DIR)/pg/pos_hold_multirotor.c \
+		$(USER_DIR)/pg/gps_rescue_multirotor.c \
+		$(USER_DIR)/pg/rx.c \
+		$(USER_DIR)/fc/rc_modes.c \
+		$(USER_DIR)/fc/runtime_config.c \
+		$(USER_DIR)/common/bitarray.c \
+		$(USER_DIR)/common/crc.c \
+		$(USER_DIR)/common/filter.c \
+		$(USER_DIR)/common/maths.c \
+		$(USER_DIR)/common/streambuf.c \
+		$(USER_DIR)/common/vector.c
+
+ARIES_PHASE9_RATE_HZ ?= 50
+
+aries_phase9_rate_and_nav_unittest_DEFINES := \
+		USE_GPS= \
+		USE_BARO= \
+		USE_GPS_RESCUE= \
+		ENABLE_RESCUE_PLAN=1 \
+		USE_ALTITUDE_HOLD= \
+		USE_POSITION_HOLD= \
+		USE_FLIGHT_PLAN= \
+		ENABLE_FLIGHT_PLAN=1 \
+		USE_TELEMETRY= \
+		USE_TELEMETRY_MAVLINK= \
+		ENABLE_TELEMETRY_MAVLINK_MISSION=1 \
+		TASK_POSITION_RATE_HZ=$(ARIES_PHASE9_RATE_HZ) \
+		ALTHOLD_TASK_RATE_HZ=$(ARIES_PHASE9_RATE_HZ) \
+		POSHOLD_TASK_RATE_HZ=$(ARIES_PHASE9_RATE_HZ)
+
 telemetry_mavlink_mission_wing_unittest_SRC := \
 		$(USER_DIR)/telemetry/mavlink_mission.c \
 		$(USER_DIR)/pg/flight_plan.c \

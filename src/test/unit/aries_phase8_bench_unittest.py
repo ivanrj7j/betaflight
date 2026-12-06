@@ -137,6 +137,22 @@ class StartupTest(unittest.TestCase):
             self.suite.receive({"HEARTBEAT"})
         self.assertIsNone(self.suite.target)
 
+    def test_heartbeat_timeout_with_only_phase9_cli_markers_names_the_observed_bytes(self):
+        # Phase 9 received only the CLI delimiters after the third heartbeat.
+        for chunks in ((b"\x02\x03",), (b"\x02", b"\x03")):
+            with self.subTest(chunks=chunks):
+                self.replay(*chunks)
+                suite = harness.Suite(self.link, self.suite.m, self.args, self.log)
+
+                with self.assertRaises(TimeoutError) as error:
+                    suite.receive({"HEARTBEAT"})
+
+                diagnostic = str(error.exception)
+                self.assertRegex(diagnostic, r"(?i)HEARTBEAT.*\bCLI\b")
+                self.assertIn("02 03", diagnostic)
+                self.assertNotRegex(diagnostic, r"(?i)HBHEX|T2FRZ|valid MSP")
+                self.assertIsNone(suite.target)
+
     def test_heartbeat_timeout_with_valid_msp_reply_reports_wrong_wire_protocol(self):
         # MSP_API_VERSION reply from phase8.log, including the valid XOR byte.
         self.replay(bytes.fromhex("24 4D 3E 03 01 00 01 31 32"))

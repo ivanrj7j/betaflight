@@ -22,7 +22,9 @@
 
 #include "common/time.h"
 
+#ifndef TASK_POSITION_RATE_HZ
 #define TASK_POSITION_RATE_HZ 100
+#endif
 
 typedef enum {
     ALTITUDE_SOURCE_DEFAULT = 0,

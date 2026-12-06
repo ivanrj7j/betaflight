@@ -22,7 +22,9 @@
 
 #include "common/time.h"
 
+#ifndef POSHOLD_TASK_RATE_HZ
 #define POSHOLD_TASK_RATE_HZ 100 // hz
+#endif
 
 void posHoldInit(void);
 bool posHoldUpdateCheck(timeUs_t currentTimeUs, timeDelta_t currentDeltaTimeUs);

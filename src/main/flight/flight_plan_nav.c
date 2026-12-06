@@ -2111,7 +2111,7 @@ static void updateWingLanding(timeUs_t currentTimeUs)
 static void onWaypointReached(void *userData)
 {
     UNUSED(userData);
-    if (!fp.active) {
+    if (!fp.active || fp.state != FP_NAV_TARGETING) {
         return;
     }
 

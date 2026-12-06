@@ -24,6 +24,7 @@ extern "C" {
 // linear acceleration in ENU (cm/s^2).
 void getLinearAccelENU(float *accelEast, float *accelNorth, float *accelUp);
 bool gpsMeasurementReadyForFusion(timeUs_t nowUs);
+bool baroMeasurementReadyForFusion(timeUs_t nowUs);
 
 #include "io/gps.h"
 
@@ -198,6 +199,75 @@ TEST_F(PositionEstimatorTest, GPSUpsamplingTracksSourceFrequency)
     EXPECT_TRUE(gpsMeasurementReadyForFusion(50000));
     EXPECT_TRUE(gpsMeasurementReadyForFusion(240000));
     EXPECT_FALSE(gpsMeasurementReadyForFusion(250000));
+}
+
+TEST_F(PositionEstimatorTest, Phase9_GnssDropoutExpiresAcrossClockWrapAtBothNavigationRates)
+{
+    constexpr timeUs_t lastFixUs = TIMEUS_MAX - 30'000;
+    for (timeUs_t tickUs : {20'000, 40'000}) {
+        SCOPED_TRACE(tickUs);
+        positionEstimatorInit();
+        gpsAlwaysHasNewData = false;
+        gpsDataFrequencyHz = 10.0f;
+        gpsDataIsNew = true;
+
+        ASSERT_TRUE(gpsMeasurementReadyForFusion(lastFixUs));
+        // Continue stepping the estimator at the Phase 9 cadence while the
+        // receiver goes silent. A timestamp wrap must never make old data fresh.
+        for (timeUs_t elapsed = tickUs; elapsed < 100'000; elapsed += tickUs) {
+            EXPECT_TRUE(gpsMeasurementReadyForFusion(lastFixUs + elapsed));
+        }
+        EXPECT_FALSE(gpsMeasurementReadyForFusion(lastFixUs + 100'000));
+        EXPECT_FALSE(gpsMeasurementReadyForFusion(lastFixUs + 100'000 + tickUs));
+
+        const timeUs_t recoveredUs = lastFixUs + 100'000 + 2 * tickUs;
+        gpsDataIsNew = true;
+        EXPECT_TRUE(gpsMeasurementReadyForFusion(recoveredUs));
+        EXPECT_TRUE(gpsMeasurementReadyForFusion(recoveredUs + tickUs));
+    }
+}
+
+TEST_F(PositionEstimatorTest, Phase9_UnavailableGnssRateDoesNotExtendPreviousFreshnessWindow)
+{
+    gpsAlwaysHasNewData = false;
+    gpsDataFrequencyHz = 10.0f;
+    gpsDataIsNew = true;
+    ASSERT_TRUE(gpsMeasurementReadyForFusion(10'000));
+
+    // A fresh observation with unknown cadence can be fused once. Reusing the
+    // previous rate after the transition would silently extend its lifetime.
+    gpsDataFrequencyHz = 0.0f;
+    gpsDataIsNew = true;
+    EXPECT_TRUE(gpsMeasurementReadyForFusion(50'000));
+    EXPECT_FALSE(gpsMeasurementReadyForFusion(70'000));
+    EXPECT_FALSE(gpsMeasurementReadyForFusion(90'000));
+}
+
+TEST_F(PositionEstimatorTest, Phase9_BaroFutureSampleWaitsAndExpiresAtItsOwnDeadline)
+{
+    baroUseFakeMicrosTimestamp = false;
+    baroSampleTimeUs = 120'000;
+    baroSampleIntervalUs = 40'000;
+    EXPECT_FALSE(baroMeasurementReadyForFusion(119'999));
+    EXPECT_TRUE(baroMeasurementReadyForFusion(120'000));
+    EXPECT_TRUE(baroMeasurementReadyForFusion(159'999));
+    EXPECT_FALSE(baroMeasurementReadyForFusion(160'000));
+
+    // Readiness resumes when a genuinely new conversion arrives.
+    baroSampleTimeUs = 200'000;
+    EXPECT_TRUE(baroMeasurementReadyForFusion(200'000));
+}
+
+TEST_F(PositionEstimatorTest, Phase9_DelayedBaroDeliveryDoesNotRefreshAnExpiredSample)
+{
+    baroUseFakeMicrosTimestamp = false;
+    baroSampleTimeUs = TIMEUS_MAX - 10'000;
+    baroSampleIntervalUs = 40'000;
+    EXPECT_FALSE(baroMeasurementReadyForFusion(baroSampleTimeUs + 40'001U));
+
+    baroSampleTimeUs += 50'000U;
+    EXPECT_TRUE(baroMeasurementReadyForFusion(baroSampleTimeUs + 20'000U));
+    EXPECT_FALSE(baroMeasurementReadyForFusion(baroSampleTimeUs + 40'000U));
 }
 
 TEST_F(PositionEstimatorTest, RangefinderPreferFallsBackAndRecovers)

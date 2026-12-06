@@ -840,6 +840,16 @@ TEST_F(PosHoldTest, FeedforwardIsIndependentOfTaskRate)
     EXPECT_NEAR(accel50, accel100, 0.1f);
 }
 
+TEST_F(PosHoldTest, Phase9_AccelerationFeedforwardMatchesAt25And50Hz)
+{
+    constexpr float acceleration = 200.0f;
+    const float at25Hz = navFeedforwardAtRate(25, acceleration) - navFeedforwardAtRate(25, 0.0f);
+    const float at50Hz = navFeedforwardAtRate(50, acceleration) - navFeedforwardAtRate(50, 0.0f);
+
+    EXPECT_NEAR(at50Hz, 0.6f, 0.1f);
+    EXPECT_NEAR(at25Hz, at50Hz, 0.1f);
+}
+
 TEST_F(PosHoldTest, ReleasingSticksBrakesThenHolds)
 {
     initAndSettleAt(0, 0, 0);

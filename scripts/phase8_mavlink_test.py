@@ -171,7 +171,9 @@ class Suite:
         self.rx_bytes = 0
         self._msp_buf = bytearray()
         self._marker_tail = b""
-        self._diag_marker_seen = False
+        self._hbhex_seen = False
+        self._t2frz_seen = False
+        self._cli_marker_seen = False
         self._valid_msp_seen = False
         self._other_autopilots = []
         self.log = log
@@ -186,8 +188,12 @@ class Suite:
             return
         self.rx_bytes += len(raw)
         window = self._marker_tail + raw
-        if any(marker in window for marker in (b"[HBHEX", b"[T2FRZ", b"\x02\x03")):
-            self._diag_marker_seen = True
+        if b"[HBHEX" in window:
+            self._hbhex_seen = True
+        if b"[T2FRZ" in window:
+            self._t2frz_seen = True
+        if b"\x02\x03" in window:
+            self._cli_marker_seen = True
         self._marker_tail = window[-64:]
 
         self._msp_buf.extend(raw)
@@ -245,12 +251,18 @@ class Suite:
         if self._other_autopilots:
             seen = ", ".join(self._other_autopilots)
             return f"waiting for HEARTBEAT from {expected}: observed autopilot heartbeat(s) from {seen} instead"
-        if self._valid_msp_seen and self._diag_marker_seen:
-            return "waiting for HEARTBEAT: received valid MSP reply frame(s) and [HBHEX] diagnostic traffic instead of MAVLink (check firmware profile)"
+        evidence = []
         if self._valid_msp_seen:
-            return "waiting for HEARTBEAT: received valid MSP reply frame(s) instead of MAVLink (check firmware profile)"
-        if self._diag_marker_seen:
-            return "waiting for HEARTBEAT: observed [HBHEX] diagnostic traffic instead of MAVLink (check firmware profile)"
+            evidence.append("valid MSP reply frame(s)")
+        if self._hbhex_seen:
+            evidence.append("[HBHEX] diagnostic traffic")
+        if self._t2frz_seen:
+            evidence.append("[T2FRZ] diagnostic traffic")
+        if self._cli_marker_seen:
+            evidence.append("CLI delimiters 02 03")
+        if evidence:
+            summary = evidence[0] if len(evidence) == 1 else f"{', '.join(evidence[:-1])} and {evidence[-1]}"
+            return f"waiting for HEARTBEAT: received {summary} instead of MAVLink (check firmware profile)"
         if self.rx_bytes == 0:
             return "waiting for HEARTBEAT: no serial bytes received (0 bytes observed)"
         return f"waiting for HEARTBEAT: received {self.rx_bytes} unclassified byte(s) without a valid heartbeat"
