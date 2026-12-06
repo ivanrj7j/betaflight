@@ -1,0 +1,256 @@
+# Optimization Phase 10: Asynchronous SPI3 Flight Logger, MAVLink Log Transfer & System Verification
+
+> **Status:** PASS (Host C++/Python Suites, SPI3 MMIO Isolation, Real Scheduler + MAVLink Wire Integration, RV32I Clean/Probe/`LEAN_MSP`/`BENCH` Builds, 10-Point ELF Invariants & Combined Phase 9+10 Dry-Run Audit Complete; Physical Hardware Soak & `4C`/`4D` Rehearsal Pending Host Flash)  
+> **Git Commit / Branch:** `be59efa2c` base (`phase 9`) + Phase 10 changes on `optimization/nidar-v2-2-footprint-and-nav`  
+> **Primary Scope:** Bus isolation fix ([`bus_spi_aries.c`](../../src/platform/ARIES/bus_spi_aries.c)), isolated polled SPI3 MMIO driver ([`spi3_flash_aries.h`](../../src/platform/ARIES/include/platform/spi3_flash_aries.h), [`spi3_flash_aries.c`](../../src/platform/ARIES/spi3_flash_aries.c)), async AT25SF161 partition logger & power-loss recovery engine ([`aries_logger.h`](../../src/main/flight/aries_logger.h), [`aries_logger.c`](../../src/main/flight/aries_logger.c), [`aries_logger_task.c`](../../src/main/flight/aries_logger_task.c)), MAVLink v2 `LOG_*` transfer microservice ([`mavlink_log.h`](../../src/main/telemetry/mavlink_log.h), [`mavlink_log.c`](../../src/main/telemetry/mavlink_log.c), [`mavlink.c`](../../src/main/telemetry/mavlink.c)), scheduler/arming lifecycle ([`scheduler.h`](../../src/main/scheduler/scheduler.h), [`tasks.c`](../../src/main/fc/tasks.c), [`init.c`](../../src/main/fc/init.c), [`core.c`](../../src/main/fc/core.c)), host extraction client ([`phase8_mavlink_test.py`](../../scripts/phase8_mavlink_test.py)), and host test suites ([`aries_phase10_logger_unittest.cc`](../../src/test/unit/aries_phase10_logger_unittest.cc), [`aries_phase10_integration_unittest.cc`](../../src/test/unit/aries_phase10_integration_unittest.cc), [`aries_phase8_bench_unittest.py`](../../src/test/unit/aries_phase8_bench_unittest.py)).  
+> **IMPORTANT — BENCH ROUTING & FEATURE GATES:** [`target.h`](../../src/platform/ARIES/target/ARIESV3/target.h#L95-L99) retains `#undef USE_GPS`, `#undef USE_GPS_RESCUE`, `#undef USE_ALTITUDE_HOLD`, and `#undef USE_POSITION_HOLD` pending `[PENDING CONFIRMATION 1..3]` ([`CRITICAL_KNOWLEDGE_GAPS_AND_ASSUMPTIONS.md`](../../knowledgebase/CRITICAL_KNOWLEDGE_GAPS_AND_ASSUMPTIONS.md)), while `ARIES_FLIGHT_MODE=MAVLINK_ONLY` retains Phase 8's temporary `UART0` (`115200` baud) MAVLink v2 transport routing for USB bench testing. Full combined Phase 9+10 sizing (`218,502 B` SRAM) was verified via a clean auto-reverted dry-run RV32I link.  
+> **Implementation Blueprint & Test Plans:** [`opt_phase_10_unit_test_plan.md`](opt_phase_10_unit_test_plan.md), [`opt_phase_10_implementation_guide.md`](opt_phase_10_implementation_guide.md), [`06_10_PHASE_IMPLEMENTATION_PLAN.md`](../../knowledgebase/optimization/06_10_PHASE_IMPLEMENTATION_PLAN.md), [`02_HARDWARE_BUSES_PINS_AND_SILICON_CONSTRAINTS.md`](../../knowledgebase/optimization/02_HARDWARE_BUSES_PINS_AND_SILICON_CONSTRAINTS.md)
+
+---
+
+## 1. High-Level Executive Overview & Silicon Context
+
+Optimization Phase 10 implements onboard blackbox-equivalent flight telemetry persistence (`NIDAR §8.39`) on the C-DAC ARIES v3.0 (`THEJAS32` / `VEGA ET1031` RV32I @ `100 MHz`, soft-float, `242 KB` / `247,808 B` SRAM ceiling from `0x00202000`) within four strict physical constraints:
+
+1. **No Bloat or Legacy Storage Stack:** [`aries_target_config_unittest.cc`](../../src/test/unit/aries_target_config_unittest.cc#L178) forbids `USE_SDCARD`, `USE_FLASHFS`, `USE_BLACKBOX`, and `CONFIG_IN_FLASH`. Rather than reviving Betaflight's ~45 KB `flashfs`/`blackbox` tree, Phase 10 implements a dedicated pure-integer logger (`USE_ARIES_SPI3_LOGGER`) consuming **`12,880 B`** additional SRAM in `MAVLINK_ONLY` (`142,906 B` total vs `130,026 B` in Phase 8/9) and **`12,988 B`** delta on top of the full Phase 9 navigation stack (`218,502 B` vs `205,514 B`).
+2. **Physical `SPI3` (`0x10200200`) Isolation from `SPI0` (`ICM-42688P`):**
+   - [`bus_spi_aries.c`](../../src/platform/ARIES/bus_spi_aries.c) previously aliased any non-SPI0/1/2 controller pointer onto `SPIDEV_1` (`SPI0` IMU). Fixing `thejas32_spi_device_from_hw()` to return `SPIINVALID`, guarding `spiDevice[dev].errorCount++`, and implementing [`spi3_flash_aries.c`](../../src/platform/ARIES/spi3_flash_aries.c) as a standalone Mode 3 / `DIV_8` (`12.5 MHz`) / `CSAAT` polled engine prevents SPI3 NOR faults or timeouts from corrupting IMU bus registers or `SPIDEV_1.errorCount`.
+3. **Bootloader/Firmware Floor Protection & Power-Loss-Safe Framing:**
+   - All writes and `4 KiB` sector erases are strictly bounded to `[0x080000, 0x200000)` (`1.5 MiB` upper portion of the onboard `2 MiB` `AT25SF161`, JEDEC `1f:86:01`). Whole-chip erase (`0x60`/`0xC7`) is never emitted, and sector erase is blocked whenever armed or actively recording.
+   - Each payload slice (`<= 240 B`) is framed with a `16 B` `ARLG` (`crc16_ccitt_update` + `fnv_update`) header, and each closed flight appends a committed `20 B` `COMMIT` trailer so torn mid-write power cuts never promote corrupt sessions or clobber earlier flights. When full, recording halts cleanly instead of overwriting earlier flights.
+4. **Non-Blocking Scheduling & MAVLink Post-Flight Extraction:**
+   - `TASK_ARIES_LOGGER` runs at `100 Hz` (`TASK_PRIORITY_LOW`), capturing packed `34 B` integer `ariesLogRecord_t` records at `50 Hz` nominally (`20 ms`) and pacing down to `20 Hz` (`50 ms`) when the NOR writer is busy, with zero `float`/`double`/64-bit div operations and strictly bounded `<= 260 B` SPI transactions per service tick.
+   - [`mavlink_log.c`](../../src/main/telemetry/mavlink_log.c) exposes standard MAVLink `LOG_REQUEST_LIST` (`#117`), `LOG_ENTRY` (`#118`), `LOG_REQUEST_DATA` (`#119`), `LOG_DATA` (`#120`), `LOG_ERASE` (`#121`), and `LOG_REQUEST_END` (`#122`) with TX queue headroom protection (`reserveUrgent = true`), rival-peer isolation, exact-90-multiple EOF signaling, and armed erase refusal, paired with `--log-list` / `--log-download` / `--log-erase` in [`phase8_mavlink_test.py`](../../scripts/phase8_mavlink_test.py).
+
+---
+
+## 2. Unit Test Design Rationales (Living Documentation)
+
+### A. Focused Logger Unit Suite ([`aries_phase10_logger_unittest.cc`](../../src/test/unit/aries_phase10_logger_unittest.cc) — `22/22` PASS via [`aries_phase10_logger_test_adapter.c`](../../src/test/unit/aries_phase10_logger_test_adapter.c))
+
+All 22 user-authored unit tests in `Phase10LoggerTest` moved from the initial `0/22` RED baseline to `22/22` PASS against real production [`aries_logger.c`](../../src/main/flight/aries_logger.c), removing the temporary `Makefile` exclusion guard:
+
+| Test Group | Key Tests Verified (`22` Total) | Condition & AAA Contract | Real-World Flight / Silicon Failure Consequence |
+| :--- | :--- | :--- | :--- |
+| **Probe & JEDEC ID** | `ProbeSelectsSpi3AndUsesTheAt25sf161Id`, `InvalidOrIncompleteJedecIdLeavesStorageUnavailable` | Issue `PROBE` across `FakeNor` at `0x10200200`; inject bad manufacturer/capacity (`FF`/`00`) and verify `UNAVAILABLE`. | Misrouted SPI controller or absent U5 NOR would write blindly to floating MISO or corrupt IMU SPI0. |
+| **Partition & Input Guards** | `InvalidPartitionsFailBeforeAnySpiTraffic`, `InvalidRangesAndNullBuffersCannotMutateFlash`, `EmptyRequestsIssueNoFlashCommands` | Attempt `< 0x080000`, `> 0x200000`, inverted/unaligned partitions, null buffers, OOB offsets, 0-length ops; assert zero SPI traffic. | Unbounded offsets or `< 0x080000` erases would overwrite the external flash image / bootloader recovery area. |
+| **Page Split, Erase, WEL & Readback** | `ProgramsSplitAtEveryPageBoundaryWithoutChangingNeighbors`, `LastPartitionByteReadsAndWritesWithAdjacentBytesIntact`, `SectorEraseRejectsUnalignedOrCrossPartitionRequests`, `WriteEnableDeniedPreventsBothMutatingCommands`, `ProgramReadbackMismatchIsReported` | Cross `256 B` page boundaries, verify last partition byte while guarding adjacent sentinels, refuse unaligned erase, verify `RDSR.WEL` before mutating, inject readback mismatch. | Unsplit page writes wrap at `256 B` page boundaries in `AT25SF161`, silently destroying byte `0` of the page. |
+| **Faults, WIP Yield & Clock Wrap** | `SpiFaultDuringProgramAllowsLaterRequest`, `BusyProgramYieldsAcrossClockWrapBeforeCompleting`, `StuckNorTimesOutAcrossWrapAndRecoversWhenReady`, `EraseStaysPendingUntilTheNorReportsReady` | Hold `WIP=1` across `UINT32_MAX -> 0` wrap, simulate stuck busy NOR beyond `timeoutUs`, fail mid-SPI and retry later. | Blocking `while(WIP)` hangs the `100 MHz` FC for `60–300 ms` per sector erase or crashes across `71.58 min` `micros()` wrap. |
+| **Session Lifecycle & Power-Loss Cuts** | `DisabledRecorderDoesNotProgramOrErase`, `BlankVolumeAndEmptyStopExposeNoPayload`, `EnqueueOwnsBytesAndClosePublishesOneLog`, `CloseRemainsPendingUntilBusyFlashCanCommitTheLog`, `PartialReadsHonorCommittedLengthAndPreserveOutputCanary`, `CompletedLogsSurviveRebootWithStableIds`, `RecordsSpanningPagesExportInOrderAfterReboot`, `TornFirstProgramOfNewSessionPreservesEarlierCommittedLog` | Disable recording, close empty log, overwrite caller buffer immediately after `append()`, stop under busy flash, test partial offset/canary reads, reboot scan across multiple page-spanning sessions, cut mid-first-frame of Session 2. | Uncommitted torn frames after battery unplug or brownout would wipe all prior blackbox logs on reboot. |
+
+### B. Full Integration, Driver, Scheduler, Schema & Wire Suite ([`aries_phase10_integration_unittest.cc`](../../src/test/unit/aries_phase10_integration_unittest.cc) — `10/10` PASS)
+
+| Test Case | Condition Under Test (AAA) | Expected Outcome | Real-World Flight / Silicon Failure Consequence |
+| :--- | :--- | :--- | :--- |
+| **`Spi3Driver_InitConfiguresMode3Div8AndLeavesSpi0Untouched`** | Set non-zero `SPI0` control/baud/status and `SPIDEV_1.errorCount = 7`; call `ariesSpi3FlashInit()`. | `thejas32_host_spi[3]` set to `DIV_8` (`12.5 MHz`) Mode 3; `SPI0` registers and `errorCount` untouched. | Shared init side effects would reset IMU SPI0 clock/phase, scrambling gyro samples mid-boot. |
+| **`Spi3Driver_TransfersCleanlyClearsCsaatAndIsolatesSpi0Errors`** | Execute 4 B MMIO transfer on `0x10200200`; inject invalid controller `SPI0` base, null TX, and `bus_spi_aries.c` polled timeout on `THEJAS32_SPI3_BASE`. | Valid read populates `rx` and clears `CSAAT`; errors fail cleanly with `spiDevice[SPIDEV_1].errorCount == 0`. | `bus_spi_aries.c` previously incremented `SPIDEV_1` on unknown base addresses, falsely tripping IMU hardware fault heuristics. |
+| **`Spi3Driver_BusyRxTimeoutAndOverrunIsolateRecoveryAndCountErrors`** | Inject `BUSY`, missing `RX_COMPLETE`, and `OVERRUN` on `thejas32_host_spi[3]`, then restore healthy flags. | Each fault aborts within timeout, resets SPI3 (`CSAAT = 0`), increments `ariesSpi3FlashErrorCount()` (`1, 2, 3`), then recovers cleanly. | Hung or noisy flash traces would lock SPI3 forever or hold CS asserted across subsequent commands. |
+| **`Scheduler_RunsGyroAndRxWithoutStarvationUnderBusyFlash`** | Run real `scheduler()` (`TASK_GYRO`/`FILTER`/`PID` @ `1 kHz`, `TASK_RX` @ `50 Hz`, `TASK_ARIES_LOGGER` @ `100 Hz`, `TASK_TELEMETRY` @ `250 Hz`) for `500 ms` with `nor.busyPollsLeft = 500`. | `gyro >= 480`, `pid >= 480`, `rx >= 24`, `logger >= 40`, then disarmed commit publishes Log 1 cleanly. | Synchronous or unbounded flash polling inside `scheduler()` would drop realtime IMU/PID loops in flight. |
+| **`SchemaCapture_ValidFlagsSignedExtremesAnd32BitTimeWrap`** | Probe missing vs configured sensors, then log negative attitude/current/altitude across `0xFFFFFF80 -> 0x00004DA0` (`50 Hz`) and busy `20 Hz` pacing (`0x00011110`); reboot & read raw bytes. | `validFlags` accurately separates real `0` from absent telemetry (`0x00F9`), and all `34 B` integer fields match bit-for-bit across `UINT32_MAX` rollover. | Unmarked zeros or sign/endian mismatches would corrupt post-flight attitude, altitude, and battery diagnostics. |
+| **`PowerLoss_MidDataAndMidCommitPreserveCommittedFlights`** | Commit Flight 1 (`102 B`), cut SPI power mid-`DATA` of Flight 2, reboot, verify Flight 1 intact, record Flight 3 and cut mid-`COMMIT`, reboot, record Flight 4. | Uncommitted Flight 2 & Flight 3 torn frames are skipped onto blank pages while Flight 1 & post-cut Flight 4 stay intact (`2` logs). | A crash or battery ejection during the final `COMMIT` frame would lose the earlier healthy flight record. |
+| **`PartitionExhaustion_StopsCleanlyAndArmedBlocksErase`** | Use `12 KiB` partition `[0x080000, 0x083000)` with sentinel bytes outside bounds; fill flash past capacity, test erase while armed then disarmed. | Recording halts at `storageFull`, `droppedRecords > 0`, Log 1 stays readable, armed erase returns `BUSY`, disarmed erase clears only `[0x080000, 0x083000)`. | Wraparound overwrite or out-of-partition erase would erase earlier evidence or corrupt lower flash sectors. |
+| **`MavlinkWire_ListDownloadExact90EofSlicesUnknownAndCancel`** | Over real `mavlink.c` + `mavlink_log.c`, query empty flash, subrange `[2..3]`, `180 B` exact `2 * 90` log, exact/past EOF, unknown ID `99`, and `LOG_REQUEST_END`. | Empty volume reports `num_logs=0`; `180 B` log emits two `90 B` chunks + trailing `count=0` EOF; cancel halts further `LOG_DATA`. | Offsets multiple of `90 B` without trailing `count=0` hang GCS downloaders waiting for termination. |
+| **`MavlinkWire_WrongTargetRivalPeerDuplicateAndArmedErase`** | Send wrong `target_system=2`, duplicate active `LOG_REQUEST_DATA`, rival peer `(254, 190)` cancel/list mid-transfer, then `LOG_ERASE` armed vs disarmed. | Wrong target & rival peer ignored without corrupting the 306 B download; armed `LOG_ERASE` returns `STATUSTEXT` denial; disarmed clears partition. | Multi-GCS RF chatter or accidental GCS erase click while motors spin could interrupt or erase an active flight log. |
+| **`MavlinkWire_SevereTxBackpressurePreservesBytesAndAllowsCommandAck`** | Download `450 B` log across `160 B` TX FIFO draining `32 B/tick` while injecting `COMMAND_LONG(UINT16_MAX)` mid-stream. | Zero dropped/corrupted payload bytes across all `450 B + EOF` and `COMMAND_ACK(UNSUPPORTED)` still arrives cleanly. | Unthrottled bulk `LOG_DATA` bursts over `115200` baud would starve command ACKs or overflow TX rings. |
+
+### C. Python Host Extractor Suite ([`aries_phase8_bench_unittest.py`](../../src/test/unit/aries_phase8_bench_unittest.py) — `4/4` new `LogTransferTest`, `23/23` total PASS)
+
+- **`test_log_list_handles_empty_volume_and_sorted_entries`**: Confirms immediate `[]` on `num_logs=0`, wrong-peer filtering, and sorted `id` ordering.
+- **`test_log_download_handles_reorder_duplicates_and_dropped_slice_retry`**: Reassembles `210 B` across out-of-order `[180..210)`, duplicate `[180..210)`, and quiet-gap retry of dropped `[90..180)`, ending cleanly with `LOG_REQUEST_END`.
+- **`test_log_download_rejects_conflicting_duplicates_and_permanent_truncation`**: Rejects conflicting duplicate bytes and permanently truncated EOFs while sending `LOG_REQUEST_END`.
+- **`test_log_download_accepts_zero_length_and_decodes_34_byte_records`**: Verifies `0`-byte download plus exact `<BBHIhhhhhBBiiiBB` (`34 B`) decode across negative fields and `0xFFFFFFFC` timestamps, catching malformed magic/length inputs (and previously caught a missing 5th `h` format field during initial TDD!).
+
+---
+
+## 3. Code Implementation Rationales
+
+1. **SPI0 Error Isolation Fix ([`bus_spi_aries.c`](../../src/platform/ARIES/bus_spi_aries.c#L60-L95)):**
+   - Mapped `THEJAS32_SPI3_BASE` and any non-registered controller index to `SPIINVALID` instead of `SPIDEV_1` inside `thejas32_spi_device_from_hw()`.
+   - Propagated `bool *timedOut` out of `thejas32_spi_transfer_byte()` so `spiInternalReadWriteBufPolled()` detects hardware timeouts cleanly even when `dev == SPIINVALID`.
+2. **Standalone Polled `SPI3` NOR Controller Driver ([`spi3_flash_aries.h`](../../src/platform/ARIES/include/platform/spi3_flash_aries.h), [`spi3_flash_aries.c`](../../src/platform/ARIES/spi3_flash_aries.c)):**
+   - Targets explicit `THEJAS32_SPI3_BASE` (`0x10200200UL`), initializes `Baudrate = (1 << 4)` (`DIV_8 = 12.5 MHz`) and `Control = (3 << 4)` (`Mode 3`), holds `CSAAT` (`1UL << 8`) active across complete multi-byte transfers (`<= 260 B`), bounds wait loops to `4096` cycles with RVWMO `fence`, resets controller cleanly on `BUSY`/`OVERRUN`/RX timeout while tracking independent `ariesSpi3Errors`.
+3. **Async State Machine & Framed Log Store ([`aries_logger.h`](../../src/main/flight/aries_logger.h), [`aries_logger.c`](../../src/main/flight/aries_logger.c)):**
+   - **Partition Bounds:** Enforces `partitionStart >= 0x080000UL`, `partitionEnd <= 0x200000UL`, and `4 KiB` sector alignment on both initialization and every low-level erase request; chip erase is absent by construction.
+   - **Write Pipeline:** Non-blocking FSM steps `WAIT_PRE_READY` -> `ISSUE_WREN` (`0x06`) -> `VERIFY_WEL` (`RDSR & 0x02`) -> `PAGE_PROGRAM` (`0x02` split on `256 B` boundaries) -> `WAIT_POST_READY` (`RDSR & 0x01`) -> `VERIFY_READBACK`, yielding with `ARIES_LOG_BUSY` whenever WIP is asserted.
+   - **Recovery & Progress Timeout:** Reboot `PROBE` checks JEDEC `1f:86:01`, linearly validates `ARLG` (`crc16_ccitt_update` + `fnv_update`) chunks and `COMMIT` trailers (`max 32` logs), skips torn pages via `PROBE_STEP_SKIP_TORN_PAGE` without risking committed earlier sessions, and resets `opStartUs` on forward scan/read address advancement so multi-megabyte scans never falsely time out at `100 Hz`.
+   - **Capture Task & Lifecycle ([`aries_logger_task.c`](../../src/main/flight/aries_logger_task.c), [`tasks.c`](../../src/main/fc/tasks.c), [`init.c`](../../src/main/fc/init.c), [`core.c`](../../src/main/fc/core.c)):** `TASK_ARIES_LOGGER` runs at `100 Hz` (`TASK_PRIORITY_LOW`), populating packed `34 B` integer `ariesLogRecord_t` frames at `50 Hz` (`20000 us`) nominal / `20 Hz` (`50000 us`) busy-flash cadence cleanly across unsigned 32-bit `timeUs` wrap. `tryArm()` arms logger & opens session; `disarm()` closes session cleanly (`COMMIT` async drain) before clearing armed erase lock.
+4. **MAVLink Log Transfer Microservice & Build Wiring ([`mavlink_log.c`](../../src/main/telemetry/mavlink_log.c), [`mavlink.c`](../../src/main/telemetry/mavlink.c), [`common_post.h`](../../src/main/target/common_post.h), [`ARIES.mk`](../../src/platform/ARIES/mk/ARIES.mk), [`source.mk`](../../mk/source.mk), [`target.h`](../../src/platform/ARIES/target/ARIESV3/target.h), [`target.mk`](../../src/platform/ARIES/target/ARIESV3/target.mk)):**
+   - Added `mavlinkTrySendMessage(msg, reserveUrgent)` in `mavlink.c` so bulk `LOG_ENTRY`/`LOG_DATA` traffic respects the `160 B` `MAVLINK_TX_URGENT_RESERVE`, holds each read `<= 90 B` flash chunk until accepted, emits trailing zero-length `LOG_DATA` on exact `90`-byte multiples, ignores rival peers mid-transfer, deduplicates active duplicate data requests, and denies `LOG_ERASE` while armed (`MAV_SEVERITY_WARNING` `STATUSTEXT`).
+   - Added `USE_ARIES_SPI3_LOGGER` in `ARIESV3/target.h`, keeping `telemetry/mavlink_log.c` isolated to `MAVLINK_ONLY` in `ARIESV3/target.mk`.
+
+---
+
+## 4. Expected vs. Actual Outputs
+
+### A. Host C++ & Python Suites
+
+| Suite / Command | Expected Output | Observed Output & Timing |
+| :--- | :--- | :--- |
+| **`Phase10LoggerTest` (`aries_phase10_logger_unittest`)** | Initially `0/22`; post-binding `22/22` PASS | Baseline RED `0/22`; post-adapter & fix **`22/22` PASS (`92 ms`)**, temporary `Makefile` exclusion removed |
+| **`Phase10IntegrationTest` (`aries_phase10_integration_unittest`)** | `10/10` PASS (SPI3 isolation, scheduler, schema, power cuts, MAVLink wire + backpressure) | **`10/10` PASS (`203 ms`)** against real `bus_spi_aries.c`, `spi3_flash_aries.c`, `scheduler.c`, `aries_logger.c`, `aries_logger_task.c`, `mavlink.c`, `mavlink_log.c` |
+| **Complete Host C++ Regression Run (`51` suites w/ `CXX="g++ -D_Static_assert=static_assert"`)** | `51/51` `aries_*`, `scheduler_unittest`, `mavlink_mission_unittest`, `flight_plan_*`, `telemetry_mavlink_mission*` PASS | **`51/51` test executables PASSED, `929` GTest assertions/cases PASSED (`0` failures)** (`test_aries_phase10_logger_unittest`, `test_aries_phase10_integration_unittest`, `test_aries_spi_hw_unittest` `28/28`, `test_aries_target_config_unittest` `14/14`, `test_aries_phase8_mavlink_unittest`, `test_aries_phase9_rate_and_nav_unittest`, `test_scheduler_unittest`, `test_mavlink_mission_unittest` `7/7`, `test_flight_plan_*`, `test_telemetry_mavlink_mission*`) |
+| **Python Host Extractor & Tooling Suites (`py_compile` + `unittest`)** | Clean bytecode compile & `34/34` PASS | **`py_compile` PASS + `34/34` PASS (`2.282 s`)**: `23/23` `aries_phase8_bench_unittest` (incl. `4/4` new `LogTransferTest`), `7/7` `aries_com_proxy_unittest`, `4/4` `aries_build_verify_script_unittest` |
+
+### B. RISC-V Target (`ARIESV3`) Builds, Opcode Audits & Combined Dry-Run Footprint
+
+| Build Variant | `text` / `data` / `bss` | Total SRAM vs `247,808 B` (`242 KB`) | Free SRAM (`_end`) | `.bin` Size & Audit Verdicts |
+| :--- | :---: | :---: | :---: | :--- |
+| **`MAVLINK_ONLY` (Release: `PROBE=0, LOG=0`)** *(staged [`betaflight_ARIESV3.bin`](../../tempfiles/phase_10/betaflight_ARIESV3.bin))* | `112,902` / `788` / `29,216` | **`142,906 B`** (`+12,880 B` vs Phase 8/9 `130,026 B`) | **`104,902 B`** (`0x00224e40 <= 0x0023E7FF`) | **`113,692 B` `.bin`** · SHA-256 `3c6b493bf05aa4e6b22d330dfb3d95f443eb3a28fbc02ad18b52f0b5ca34aac9` · `build_verify.sh` **10/10** · `aries_elf_invariants` **10/10** · `0` `c.`, `0` M-ext, `0` `__df*`, `0` 64-bit div |
+| **`MAVLINK_ONLY` Thin Probe (`PROBE=1, LOG=0`)** *(staged [`betaflight_ARIESV3_thin_probe.bin`](../../tempfiles/phase_10/betaflight_ARIESV3_thin_probe.bin))* | `113,838` / `788` / `29,256` | **`143,882 B`** | **`103,926 B`** (`0x00225210 <= 0x0023E7FF`) | **`114,628 B` `.bin`** · SHA-256 `741910919c52fa9b9aa31f63d7575fe95bf7e41e95b26e4ef7f38db8af6c9f0e` · `build_verify.sh` **10/10 PASS** |
+| **`LEAN_MSP` (`PROBE=0, LOG=0`)** | `120,054` / `656` / `27,652` | **`148,362 B`** (`+8,684 B` vs `139,678 B`) | **`99,446 B`** (`0x00226390 <= 0x0023E7FF`) | **`120,712 B` `.bin`** · `build_verify.sh` **10/10 PASS** |
+| **`BENCH` (`PROBE=0, LOG=0`)** | `166,822` / `664` / `28,032` | **`195,518 B`** (`+8,728 B` vs `186,790 B`) | **`52,290 B`** (`0x00231bc0 <= 0x0023E7FF`) | **`167,488 B` `.bin`** · `build_verify.sh` **10/10** · `aries_elf_invariants` **10/10** |
+| **Combined Dry-Run `MAVLINK_ONLY + Phase 9 + Phase 10`** *(auto-reverted cleanly from `target.h`/`target.mk`)* | `182,714` / `1,064` / `34,724` | **`218,502 B`** (`+12,988 B` vs Phase 9 `205,514 B`) | **`29,306 B`** (`0x00237590 <= 0x0023E7FF`) | **`183,780 B` `.bin`** · `build_verify.sh` **10/10** · `aries_elf_invariants` **10/10** · `0` `c.`, `0` M-ext, `0` `__df*`, `0` 64-bit div |
+
+---
+
+## 5. 10-Point Silicon Invariant Audit Results
+
+| Audit Check | Metric / Verification (`MAVLINK_ONLY` Final Build) | Outcome |
+| :---: | :--- | :---: |
+| **1** | Active Git Branch (`optimization/nidar-v2-2-footprint-and-nav`, never `master`) | **PASS** |
+| **2** | Target ELF Present (`obj/main/betaflight_ARIESV3.elf`) | **PASS** |
+| **3** | Total Binary Footprint (`142,906 B <= 247,808 B`, `104,902 B` free headroom; `BENCH` `195,518 B`; Phase 9+10 dry-run `218,502 B`) | **PASS** |
+| **4** | SRAM Execution Entry Point (`0x00202000`) | **PASS** |
+| **5** | Compressed Opcode Audit (`objdump -d` 16-bit `c.` opcodes == `0`; RV32M `mul`/`div`/`rem` == `0`) | **PASS** |
+| **6** | Soft-Float & 64-Bit Integer Safety (`nm` `__df*` == `0`, `__udivdi3`/`__divdi3` == `0`) | **PASS** |
+| **7** | Trap Vector Address Alignment (`0x00202140` is 64-byte aligned) | **PASS** |
+| **8** | Parameter Group Registry Bounds (`.pg_registry = 1,148 B`, `CONFIG_IN_RAM`, `EEPROM_SIZE 8192`) | **PASS** |
+| **9** | SRAM Upper Bound Ceiling (`_end = 0x00224e40 <= 0x0023E7FF`, `8 KB` `.stack` preserved) | **PASS** |
+| **10** | Output `.bin` Staged ([`obj/main/betaflight_ARIESV3.bin`](../../obj/main/betaflight_ARIESV3.bin) & [`tempfiles/phase_10/betaflight_ARIESV3.bin`](../../tempfiles/phase_10/betaflight_ARIESV3.bin) = `113,692 B`) | **PASS** |
+
+---
+
+## 6. Retrospective & 0 to 10 Decision Scoring Rubric
+
+| Decision / Action | Score (0-10) | Technical Justification |
+| :--- | :---: | :--- |
+| **Custom Async SPI3 Logger (`aries_logger.c`) vs `USE_FLASHFS`/`USE_BLACKBOX`** | **9.8 / 10** | Preserves `aries_target_config_unittest` invariants cleanly and keeps full Phase 10 overhead to `+12,880 B` SRAM (`218,502 B` even combined with full Phase 9 nav/holds). |
+| **SPI0 / `SPIDEV_1` Error Attribution Isolation** | **9.7 / 10** | Fixing `thejas32_spi_device_from_hw()` -> `SPIINVALID` and isolating `spi3_flash_aries.c` error state ensures SPI3 faults never mask or trip IMU SPI0 health counters. |
+| **Commit-Framed Log Storage + Partition Floor `[0x080000, 0x200000)`** | **9.6 / 10** | Dual `crc16` + `fnv` integrity checks plus explicit `COMMIT` frames prevent mid-power-loss corruption of completed flights without erasing `< 0x080000` boot space. |
+| **Adaptive `50 Hz / 20 Hz` Integer Record Schema (`34 B`)** | **9.5 / 10** | Zero FPU helpers, explicit `validFlags` separating zeros from absent sensors, `50 Hz -> 20 Hz` backpressure step-down, and `>14 min` raw capacity in `1.5 MiB`. |
+| **MAVLink `LOG_*` Microservice & `reserveUrgent` Flow Control** | **9.5 / 10** | Pipelines async SPI3 reads cleanly behind `MAVLINK_TX_URGENT_RESERVE`, emits explicit `count=0` EOF on `90 B` multiples, denies armed erase, and interoperates with `phase8_mavlink_test.py`. |
+
+### Deep-Dive Critique
+- **What Went Wrong Early (Caught Immediately by TDD):**
+  1. `aries_logger.c` referenced `ARIES_FLASH_PARTITION_FLOOR` before it was exported in `aries_logger.h`.
+  2. `scripts/phase8_mavlink_test.py`'s initial `Struct("<BBHIhhhhBBiiiBB")` missed the fifth `h` (`currCa`, `32` vs `34 B`), immediately caught by `LogTransferTest`.
+  3. Initial integration tests exposed `mavlink_msg_log_request_data_pack` argument order (`id, ofs, count`), `-DUSE_GPS=1` CLI override cancellation by `target.h`, constant `24 B` UART stub starvation on `109 B` frames, and non-throttled `50 Hz` `rxCheck` monopolizing low-priority scheduler ticks.
+- **What Could Have Been Done Better:**
+  - `ariesLoggerPopulateFlightRecord` & `ariesLoggerTaskStep` initially sat inside monolithic `fc/tasks.c` (`#ifdef USE_ARIES_SPI3_LOGGER`); factoring them cleanly into [`aries_logger_task.c`](../../src/main/flight/aries_logger_task.c) enabled direct C-level unit testing alongside `scheduler.c` without stubbing unrelated subsystems.
+- **Brilliant Engineering Insights:**
+  - Resetting `opStartUs = nowUs` inside `ariesLoggerService()` *strictly when `scanAddr` / `readLogScanAddr` makes forward progress* prevents false timeouts when probing `1.5 MiB` of valid frames at `100 Hz` without relaxing real NOR busy-hang detection.
+  - Testing both `MAVLINK_ONLY` (`142,906 B`) and combined `Phase 9 + Phase 10` (`218,502 B`) proved `29,306 B` SRAM headroom remains even with GNSS, Baro/Mag, Kalman estimator, AltHold, PosHold, Rescue, Flight Plan, MAVLink Mission, MAVLink Log Transfer, SPI3 Logger, and `8 KB` stack active together.
+
+---
+
+## 7. Hardware Bench Verification Guide & Next Steps
+
+> **VM Constraint Reminder:** Firmware must be flashed manually from the host (`tempfiles/phase_10/betaflight_ARIESV3.bin`, or `betaflight_ARIESV3_thin_probe.bin` if trap/heartbeat probe diagnostics are needed).
+
+1. **Bench Verification Commands (USB `UART0` @ `115200` on `MAVLINK_ONLY`):**
+   - Start host proxy: `python3 scripts/com_proxy.py COMx`
+   - Verify boot + empty/existing SPI3 logs (`LOG_REQUEST_LIST`):  
+     `python3 scripts/phase8_mavlink_test.py ws://127.0.0.1:5761 --transport-only --log-list`
+   - Arm briefly (`>= 2 s`, props off!), disarm cleanly, then run list + download + binary decode + optional clean erase:  
+     `python3 scripts/phase8_mavlink_test.py ws://127.0.0.1:5761 --transport-only --log-list --log-download 1 --log-out flight1.bin`  
+     `python3 scripts/phase8_mavlink_test.py ws://127.0.0.1:5761 --transport-only --log-erase --log-list`
+2. **Expected Hardware Indicators:**
+   - Heartbeat LED0 (`PA22`) steady toggle; MAVLink v2 `HEARTBEAT`, `ATTITUDE`, `SYS_STATUS`, `MISSION_CURRENT` streaming on `ws://127.0.0.1:5761`.
+   - `LOG_REQUEST_LIST` returns committed session sizes (`34 B` integer multiples); `LOG_ERASE` while armed returns `STATUSTEXT` warning (`Log erase denied: armed`) and preserves recorded flights; disarmed `LOG_ERASE` clears `[0x080000, 0x200000)` cleanly.
+
+## Phase 10 Configurator connection forensics
+
+[Configurator implementation plan and acceptance tests](opt_phase_10_configurator_fix_plan.md)
+
+**Confirmed failure mechanism.** COM9 was serving the temporary UART0 `MAVLINK_ONLY` profile at 115200. Betaflight Configurator opened a binary WebSocket and the proxy forwarded valid MSPv1 requests to UART0. The running profile serves MAVLink there and has the MSP handler compiled out. Configurator stopped at the first `MSP_API_VERSION` exchange. The capture's report of using the thin probe is consistent with the staged thin-probe ELF and the observed `[HBHEX]` lines. The host did not record a flashed-image hash in this capture. [Wire capture](../../tempfiles/phase10.log#L1478) · [Target UART routing](../../src/platform/ARIES/target/ARIESV3/target.h#L285) · [MSP API command](../../src/main/msp/msp_protocol.h#L94)
+
+| Client | First MSP request | Further MSP requests | WebSocket closed | MSP replies |
+| --- | --- | --- | --- | --- |
+| 10415 | 16:22:47.370 | 16:22:48.371 and 16:22:49.373 | 16:22:51.492, code 1001 | 0 |
+| 13165 | 16:22:55.057 | 16:22:56.058 and 16:22:57.059 | 16:23:05.059 | 0 |
+| 9541 | 16:23:08.170 | 16:23:09.170 and 16:23:10.172 | 16:23:18.170 | 0 |
+| 2238 | 16:23:24.006 | 16:23:25.006 and 16:23:26.007 | 16:23:34.007 | 0 |
+
+All 12 requests were `24 4D 3C 00 01 01` (`$M<`, zero payload length, command 1, valid XOR). The three longer sessions match the Configurator's 10-second configuration timeouts. The shorter one closed before that deadline. In the Phase 9 BENCH control capture, the identical request got `24 4D 3E 03 01 00 01 31 32` within 34 ms and Configurator continued with commands 2 and 3. In Phase 10 it never advanced beyond command 1. [Phase 10 TX bytes](../../tempfiles/phase10.log#L1479) · [Configurator timeout log](../../tempfiles/phase10.log#L2565) · [Phase 9 control](../../tempfiles/betaflight_logs_phase9.log#L244)
+
+### Board health and separate observations
+
+- The proxy capture begins with the board already sending MAVLink. The binary RX dump contains 44,175 bytes and 1,683 complete checksum-valid MAVLink 2 frames from `1:1`, including 280 heartbeats. There were zero CRC failures in the decoded frames and zero MSP replies. The ordinary telemetry sequence stayed continuous. At the log-list response, the `LOG_ENTRY` inserted sequence zero between ordinary sequences 175 and 176. The staged ELF has separate MAVLink status arrays, consistent with the log module and the main telemetry module packing through separate file-local status. [Start of RX stream](../../tempfiles/phase10.log#L5) · [Log-list frame](../../tempfiles/phase10.log#L746) · [Log frame packing](../../src/main/telemetry/mavlink_log.c#L307) · [MAVLink channel status](../../lib/main/MAVLink/mavlink_helpers.h#L22)
+- At 16:22:05.164 pymavlink selected autopilot `1:1`, requested the log list and received a valid empty `LOG_ENTRY` 30 ms later. The host's one unparsed chunk consisted of the ASCII `[HBHEX]` line between binary frames. This verifies log-list request and response handling. An empty list can also be returned while storage is unavailable. The flash driver's private error count is separate from the thin probe's `spi3` counter in the current source, so `spi3=0` alone cannot prove flash readiness or successful logging. [MAVLink host results](../../tempfiles/phase10.log#L2604) · [Empty-list branch](../../src/main/telemetry/mavlink_log.c#L191) · [SPI3 driver counter](../../src/platform/ARIES/spi3_flash_aries.c#L70) · [Probe counter](../../src/platform/ARIES/aries_probe.c#L102)
+- All 28 decoded `[HBHEX]` reports showed advancing uptime, constant `i2c0Err=2`, and `ok=1`. Reports continued during and after the failed handshake. The highest `maxLoopUs` was 3729 µs. That field measures the largest interval between calls to the main-loop probe since boot, so it cannot attribute the interval to an MSP request or serve as the Phase 9 control-task WCET measurement. [Probe during retry](../../tempfiles/phase10.log#L2196) · [Loop interval measurement](../../src/platform/ARIES/aries_probe.c#L126)
+
+### Configurator retest artifact
+
+The staged `betaflight_ARIESV3_thin_probe.bin` is the 114,628-byte MAVLink-only probe. Its SHA-256 is `741910919c52fa9b9aa31f63d7575fe95bf7e41e95b26e4ef7f38db8af6c9f0e`. The staged generic `betaflight_ARIESV3.bin` also uses MAVLink and is byte-identical to `betaflight_ARIESV3_mavlink_only.bin`. The development log records a 167,488-byte Phase 10 `BENCH` build, but the Phase 10 staging directory lacks that artifact. For a Phase 10 Configurator retest, stage a separately named audited `ARIES_FLIGHT_MODE=BENCH` binary. Add `ARIES_PROBE_DEBUG=1 ARIES_DEV_LOGGING=0` when a BENCH thin probe is needed. The first host checkpoint is a valid `$M>` reply to command 1 followed by the firmware and board identity requests. [Phase 10 build matrix](#b-risc-v-target-ariesv3-builds-opcode-audits--combined-dry-run-footprint) · [Build profile defaults](../../src/platform/ARIES/mk/ARIES.mk#L59)
+
+
+---
+
+## Phase 10 Configurator Handoff Remediation & 4-Pair Verification Signoff
+
+> [!NOTE]
+> This section supersedes the earlier generic staging filenames (`betaflight_ARIESV3.bin` and `betaflight_ARIESV3_thin_probe.bin`) and `--transport-only`-only instructions above. Those ambiguous generic filenames were removed from `tempfiles/phase_10/` so every flashable image explicitly names its `UART0` protocol profile (`bench` vs `mavlink_only`) and probe mode.
+
+### 1. Root-Cause Remediation Summary ([`opt_phase_10_configurator_fix_plan.md`](opt_phase_10_configurator_fix_plan.md))
+
+1. **Bench Protocol Mismatch Resolved Without Firmware Protocol Hacks:**
+   - The `COM9` capture in [`tempfiles/phase10.log`](../../tempfiles/phase10.log#L2555-L2619) ran `MAVLINK_ONLY` (`ARIES_PROBE_DEBUG=1`), which intentionally compiles out `USE_MSP` and `USE_CLI` so `MAVLINK` owns `UART0`. Configurator received `0` replies to its `MSP_API_VERSION` probes (`24 4D 3C 00 01 01`), while [`phase8_mavlink_test.py`](../../scripts/phase8_mavlink_test.py) observed `1` unparsed `[HBHEX ...]` line (`BAD DATA`) from the thin-probe build.
+   - Rebuilt, audited, and staged all **4 explicit `.bin`/`.elf` pairs** (`ARIES_DEV_LOGGING=0` across all builds) plus [`SHA256SUMS`](../../tempfiles/phase_10/SHA256SUMS), and verified the clean `LEAN_MSP` baseline build.
+2. **LTO-Aware Protocol Marker Verification in [`aries_phase10_artifact_unittest.py`](../../src/test/unit/aries_phase10_artifact_unittest.py#L70-L78):**
+   - Full `-flto` optimization inlines single-caller wrappers `mspSerialProcess`, `mspProcessCommand`, and `cliEnter` in both `BENCH` ELFs while preserving the underlying MSP/CLI implementations (`mspProcessOutCommand.isra.0`, `mspFcProcessReply`, `cliStatus`, `cliMode`).
+   - Updated [`test_linked_protocol_and_probe_symbols_match_each_artifact_name`](../../src/test/unit/aries_phase10_artifact_unittest.py#L61-L78) to check `(mspSerialProcess|mspProcessCommand|mspProcessOutCommand*)`, `mspFcProcessReply`, `(cliEnter|cliStatus)`, and `cliMode` (`True` in both `bench*` ELFs, `False` in both `mavlink_only*` ELFs) alongside `mavlinkSendHeartbeat`, `s_mavLog`, and `gThinProbe`.
+
+### 2. Verified 4-Pair Deliverable Matrix & Audit Results
+
+| Variant / Baseline (`ARIES_DEV_LOGGING=0`) | Artifact Prefix / `.bin` Size | SRAM Total (`text + data + bss`) / Headroom | `_end` / PG Registry | SHA-256 (`.bin` / `.elf`) | Audits & Symbol Checks |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **`BENCH` (`PROBE=0`, Configurator Default)** | [`betaflight_ARIESV3_bench.bin`](../../tempfiles/phase_10/betaflight_ARIESV3_bench.bin) (`167,488 B`) | `195,518 B` (`166,822 + 664 + 28,032`) / `52,290 B` | `0x00231bc0` / `1,120 B` | `.bin`: `8fdced50f3850deb4953fe12281668b62491525c8b7bbd27e60af2a5bd79a26d`<br>`.elf`: `2200ff4916a9215b5fe0def5c65eeefb395f879d3af1381eed02fda1755345fd` | `build_verify.sh` `10/10`, `aries_elf_invariants` `10/10`, `0` RVC, `0` FPU, `0` M-ext, `0` double-float `nm` syms, `bin==elf` |
+| **`BENCH_THIN_PROBE` (`PROBE=1`)** | [`betaflight_ARIESV3_bench_thin_probe.bin`](../../tempfiles/phase_10/betaflight_ARIESV3_bench_thin_probe.bin) (`168,632 B`) | `196,686 B` (`167,966 + 664 + 28,056`) / `51,122 B` | `0x00232050` / `1,120 B` | `.bin`: `bb73ae632df206f35dc6543febf901c4c1408cc897a49d5780bdc85d61989b8a`<br>`.elf`: `3946eb22d4833cedd7518f5ec61ee7840ef13f8189b894ac178a659f9eac3aa3` | `build_verify.sh` `10/10`, `0` RVC, `0` FPU, `0` M-ext, `0` double-float `nm` syms, `gThinProbe` linked, `bin==elf` |
+| **`MAVLINK_ONLY` (`PROBE=0`, Clean Wire)** | [`betaflight_ARIESV3_mavlink_only.bin`](../../tempfiles/phase_10/betaflight_ARIESV3_mavlink_only.bin) (`113,692 B`) | `142,906 B` (`112,902 + 788 + 29,216`) / `104,902 B` | `0x00224e40` / `1,148 B` | `.bin`: `3c6b493bf05aa4e6b22d330dfb3d95f443eb3a28fbc02ad18b52f0b5ca34aac9`<br>`.elf`: `43172b331dfd52a7f7b037e4ec1c2f087d691db299141b81d7b4f3ee18e698a3` | `build_verify.sh` `10/10`, `aries_elf_invariants` `10/10`, `0` RVC, `0` FPU, `0` M-ext, `0` double-float `nm` syms, `bin==elf` |
+| **`MAVLINK_ONLY_THIN_PROBE` (`PROBE=1`)** | [`betaflight_ARIESV3_mavlink_only_thin_probe.bin`](../../tempfiles/phase_10/betaflight_ARIESV3_mavlink_only_thin_probe.bin) (`114,628 B`) | `143,882 B` (`113,838 + 788 + 29,256`) / `103,926 B` | `0x00225210` / `1,148 B` | `.bin`: `741910919c52fa9b9aa31f63d7575fe95bf7e41e95b26e4ef7f38db8af6c9f0e`<br>`.elf`: `4392b37fea03db410181cca6aff908143f6aefaffc8d0706abfcd42a67020f40` | `build_verify.sh` `10/10`, `0` RVC, `0` FPU, `0` M-ext, `0` double-float `nm` syms, `gThinProbe` linked, `bin==elf` |
+| **`LEAN_MSP` (`PROBE=0`, Audit Baseline)** | `obj/main/betaflight_ARIESV3.bin` (`120,712 B`, not staged in `phase_10/`) | `148,362 B` (`120,054 + 656 + 27,652`) / `99,446 B` | `0x00226390` / `1,120 B` | Clean `obj/main/` verification build | `build_verify.sh` `10/10`, `aries_elf_invariants` `10/10`, `0` RVC, `0` `__adddf3`/`__muldf3`/`__subdf3`/`__divdf3` |
+
+### 3. Expected vs. Actual Verification Runs (Post-Fix)
+
+| Check Command | Expected Result | Observed Output |
+| :--- | :--- | :--- |
+| `python3 -m unittest src.test.unit.aries_elf_invariants_unittest src.test.unit.aries_phase10_artifact_unittest src.test.unit.aries_phase8_bench_unittest src.test.unit.aries_com_proxy_unittest src.test.unit.aries_build_verify_script_unittest -v` (`RISCV_TOOLCHAIN_PATH` set) | All ELF, artifact, proxy, bench, and `build_verify` checks pass | **51 / 51 PASS** (`1.514 s`; `Phase10ArtifactTest` `5/5`, `AriesElfInvariantsTest` `10/10`, `AriesPhase8BenchTest` `24/24`, `AriesComProxyTest` `8/8`, `AriesBuildVerifyScriptTest` `4/4`) |
+| `make -C src/test -j4 CXX="g++ -D_Static_assert=static_assert"` across all `aries*_unittest`, `scheduler_unittest`, and `*mavlink*_unittest` targets | Zero host regressions across full ARIES, scheduler, and MAVLink test suites | **47 / 47 unique targets PASS** (`exit 0`), including `Phase10LoggerTest` (`22/22`) and `Phase10IntegrationTest` (`10/10`) |
+| `cd tempfiles/phase_10 && sha256sum -c SHA256SUMS` | All 8 staged `.bin`/`.elf` files match manifest | **8 / 8 OK** |
+| `riscv32-esp-elf-nm` full double-float scan (`df2`/`df3`/`fdf2`/`dfsf`/`sfdf`/`fixdf`/`floatdf`/`__adddf`..`__unorddf`) + `objdump -d` (`c.`, `flw`/`fsw`, `mul`/`div`/`rem`) across all 4 staged ELFs | Empty double-float symbol list; 0 RVC, FPU, or M-ext instructions | `double_float_syms=[]`, `rvc=0`, `fpu=0`, `mext=0` on all 4 ELFs |
+
+### 4. Retrospective & 0–10 Decision Scoring Rubric
+
+| Decision / Action | Score | Rationale |
+| :--- | :---: | :--- |
+| **Explicit 4-Pair Staging + Generic Alias Removal** | **9.5 / 10** | Removing `betaflight_ARIESV3.bin` and `betaflight_ARIESV3_thin_probe.bin` and verifying `SHA256SUMS` prevents accidentally flashing `MAVLINK_ONLY` when targeting Configurator (`BENCH`). |
+| **LTO-Aware Protocol Marker Assertions (`aries_phase10_artifact_unittest.py`)** | **9.0 / 10** | Preserves exact MSP+CLI vs MAVLink+Logger discrimination (`mspFcProcessReply`, `mspProcessOutCommand*`, `cliStatus`, `cliMode` absent in both `mavlink_only` ELFs) without adding `-fno-inline` size bloat. |
+| **No Firmware Protocol Hacks in `BENCH` or `MAVLINK_ONLY`** | **10 / 10** | Keeps `UART0` cleanly single-protocol per profile inside the `242 KB` SRAM envelope (`BENCH`: `195,518 B`; `MAVLINK_ONLY`: `142,906 B`). |
+
+- **What went wrong:** Generic filenames (`betaflight_ARIESV3.bin`, `betaflight_ARIESV3_thin_probe.bin`) hid that the `MAVLINK_ONLY` thin-probe image had been staged while no `BENCH` `.bin`/`.elf` pair existed in `tempfiles/phase_10/`, causing Configurator to talk MSP to a MAVLink-only `UART0` stream and triggering a `[HBHEX]` `BAD DATA` chunk in the MAVLink run.
+- **What could have been done better:** Add `Phase10ArtifactTest` and explicit profile-named staging + `SHA256SUMS` before handing off the first Phase 10 build, and include a thin-probe off-by-default reminder when running wire protocol scripts (`MAVLINK_ONLY` `PROBE=0` for clean wire frames).
+- **What worked well:** Cross-verification with `scripts/com_proxy.py` and `phase8_mavlink_test.py` proved `SYS_STATUS`, `SYSTEM_TIME`, `ATTITUDE`, `HEARTBEAT`, `VFR_HUD`, and `LOG_ENTRY` already work on physical silicon, isolating the regression purely to artifact naming/staging and handoff clarity.
+
+### 5. Updated Physical Bench Verification Runbook
+
+1. **Configurator MSP Retest (`BENCH` Build First):**
+   - Flash [`tempfiles/phase_10/betaflight_ARIESV3_bench.bin`](../../tempfiles/phase_10/betaflight_ARIESV3_bench.bin) (`167,488 B`, SHA-256 `8fdced50f3850deb4953fe12281668b62491525c8b7bbd27e60af2a5bd79a26d`; use [`betaflight_ARIESV3_bench_thin_probe.bin`](../../tempfiles/phase_10/betaflight_ARIESV3_bench_thin_probe.bin) only if idle-UART0 `[HBHEX]`/stack diagnostics are needed).
+   - Start `python3 scripts/com_proxy.py COM9` (`115200` baud).
+   - Connect Betaflight Configurator in **`Manual`** mode to **`ws://127.0.0.1:5761`** (Web) or **`tcp://127.0.0.1:5761`** (Desktop) — never `Virtual` — and verify `MSP_API_VERSION` / `Board: ARV3`, CLI (`status`, `version`, `exit`), and motor sliders/persistence.
+2. **MAVLink + SPI3 Logger Verification (`MAVLINK_ONLY` Build Second):**
+   - Flash [`tempfiles/phase_10/betaflight_ARIESV3_mavlink_only.bin`](../../tempfiles/phase_10/betaflight_ARIESV3_mavlink_only.bin) (`113,692 B`, SHA-256 `3c6b493bf05aa4e6b22d330dfb3d95f443eb3a28fbc02ad18b52f0b5ca34aac9`) for clean MAVLink2 traffic (`0` `[HBHEX]` `BAD DATA` chunks).
+   - With `scripts/com_proxy.py COM9` running, run [`scripts/phase8_mavlink_test.py`](../../scripts/phase8_mavlink_test.py):
+     - Log list check only: `python3 scripts/phase8_mavlink_test.py --ws ws://localhost:5761 --log-only --log-list`
+     - Mission + telemetry + log suite: `python3 scripts/phase8_mavlink_test.py --ws ws://localhost:5761`
+     - Download a recorded log (`id=1`): `python3 scripts/phase8_mavlink_test.py --ws ws://localhost:5761 --log-only --log-download 1 --log-out tempfiles/phase_10/log_1.csv`
+     - Erase logs (disarmed): `python3 scripts/phase8_mavlink_test.py --ws ws://localhost:5761 --log-only --log-erase`
+
+## Phase 10 follow-up on empty log download
+
+**Expected client behavior.** At 17:12:22.689, the host selected MAVLink autopilot `1:1` and sent `LOG_REQUEST_LIST`. The board replied 21 ms later with a valid `LOG_ENTRY` reporting `num_logs=0`, `id=0`, and `size=0`. This is the empty-catalog reply. The client checked the catalog, rejected the requested ID 1, and sent no `LOG_REQUEST_DATA`. The two earlier failures waiting for `MISSION_COUNT` were mission-plan requests on the temporary profile. [List request and result](<../../tempfiles/p10 mavlink.log#L3807>) · [Earlier mission timeout](<../../tempfiles/p10 mavlink.log#L3361>) · [Downloader catalog check](../../scripts/phase8_mavlink_test.py#L656)
+
+**Recording prerequisite was missing.** The MAVLink boot emitted `Arming disabled: NOGYRO BOOTGRACE`. All 291 checksum-valid heartbeats in the raw capture had `base_mode=64`, with the armed bit clear. The BENCH capture had 283 checksum-valid MSP status replies with both the sensor mask and packed flight-mode flags zero. Its Configurator `Arming Enabled` text corresponds to changing the MSP arming inhibit. Motor-test commands write the disarmed motor outputs. The Phase 10 logger starts on a successful arm, samples while armed, and queues its final commit at disarm. Neither capture demonstrates that lifecycle. The earlier Phase 9 Configurator control capture also had zero sensor masks in its status replies, so the evidence does not date the gyro problem to Phase 10. [MAVLink startup](<../../tempfiles/p10 mavlink.log#L283>) · [BENCH motor commands](<../../tempfiles/p10 betaflight.log#L1335>) · [MSP arming inhibit](../../src/main/msp/msp.c#L4172) · [MSP disarmed motor outputs](../../src/main/msp/msp.c#L3381) · [Arm and log start](../../src/main/fc/core.c#L711) · [Disarm and log close](../../src/main/fc/core.c#L591)
+
+**Configurator uses a different storage service.** The BENCH session successfully fetched API 1.49.0, board identity, and configuration. Its two checksum-valid `MSP_DATAFLASH_SUMMARY` replies contained 13 zero payload bytes, which is the expected legacy FlashFS result with `USE_FLASHFS` disabled. Phase 10 logs are exported through the MAVLink log service. [BENCH handshake](<../../tempfiles/p10 betaflight.log#L244>) · [FlashFS summary reply](<../../tempfiles/p10 betaflight.log#L337>) · [FlashFS feature setting](../../src/platform/ARIES/target/ARIESV3/target.h#L56)
+
+The capture establishes failed gyro detection at boot and an empty catalog. The physical cause of the gyro detection failure remains open. The list handler emits the same zero-count reply for unavailable storage and for healthy storage with no committed logs, so SPI3 readiness and persistence are still unverified. The next useful capture is a verified gyro detection followed by a successful arm, disarm and nonempty log list on the same MAVLink image. Use the advertised ID for the data transfer. [Gyro detection failure path](../../src/main/fc/init.c#L720) · [Catalog readiness check](../../src/main/telemetry/mavlink_log.c#L192)

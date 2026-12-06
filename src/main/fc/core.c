@@ -60,6 +60,9 @@
 #include "fc/stats.h"
 
 #include "flight/failsafe.h"
+#ifdef USE_ARIES_SPI3_LOGGER
+#include "flight/aries_logger.h"
+#endif
 #include "flight/autopilot.h"
 #include "flight/launch_wing.h"
 #include "flight/gps_rescue.h"
@@ -590,6 +593,10 @@ void disarm(flightLogDisarmReason_e reason)
         }
         DISABLE_ARMING_FLAG(ARMED); // disarm now
         lastDisarmTimeUs = micros();
+#ifdef USE_ARIES_SPI3_LOGGER
+        (void)ariesLoggerStopLog();
+        ariesLoggerSetArmed(false);
+#endif
         launchWingDisarm();
 
 #ifdef USE_OSD
@@ -703,6 +710,10 @@ if (isMotorProtocolDshot()) {
         // on mid-air.
         launchWingArm();
         ENABLE_ARMING_FLAG(ARMED);  // ***ARM NOW ***
+#ifdef USE_ARIES_SPI3_LOGGER
+        ariesLoggerSetArmed(true);
+        (void)ariesLoggerStartLog();
+#endif
 
 #ifdef USE_RC_STATS
         NotifyRcStatsArming();

@@ -70,7 +70,7 @@ static inline spiDevice_e thejas32_spi_device_from_hw(const thejas32_spi_reg_t *
             return spiHardware[i].device;
         }
     }
-    return SPIDEV_1;
+    return SPIINVALID;
 }
 
 static void thejas32_spi_reset_controller(thejas32_spi_reg_t *hw)
@@ -90,7 +90,7 @@ static void thejas32_spi_reset_controller(thejas32_spi_reg_t *hw)
     (void)dummy;
 
     spiDevice_e dev = thejas32_spi_device_from_hw(hw);
-    if (dev < SPIDEV_COUNT) {
+    if (dev != SPIINVALID && (unsigned)dev < SPIDEV_COUNT) {
         spiDevice[dev].errorCount++;
     }
 }
@@ -186,7 +186,7 @@ uint32_t spiCalculateClock(uint16_t spiClkDivisor)
     }
 }
 
-static uint8_t thejas32_spi_transfer_byte(thejas32_spi_reg_t *hw, uint8_t out)
+static uint8_t thejas32_spi_transfer_byte(thejas32_spi_reg_t *hw, uint8_t out, bool *timedOut)
 {
     uint32_t timeout = THEJAS32_SPI_TIMEOUT_CYCLES;
 
@@ -195,6 +195,9 @@ static uint8_t thejas32_spi_transfer_byte(thejas32_spi_reg_t *hw, uint8_t out)
            !(hw->Status & THEJAS32_SPI_STAT_TX_EMPTY)) && --timeout);
     if (!timeout) {
         thejas32_spi_reset_controller(hw);
+        if (timedOut) {
+            *timedOut = true;
+        }
         return 0xFF;
     }
 
@@ -206,9 +209,15 @@ static uint8_t thejas32_spi_transfer_byte(thejas32_spi_reg_t *hw, uint8_t out)
     while (!(hw->Status & THEJAS32_SPI_STAT_RX_COMPLETE) && --timeout);
     if (!timeout) {
         thejas32_spi_reset_controller(hw);
+        if (timedOut) {
+            *timedOut = true;
+        }
         return 0xFF;
     }
 
+    if (timedOut) {
+        *timedOut = false;
+    }
     uint8_t in = (uint8_t)(hw->RxData & 0xFF);
     return in;
 }
@@ -224,13 +233,14 @@ bool spiInternalReadWriteBufPolled(spiResource_t *instance, const uint8_t *txDat
 
     thejas32_spi_reg_t *hw = thejas32_spi_get_hw(instance);
     spiDevice_e dev = thejas32_spi_device_from_hw(hw);
-    uint32_t start_errors = (dev < SPIDEV_COUNT) ? spiDevice[dev].errorCount : 0;
+    uint32_t start_errors = (dev != SPIINVALID && (unsigned)dev < SPIDEV_COUNT) ? spiDevice[dev].errorCount : 0;
 
     for (int i = 0; i < len; i++) {
         uint8_t bOut = txData ? txData[i] : 0xFF; // Send 0xFF dummy byte when reading
-        uint8_t bIn = thejas32_spi_transfer_byte(hw, bOut);
+        bool timedOut = false;
+        uint8_t bIn = thejas32_spi_transfer_byte(hw, bOut, &timedOut);
 
-        if (dev < SPIDEV_COUNT && spiDevice[dev].errorCount > start_errors) {
+        if (timedOut || (dev != SPIINVALID && (unsigned)dev < SPIDEV_COUNT && spiDevice[dev].errorCount > start_errors)) {
             // Hardware timeout / error occurred during transfer
             return false;
         }

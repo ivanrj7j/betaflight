@@ -25,7 +25,7 @@ SPEC.loader.exec_module(harness)
 
 
 class BenchProfileTest(unittest.TestCase):
-    def profile(self, name=None):
+    def profile(self, name=None, probe=False):
         # Exercise the target's configuration ordering with the host preprocessor.
         command = shlex.split(os.environ.get("CC", "cc")) + [
             "-E", "-dM", "-x", "c",
@@ -33,6 +33,8 @@ class BenchProfileTest(unittest.TestCase):
             "-I", str(ROOT / "src/platform/ARIES/target/ARIESV3"),
             "-D", "USE_CONFIG",
             "-D", "TARGET_FLASH_SIZE=256",
+            "-D", f"ARIES_PROBE_DEBUG={int(probe)}",
+            "-D", "ARIES_DEV_LOGGING=0",
         ]
         if name is not None:
             command.extend(("-D", f"ARIES_FLIGHT_MODE_{name}"))
@@ -67,6 +69,24 @@ class BenchProfileTest(unittest.TestCase):
         self.assertIn("USE_CLI", profile)
         self.assertEqual(profile["MSP_UART"], "SERIAL_PORT_UART0")
         self.assertNotIn("MAVLINK_TELEMETRY_UART", profile)
+
+    def test_phase10_thin_probe_keeps_the_selected_uart0_protocol(self):
+        for name in ("BENCH", "LEAN_MSP", "MAVLINK_ONLY"):
+            with self.subTest(profile=name):
+                clean = self.profile(name)
+                probe = self.profile(name, probe=True)
+
+                for setting in ("USE_MSP", "USE_CLI", "MSP_UART", "USE_TELEMETRY_MAVLINK",
+                                "MAVLINK_TELEMETRY_UART", "MAVLINK_TELEMETRY_BAUD"):
+                    self.assertEqual(probe.get(setting), clean.get(setting), setting)
+                self.assertIn("USE_ARIES_SPI3_LOGGER", probe)
+                self.assertNotIn("USE_IMMEDIATE_CLI", probe)
+                if name == "MAVLINK_ONLY":
+                    self.assertNotIn("USE_MSP", probe)
+                    self.assertEqual(probe.get("MAVLINK_TELEMETRY_UART"), "SERIAL_PORT_UART0")
+                else:
+                    self.assertIn("USE_MSP", probe)
+                    self.assertEqual(probe.get("MSP_UART"), "SERIAL_PORT_UART0")
 
 
 def heartbeat(system=1, component=1, kind=2, start=0xFD):
@@ -284,6 +304,150 @@ class SessionLogTest(unittest.TestCase):
             self.assertIn("[TX 21B]", captured)
             self.assertIn("[RX 2B]\n  HEX  : 02 03\n  ASCII: \\x02\\x03", captured)
             self.assertIn("[ERROR] waiting for HEARTBEAT", captured)
+
+
+def make_log_entry(log_id, num_logs, last_log_num, size, system=1, component=1):
+    return SimpleNamespace(
+        id=log_id,
+        num_logs=num_logs,
+        last_log_num=last_log_num,
+        time_utc=0,
+        size=size,
+        get_type=lambda: "LOG_ENTRY",
+        get_srcSystem=lambda: system,
+        get_srcComponent=lambda: component,
+        get_msgbuf=lambda: b"\xfd",
+    )
+
+
+def make_log_data(log_id, ofs, chunk, system=1, component=1):
+    padded = bytes(chunk).ljust(90, b"\x00")
+    return SimpleNamespace(
+        id=log_id,
+        ofs=ofs,
+        count=len(chunk),
+        data=list(padded),
+        get_type=lambda: "LOG_DATA",
+        get_srcSystem=lambda: system,
+        get_srcComponent=lambda: component,
+        get_msgbuf=lambda: b"\xfd",
+    )
+
+
+class LogTransferTest(unittest.TestCase):
+    def setUp(self):
+        self.clock = 0.0
+        self.log = Mock(tx_bytes=0, rx_bytes=0)
+        self.mav = Mock()
+        self.link = SimpleNamespace(mav=self.mav, recv_match=None)
+        self.args = SimpleNamespace(
+            timeout=2.0,
+            quiet_window=0.25,
+            retry_timeout=5.0,
+            source_system=255,
+            source_component=190,
+            target_system=1,
+            target_component=1,
+        )
+        protocol = SimpleNamespace(MAV_TYPE_GCS=6, MAV_AUTOPILOT_INVALID=8)
+        self.suite = harness.Suite(self.link, protocol, self.args, self.log)
+        self.suite.target = (1, 1)
+        clock = patch.object(harness.time, "monotonic", side_effect=self._now)
+        clock.start()
+        self.addCleanup(clock.stop)
+
+    def _now(self):
+        return self.clock
+
+    def _queue_responses(self, script):
+        pending = list(script)
+
+        def recv_match(*, blocking, timeout):
+            self.assertTrue(blocking)
+            if not pending:
+                self.clock += max(timeout, 0.01)
+                return None
+            item = pending.pop(0)
+            if item is None:
+                self.clock += max(timeout, 0.01)
+                return None
+            return item
+
+        self.link.recv_match = recv_match
+
+    def test_log_list_handles_empty_volume_and_sorted_entries(self):
+        self._queue_responses([make_log_entry(0, 0, 0, 0)])
+        self.assertEqual(self.suite.log_list(), [])
+        self.mav.log_request_list_send.assert_called_once_with(1, 1, 0, 0xFFFF)
+
+        self.mav.reset_mock()
+        self._queue_responses([
+            make_log_entry(2, 2, 2, 136),
+            make_log_entry(99, 99, 99, 10, system=9),  # wrong peer ignored
+            make_log_entry(1, 2, 2, 68),
+        ])
+        entries = self.suite.log_list()
+        self.assertEqual([(e.id, e.size) for e in entries], [(1, 68), (2, 136)])
+
+    def test_log_download_handles_reorder_duplicates_and_dropped_slice_retry(self):
+        payload = bytes((i * 37 + 11) & 0xFF for i in range(210))
+        self._queue_responses([
+            make_log_data(99, 0, b"wrong-log"),        # wrong log id ignored
+            make_log_data(1, 180, payload[180:210]),    # tail chunk arrives first (< 90)
+            make_log_data(1, 180, payload[180:210]),    # identical duplicate chunk
+            make_log_data(1, 0, payload[0:90]),         # head chunk; [90..180) dropped
+            None,
+            None,                                       # quiet window gap (> 0.25s) triggers slice retry
+            make_log_data(1, 90, payload[90:180]),      # sent in response to retry request
+        ])
+        result = self.suite.log_download(1, expected_size=len(payload), retry_budget=2)
+        self.assertEqual(result, payload)
+        self.assertEqual(self.mav.log_request_data_send.call_args_list, [
+            unittest.mock.call(1, 1, 1, 0, 210),
+            unittest.mock.call(1, 1, 1, 90, 90),
+        ])
+        self.mav.log_request_end_send.assert_called_once_with(1, 1)
+
+    def test_log_download_rejects_conflicting_duplicates_and_permanent_truncation(self):
+        payload = bytes(range(120))
+        self._queue_responses([
+            make_log_data(1, 0, payload[0:90]),
+            make_log_data(1, 0, b"\xFF" * 90),
+        ])
+        with self.assertRaisesRegex(harness.CheckError, "conflicting duplicate"):
+            self.suite.log_download(1, expected_size=120)
+        self.mav.log_request_end_send.assert_called_once_with(1, 1)
+
+        self.mav.reset_mock()
+        self._queue_responses([
+            make_log_data(1, 0, payload[0:90]),
+            make_log_data(1, 90, b""),
+        ])
+        with self.assertRaisesRegex(harness.CheckError, "EOF received with missing bytes"):
+            self.suite.log_download(1, expected_size=120, retry_budget=0)
+
+    def test_log_download_accepts_zero_length_and_decodes_34_byte_records(self):
+        self._queue_responses([make_log_data(3, 0, b"")])
+        self.assertEqual(self.suite.log_download(3, expected_size=0), b"")
+
+        raw = harness.ARIES_LOG_RECORD_STRUCT.pack(
+            0x52, 1, 0x00FF, 0xFFFFFFFC,
+            -451, 220, -1795, 1680, 1450,
+            5, 1, -378136000, 144963100, -250, 3, 0,
+        )
+        records = harness.decode_aries_log_records(raw)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0].time_us, 0xFFFFFFFC)
+        self.assertEqual(records[0].roll_decideg, -451)
+        self.assertEqual(records[0].lat_1e7, -378136000)
+        self.assertEqual(records[0].alt_cm, -250)
+        self.assertEqual(records[0].mission_wp, 3)
+
+        bad_magic = b"\x00" + raw[1:]
+        with self.assertRaisesRegex(harness.CheckError, "unexpected record magic"):
+            harness.decode_aries_log_records(bad_magic)
+        with self.assertRaisesRegex(harness.CheckError, "not a multiple of 34"):
+            harness.decode_aries_log_records(raw[:-1])
 
 
 if __name__ == "__main__":

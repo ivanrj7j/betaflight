@@ -113,6 +113,7 @@ MCU_COMMON_SRC := \
     drivers/serial_pinconfig.c \
     drivers/bus_spi_config.c \
     ARIES/bus_spi_aries.c \
+    ARIES/spi3_flash_aries.c \
     ARIES/bus_i2c_aries.c \
     ARIES/adc_aries.c
 

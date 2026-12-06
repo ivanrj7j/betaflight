@@ -146,6 +146,7 @@ endif
 ifneq ($(ARIES_FLIGHT_MODE),MAVLINK_ONLY)
 MCU_EXCLUDES += \
     telemetry/mavlink.c \
+    telemetry/mavlink_log.c \
     telemetry/telemetry.c
 endif
 

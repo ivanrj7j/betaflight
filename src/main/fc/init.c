@@ -96,6 +96,12 @@
 #include "fc/tasks.h"
 
 #include "flight/alt_hold.h"
+#ifdef USE_ARIES_SPI3_LOGGER
+#include "flight/aries_logger.h"
+#if defined(ARIES)
+#include "platform/spi3_flash_aries.h"
+#endif
+#endif
 #include "flight/autopilot.h"
 #include "flight/failsafe.h"
 #if ENABLE_FLIGHT_PLAN
@@ -1078,6 +1084,29 @@ void initPhase3(void)
 
 #if ENABLE_UNUSED_PINS_INIT
     unusedPinsInit();
+#endif
+
+#if defined(USE_ARIES_SPI3_LOGGER) && defined(ARIES)
+    ariesSpi3FlashInit();
+    {
+        const ariesLoggerConfig_t loggerCfg = {
+            .partitionStart = ARIES_FLASH_DEFAULT_PART_START,
+            .partitionEnd = ARIES_FLASH_DEFAULT_PART_END,
+            .timeoutUs = 500000U,
+            .transactionsPerService = 16U,
+            .recordingEnabled = true,
+        };
+        if (ariesLoggerReset(&loggerCfg, ariesSpi3FlashTransfer, NULL) == ARIES_LOG_OK) {
+            const ariesFlashRequest_t probeReq = {
+                .operation = ARIES_FLASH_OP_PROBE,
+                .offset = 0U,
+                .length = 0U,
+                .input = NULL,
+                .output = NULL,
+            };
+            (void)ariesLoggerQueueFlash(&probeReq);
+        }
+    }
 #endif
 
     tasksInit();

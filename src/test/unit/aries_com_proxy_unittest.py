@@ -186,6 +186,25 @@ class AriesComProxyTest(unittest.TestCase):
         tracker.feed("RX", build_msp1(">", 101, b"\x00" * 27), now_mono=14.0)
         self.assertIsNone(tracker.check_stall(now_mono=17.0))
 
+    def test_phase10_mavlink_heartbeat_does_not_count_as_configurator_api_reply(self):
+        # Phase 10 UART bytes and the successful Phase 9 API-version reply.
+        heartbeat = bytes.fromhex("FD 09 00 00 9F 01 01 00 00 00 00 00 00 00 02 00 40 03 03 2E 37")
+        api_reply = bytes.fromhex("24 4D 3E 03 01 00 01 31 32")
+        tracker = com_proxy.StreamFrameTracker()
+        events = []
+        for second in range(3):
+            tracker.feed("TX", build_msp1("<", 1), now_mono=10.0 + second)
+            events.extend(tracker.feed("RX", heartbeat[:7], now_mono=10.05 + second))
+            events.extend(tracker.feed("RX", heartbeat[7:], now_mono=10.07 + second))
+
+        self.assertEqual(sum(e.kind == "MAVLINK" for e in events), 3)
+        self.assertFalse(any(e.direction == "RX" and e.kind == "MSP_OK" for e in events))
+        bench = com_proxy.StreamFrameTracker()
+        bench.feed("TX", build_msp1("<", 1), now_mono=20.0)
+        bench.feed("RX", api_reply[:4], now_mono=20.02)
+        replies = bench.feed("RX", api_reply[4:], now_mono=20.034)
+        self.assertEqual([e.cmd for e in replies if e.kind == "MSP_OK"], [1])
+
     def test_07_proxy_commands_quiet_hex_and_debug_poll(self):
         log_buf = io.BytesIO()
         stdout_buf = io.StringIO()

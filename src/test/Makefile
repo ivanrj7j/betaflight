@@ -1548,6 +1548,44 @@ aries_phase9_rate_and_nav_unittest_DEFINES := \
 		ALTHOLD_TASK_RATE_HZ=$(ARIES_PHASE9_RATE_HZ) \
 		POSHOLD_TASK_RATE_HZ=$(ARIES_PHASE9_RATE_HZ)
 
+aries_phase10_logger_unittest_SRC := \
+		$(TEST_DIR)/aries_phase10_logger_test_adapter.c \
+		$(USER_DIR)/flight/aries_logger.c \
+		$(USER_DIR)/common/crc.c \
+		$(USER_DIR)/common/streambuf.c
+
+aries_phase10_integration_unittest_SRC := \
+		$(TEST_DIR)/aries_phase10_test_tasks.c \
+		$(ARIES_UNIT_COMMON_SRC) \
+		$(ARIES_DIR)/io_aries.c \
+		$(ARIES_DIR)/bus_spi_aries.c \
+		$(ARIES_DIR)/bus_i2c_aries.c \
+		$(ARIES_DIR)/spi3_flash_aries.c \
+		$(USER_DIR)/drivers/bus_spi.c \
+		$(USER_DIR)/drivers/bus_i2c_busdev.c \
+		$(USER_DIR)/drivers/bus.c \
+		$(USER_DIR)/drivers/io.c \
+		$(USER_DIR)/flight/aries_logger.c \
+		$(USER_DIR)/flight/aries_logger_task.c \
+		$(USER_DIR)/scheduler/scheduler.c \
+		$(USER_DIR)/telemetry/mavlink.c \
+		$(USER_DIR)/telemetry/mavlink_log.c \
+		$(USER_DIR)/common/crc.c \
+		$(USER_DIR)/common/maths.c \
+		$(USER_DIR)/common/streambuf.c \
+		$(USER_DIR)/pg/pg.c
+
+aries_phase10_integration_unittest_DEFINES := \
+		$(ARIES_UNIT_DEFINES) \
+		ARIES_FLIGHT_MODE_MAVLINK_ONLY=1 \
+		ENABLE_TELEMETRY_MAVLINK_COMMANDS=1 \
+		ENABLE_TELEMETRY_MAVLINK_MISSION=0 \
+		ENABLE_TELEMETRY_MAVLINK_LOG=1 \
+		ENABLE_FLIGHT_PLAN=1
+
+aries_phase10_integration_unittest_INCLUDE_DIRS := \
+		$(ARIES_UNIT_INCLUDE_DIRS)
+
 telemetry_mavlink_mission_wing_unittest_SRC := \
 		$(USER_DIR)/telemetry/mavlink_mission.c \
 		$(USER_DIR)/pg/flight_plan.c \

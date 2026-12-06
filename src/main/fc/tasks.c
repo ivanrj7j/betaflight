@@ -58,6 +58,9 @@
 #include "fc/runtime_config.h"
 
 #include "flight/alt_hold.h"
+#ifdef USE_ARIES_SPI3_LOGGER
+#include "flight/aries_logger.h"
+#endif
 #include "flight/gps_rescue.h"
 #include "flight/imu.h"
 #include "flight/mixer.h"
@@ -408,6 +411,13 @@ static void taskCameraControl(timeUs_t currentTimeUs)
 }
 #endif
 
+#ifdef USE_ARIES_SPI3_LOGGER
+static void taskAriesLogger(timeUs_t currentTimeUs)
+{
+    ariesLoggerTaskStep((uint32_t)currentTimeUs);
+}
+#endif
+
 #define DEFINE_TASK(taskNameParam, subTaskNameParam, checkFuncParam, taskFuncParam, desiredPeriodParam, staticPriorityParam) {  \
     .taskName = taskNameParam, \
     .subTaskName = subTaskNameParam, \
@@ -558,6 +568,9 @@ task_attribute_t task_attributes[TASK_COUNT] = {
 
 #if ENABLE_DRONECAN
     [TASK_DRONECAN] = DEFINE_TASK("DRONECAN", NULL, NULL, dronecanUpdate, TASK_PERIOD_HZ(50), TASK_PRIORITY_LOW),
+#endif
+#ifdef USE_ARIES_SPI3_LOGGER
+    [TASK_ARIES_LOGGER] = DEFINE_TASK("ARIES_LOGGER", NULL, NULL, taskAriesLogger, TASK_PERIOD_HZ(100), TASK_PRIORITY_LOW),
 #endif
 
 };
@@ -799,5 +812,8 @@ void tasksInit(void)
 
 #if ENABLE_DRONECAN
     setTaskEnabled(TASK_DRONECAN, dronecanIsInitialised());
+#endif
+#ifdef USE_ARIES_SPI3_LOGGER
+    setTaskEnabled(TASK_ARIES_LOGGER, true);
 #endif
 }

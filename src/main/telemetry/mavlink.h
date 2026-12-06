@@ -45,6 +45,7 @@ typedef struct __mavlink_message mavlink_message_t;
 // with telemetry/mavlink_mission.c so the mission module reuses the same
 // buffer/port path.
 void mavlinkSendMessage(mavlink_message_t *msg);
+bool mavlinkTrySendMessage(mavlink_message_t *msg, bool reserveUrgent);
 
 typedef struct mavlinkTelemetryOutputMessage_s {
     const uint32_t id;

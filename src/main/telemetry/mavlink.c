@@ -93,6 +93,9 @@
 #if ENABLE_TELEMETRY_MAVLINK_MISSION
 #include "telemetry/mavlink_mission.h"
 #endif
+#if ENABLE_TELEMETRY_MAVLINK_LOG
+#include "telemetry/mavlink_log.h"
+#endif
 
 #include "build/debug.h"
 #include "build/version.h"
@@ -270,11 +273,16 @@ static bool mavlinkSendMavMsg(bool isPeriodicTelemetry)
 // mission module reuses this file's static mavBuffer/mavlinkPort path.
 void mavlinkSendMessage(mavlink_message_t *msg)
 {
-    if (!mavlinkPort) {
-        return;
+    (void)mavlinkTrySendMessage(msg, false);
+}
+
+bool mavlinkTrySendMessage(mavlink_message_t *msg, bool reserveUrgent)
+{
+    if (!mavlinkPort || !msg) {
+        return false;
     }
     const uint16_t length = mavlink_msg_to_send_buffer(mavBuffer, msg);
-    mavlinkWritePacket(mavBuffer, length, false);
+    return mavlinkWritePacket(mavBuffer, length, reserveUrgent);
 }
 
 static int16_t headingOrScaledMilliAmpereHoursDrawn(void)
@@ -914,7 +922,12 @@ static void mavlinkDispatch(const mavlink_message_t *msg)
 #endif
     default:
 #if ENABLE_TELEMETRY_MAVLINK_MISSION
-        mavMissionHandleMessage(msg);
+        if (mavMissionHandleMessage(msg)) {
+            break;
+        }
+#endif
+#if ENABLE_TELEMETRY_MAVLINK_LOG
+        (void)mavLogHandleMessage(msg);
 #endif
         break;
     }
@@ -978,6 +991,11 @@ static void mavlinkResetSessionState(bool clearCommandState)
 #else
     UNUSED(clearCommandState);
 #endif
+#if ENABLE_TELEMETRY_MAVLINK_LOG
+    if (clearCommandState) {
+        mavLogReset();
+    }
+#endif
 }
 
 void freeMAVLinkTelemetryPort(void)
@@ -1022,6 +1040,9 @@ void configureMAVLinkTelemetryPort(void)
     mavlinkTelemetryEnabled = true;
 #if ENABLE_TELEMETRY_MAVLINK_MISSION
     mavMissionInit();
+#endif
+#if ENABLE_TELEMETRY_MAVLINK_LOG
+    mavLogInit();
 #endif
 }
 
@@ -1650,6 +1671,9 @@ void handleMAVLinkTelemetry(void)
 #endif
 #if ENABLE_TELEMETRY_MAVLINK_MISSION
     mavMissionUpdate(millis());
+#endif
+#if ENABLE_TELEMETRY_MAVLINK_LOG
+    mavLogUpdate(millis());
 #endif
 
     if (mavTxQueueUsed() > 0U) {

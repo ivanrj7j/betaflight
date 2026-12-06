@@ -4,6 +4,7 @@
 import argparse
 import math
 import os
+import struct
 import sys
 import time
 from dataclasses import dataclass, replace
@@ -16,6 +17,45 @@ DEFAULT_BAUD = 115200
 
 TELEMETRY = {"HEARTBEAT", "SYS_STATUS", "ATTITUDE", "GPS_RAW_INT",
              "GLOBAL_POSITION_INT", "MISSION_CURRENT"}
+
+ARIES_LOG_RECORD_STRUCT = struct.Struct("<BBHIhhhhhBBiiiBB")
+ARIES_LOG_RECORD_MAGIC = 0x52
+ARIES_LOG_SCHEMA_VERSION = 1
+
+
+@dataclass(frozen=True)
+class AriesLogRecord:
+    record_type: int
+    version: int
+    valid_flags: int
+    time_us: int
+    roll_decideg: int
+    pitch_decideg: int
+    yaw_decideg: int
+    vbat_cv: int
+    curr_ca: int
+    flight_mode: int
+    armed_state: int
+    lat_1e7: int
+    lon_1e7: int
+    alt_cm: int
+    mission_wp: int
+    failsafe_phase: int
+
+
+def decode_aries_log_records(payload):
+    check(len(payload) % ARIES_LOG_RECORD_STRUCT.size == 0,
+          f"log payload size {len(payload)} is not a multiple of {ARIES_LOG_RECORD_STRUCT.size}")
+    records = []
+    for offset in range(0, len(payload), ARIES_LOG_RECORD_STRUCT.size):
+        fields = ARIES_LOG_RECORD_STRUCT.unpack_from(payload, offset)
+        rec = AriesLogRecord(*fields)
+        check(rec.record_type == ARIES_LOG_RECORD_MAGIC,
+              f"unexpected record magic 0x{rec.record_type:02X} at byte {offset}")
+        check(rec.version == ARIES_LOG_SCHEMA_VERSION,
+              f"unexpected record version {rec.version} at byte {offset}")
+        records.append(rec)
+    return records
 
 
 class CheckError(Exception):
@@ -580,6 +620,117 @@ class Suite:
         finally:
             self.run("clear disposable mission and verify empty", lambda: round_trip([]))
 
+    def log_list(self):
+        self.link.mav.log_request_list_send(*self.target, 0, 0xFFFF)
+        entries = {}
+        expected_total = None
+        deadline = time.monotonic() + self.args.timeout
+        while time.monotonic() < deadline:
+            msg = self.receive({"LOG_ENTRY"}, max(0.01, deadline - time.monotonic()))
+            if msg.num_logs == 0:
+                return []
+            if expected_total is None:
+                expected_total = msg.num_logs
+            else:
+                check(msg.num_logs == expected_total,
+                      f"inconsistent LOG_ENTRY num_logs {msg.num_logs} vs {expected_total}")
+            if msg.id in entries:
+                prev = entries[msg.id]
+                check(prev.size == msg.size and prev.last_log_num == msg.last_log_num,
+                      f"conflicting duplicate LOG_ENTRY for log {msg.id}")
+            entries[msg.id] = msg
+            if len(entries) >= expected_total:
+                return [entries[log_id] for log_id in sorted(entries)]
+        raise TimeoutError(f"waiting for LOG_ENTRY ({len(entries)}/{expected_total or '?'} received)")
+
+    def _next_missing_span(self, mask):
+        try:
+            start = mask.index(0)
+        except ValueError:
+            return None
+        end = start + 1
+        while end < len(mask) and mask[end] == 0:
+            end += 1
+        return start, end - start
+
+    def log_download(self, log_id, expected_size=None, retry_budget=3):
+        if expected_size is None:
+            entries = {entry.id: entry for entry in self.log_list()}
+            check(log_id in entries, f"log id {log_id} not present on target")
+            expected_size = entries[log_id].size
+        check(expected_size >= 0, f"invalid log size {expected_size}")
+
+        buffer = bytearray(expected_size)
+        mask = bytearray(expected_size)
+        retries_used = 0
+        self.link.mav.log_request_data_send(*self.target, log_id, 0,
+                                            expected_size if expected_size > 0 else 1)
+
+        try:
+            deadline = time.monotonic() + self.args.retry_timeout
+            while time.monotonic() < deadline:
+                wait_timeout = min(self.args.quiet_window, max(0.01, deadline - time.monotonic()))
+                try:
+                    msg = self.receive({"LOG_DATA"}, wait_timeout, predicate=lambda entry: entry.id == log_id)
+                except TimeoutError:
+                    span = self._next_missing_span(mask)
+                    if span is None:
+                        break
+                    check(retries_used < retry_budget,
+                          f"missing log slice at offset {span[0]}..{span[0] + span[1]} after {retries_used} retry(s)")
+                    retries_used += 1
+                    self.link.mav.log_request_data_send(*self.target, log_id, span[0], span[1])
+                    continue
+
+                check(msg.count <= 90, f"LOG_DATA count {msg.count} exceeds 90-byte MAVLink limit")
+                if msg.count == 0:
+                    if expected_size == 0:
+                        return b""
+                    span = self._next_missing_span(mask)
+                    if span is None:
+                        return bytes(buffer)
+                    check(retries_used < retry_budget,
+                          f"EOF received with missing bytes at offset {span[0]}..{span[0] + span[1]}")
+                    retries_used += 1
+                    self.link.mav.log_request_data_send(*self.target, log_id, span[0], span[1])
+                    continue
+
+                check(msg.ofs + msg.count <= expected_size,
+                      f"LOG_DATA slice [{msg.ofs}..{msg.ofs + msg.count}) exceeds expected size {expected_size}")
+                chunk = bytes(msg.data[:msg.count])
+                for index, byte in enumerate(chunk):
+                    pos = msg.ofs + index
+                    if mask[pos]:
+                        check(buffer[pos] == byte,
+                              f"conflicting duplicate LOG_DATA byte at offset {pos}")
+                    buffer[pos] = byte
+                    mask[pos] = 1
+
+                span = self._next_missing_span(mask)
+                if span is None:
+                    return bytes(buffer)
+                if msg.count < 90 and (msg.ofs + msg.count) < expected_size:
+                    check(retries_used < retry_budget,
+                          f"truncated LOG_DATA chunk ({msg.count}B at {msg.ofs}) for log {log_id}")
+                    retries_used += 1
+                    self.link.mav.log_request_data_send(*self.target, log_id, span[0], span[1])
+
+            span = self._next_missing_span(mask)
+            check(span is None,
+                  f"log {log_id} download incomplete before timeout (first gap at {span[0] if span else expected_size})")
+            return bytes(buffer)
+        finally:
+            self.link.mav.log_request_end_send(*self.target)
+
+    def log_erase(self):
+        self.link.mav.log_erase_send(*self.target)
+        deadline = time.monotonic() + self.args.retry_timeout
+        while time.monotonic() < deadline:
+            time.sleep(min(self.args.quiet_window, max(0.01, deadline - time.monotonic())))
+            if not self.log_list():
+                return
+        raise CheckError("LOG_ERASE did not clear target logs")
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -604,9 +755,23 @@ def main():
                         help="request AUTOPILOT_VERSION and check the MAVLink 2 and MISSION_INT capability bits")
     parser.add_argument("--transport-only", action="store_true",
                         help="verify MAVLink 2 transport bring-up and skip mission protocol checks")
+    parser.add_argument("--log-only", action="store_true",
+                        help="connect for HEARTBEAT and run only the requested --log-* SPI3 operations")
+    parser.add_argument("--log-list", action="store_true",
+                        help="list onboard SPI3 logs via LOG_REQUEST_LIST")
+    parser.add_argument("--log-download", type=int, metavar="ID",
+                        help="download onboard SPI3 log ID via LOG_REQUEST_DATA")
+    parser.add_argument("--log-out", type=Path,
+                        help="write downloaded SPI3 log bytes to this file")
+    parser.add_argument("--log-erase", action="store_true",
+                        help="erase onboard SPI3 logs via LOG_ERASE (disarmed only)")
     args = parser.parse_args()
     if args.transport_only and args.mission_write:
         parser.error("--transport-only cannot be combined with --mission-write")
+    if args.log_out is not None and args.log_download is None:
+        parser.error("--log-out requires --log-download")
+    if args.log_only and not (args.log_list or args.log_download is not None or args.log_erase):
+        parser.error("--log-only requires at least one of --log-list, --log-download, or --log-erase")
     if min(args.baud, args.timeout, args.quiet_window, args.retry_timeout) <= 0:
         parser.error("baud and timeouts must be positive")
     for ident in (args.source_system, args.source_component, args.target_system, args.target_component):
@@ -647,24 +812,44 @@ def run_session(args, log):
         log.event("[CONNECTED] Waiting for an autopilot MAVLink HEARTBEAT")
         suite = Suite(link, mavutil.mavlink, args, log)
         suite.receive({"HEARTBEAT"})
-        suite.run("MAVLink 2 telemetry", suite.telemetry)
-        if args.command_validation:
-            suite.command_cases()
-        else:
-            suite.run("unsupported command acknowledgement", suite.unknown_command)
-        if args.gcs_discovery:
-            suite.run("GCS discovery capabilities", suite.gcs_discovery)
-        suite.run("wrong-system routing", suite.wrong_target)
-        suite.run("bad CRC rejection and recovery", suite.bad_crc)
-        # Serial and TCP are byte streams. UDP peers may require a complete frame per datagram.
-        if not args.endpoint.startswith(("udp:", "udpin:", "udpout:", "udpbcast:")):
-            suite.run("split command frame", suite.split_frame)
-        if args.transport_only:
-            log.event("[SKIP] mission protocol checks skipped (--transport-only)")
-        elif args.mission_write:
-            suite.run("disposable mission preconditions", suite.mission_cases)
-        else:
-            suite.run("read-only mission download", suite.download)
+        if not args.log_only:
+            suite.run("MAVLink 2 telemetry", suite.telemetry)
+            if args.command_validation:
+                suite.command_cases()
+            else:
+                suite.run("unsupported command acknowledgement", suite.unknown_command)
+            if args.gcs_discovery:
+                suite.run("GCS discovery capabilities", suite.gcs_discovery)
+            suite.run("wrong-system routing", suite.wrong_target)
+            suite.run("bad CRC rejection and recovery", suite.bad_crc)
+            # Serial and TCP are byte streams. UDP peers may require a complete frame per datagram.
+            if not args.endpoint.startswith(("udp:", "udpin:", "udpout:", "udpbcast:")):
+                suite.run("split command frame", suite.split_frame)
+            if args.transport_only:
+                log.event("[SKIP] mission protocol checks skipped (--transport-only)")
+            elif args.mission_write:
+                suite.run("disposable mission preconditions", suite.mission_cases)
+            else:
+                suite.run("read-only mission download", suite.download)
+        if args.log_list:
+            def check_list():
+                entries = suite.log_list()
+                suite.log.event(f"[LOG LIST] count={len(entries)} " +
+                                ", ".join(f"id={entry.id}:{entry.size}B" for entry in entries))
+            suite.run("SPI3 log list", check_list)
+        if args.log_download is not None:
+            def check_download():
+                data = suite.log_download(args.log_download)
+                if args.log_out is not None:
+                    args.log_out.write_bytes(data)
+                summary = f"{len(data)}B"
+                if len(data) >= ARIES_LOG_RECORD_STRUCT.size and len(data) % ARIES_LOG_RECORD_STRUCT.size == 0:
+                    records = decode_aries_log_records(data)
+                    summary = f"{len(data)}B ({len(records)} sample record(s))"
+                suite.log.event(f"[LOG DOWNLOAD] id={args.log_download} {summary}")
+            suite.run(f"SPI3 log {args.log_download} download", check_download)
+        if args.log_erase:
+            suite.run("SPI3 log erase", suite.log_erase)
         log.event(f"[RESULT] {suite.failures} failed check(s), {suite.bad_frames} unparsed inbound chunk(s)")
         return int(suite.failures != 0)
     except (OSError, TimeoutError, CheckError) as error:

@@ -210,6 +210,9 @@ typedef enum {
 #if ENABLE_DRONECAN
     TASK_DRONECAN,
 #endif
+#ifdef USE_ARIES_SPI3_LOGGER
+    TASK_ARIES_LOGGER,
+#endif
 
     /* Count of real tasks */
     TASK_COUNT,

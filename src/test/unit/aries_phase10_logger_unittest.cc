@@ -1,0 +1,754 @@
+#include <algorithm>
+#include <array>
+#include <limits>
+#include <vector>
+
+#include "gtest/gtest.h"
+
+#include "aries_phase10_logger_test.h"
+
+namespace {
+
+constexpr uint32_t Spi3Base = 0x10200200U;
+constexpr uint32_t FlashSize = 0x200000U;
+constexpr uint32_t PageSize = 256;
+constexpr uint32_t SectorSize = 4096;
+constexpr uint32_t PartitionStart = 0x080000U;
+// A small fixture leaves protected bytes on both sides inside the same device.
+constexpr uint32_t PartitionEnd = PartitionStart + 3 * SectorSize;
+constexpr uint32_t InvalidOffset = std::numeric_limits<uint32_t>::max();
+
+constexpr uint8_t Identify = 0x9f;
+constexpr uint8_t ReleasePowerDown = 0xab;
+constexpr uint8_t ReadStatus = 0x05;
+constexpr uint8_t WriteEnable = 0x06;
+constexpr uint8_t WriteDisable = 0x04;
+constexpr uint8_t ReadData = 0x03;
+constexpr uint8_t ProgramPage = 0x02;
+constexpr uint8_t EraseSector = 0x20;
+constexpr uint8_t ChipErase = 0x60;
+constexpr uint8_t AlternateChipErase = 0xc7;
+
+struct Command {
+    uint32_t controller;
+    uint8_t opcode;
+    uint32_t address;
+    uint32_t size;
+    bool writeEnabled;
+};
+
+class FakeNor {
+public:
+    std::vector<uint8_t> contents = std::vector<uint8_t>(FlashSize, 0xff);
+    std::vector<Command> commands;
+    std::array<uint8_t, 3> jedecId = {0x1f, 0x86, 0x01};
+    uint8_t failOpcode = 0;
+    bool denyWriteEnable = false;
+    bool keepBusy = false;
+    unsigned busyPollsAfterMutation = 0;
+    uint32_t corruptReadAddress = InvalidOffset;
+    uint32_t cutProgramAfterBytes = InvalidOffset;
+    bool powerLost = false;
+
+    static bool transfer(void *context, uint32_t controller, const uint8_t *tx, uint8_t *rx, size_t size)
+    {
+        return static_cast<FakeNor *>(context)->command(controller, tx, rx, size);
+    }
+
+    size_t count(uint8_t opcode) const
+    {
+        return std::count_if(commands.begin(), commands.end(), [opcode](const Command &event) {
+            return event.opcode == opcode;
+        });
+    }
+
+    void powerCycle()
+    {
+        writeEnabled = false;
+        busyPollsRemaining = 0;
+        powerLost = false;
+        cutProgramAfterBytes = InvalidOffset;
+    }
+
+private:
+    bool writeEnabled = false;
+    unsigned busyPollsRemaining = 0;
+
+    bool command(uint32_t controller, const uint8_t *tx, uint8_t *rx, size_t size)
+    {
+        if (tx == nullptr || size == 0 || size > PageSize + 4) {
+            ADD_FAILURE() << "Invalid SPI command length " << size;
+            return false;
+        }
+
+        const uint8_t opcode = tx[0];
+        const bool addressed = opcode == ReadData || opcode == ProgramPage || opcode == EraseSector;
+        if (addressed && size < 4) {
+            ADD_FAILURE() << "Truncated addressed SPI command";
+            return false;
+        }
+
+        const uint32_t address = addressed ? (uint32_t(tx[1]) << 16) | (uint32_t(tx[2]) << 8) | tx[3] : 0;
+        uint32_t amount = addressed ? uint32_t(size - 4) : 0;
+        if (opcode == EraseSector) {
+            amount = SectorSize;
+        }
+        commands.push_back({controller, opcode, address, amount, writeEnabled});
+
+        // Return a bus error if a busy loop fails to yield. This keeps the
+        // fixture finite even when the pending-status path is broken.
+        if (commands.size() > 4096) {
+            ADD_FAILURE() << "SPI operations exceeded the fixture limit";
+            return false;
+        }
+
+        if (powerLost || controller != Spi3Base || opcode == failOpcode) {
+            return false;
+        }
+        if (addressed && (address >= FlashSize || amount > FlashSize - address)) {
+            return false;
+        }
+
+        switch (opcode) {
+        case Identify:
+            if (size < 4 || rx == nullptr) {
+                return false;
+            }
+            std::copy(jedecId.begin(), jedecId.end(), rx + 1);
+            return true;
+        case ReleasePowerDown:
+            return true;
+        case ReadStatus:
+            if (size != 2 || rx == nullptr) {
+                return false;
+            }
+            rx[1] = (writeEnabled ? 2 : 0) | (keepBusy || busyPollsRemaining ? 1 : 0);
+            if (busyPollsRemaining > 0) {
+                --busyPollsRemaining;
+            }
+            return true;
+        case WriteEnable:
+            writeEnabled = !denyWriteEnable && !keepBusy && busyPollsRemaining == 0;
+            return size == 1;
+        case WriteDisable:
+            writeEnabled = false;
+            return size == 1;
+        case ReadData:
+            if (rx == nullptr || keepBusy || busyPollsRemaining > 0) {
+                return false;
+            }
+            std::copy_n(contents.begin() + address, amount, rx + 4);
+            if (corruptReadAddress >= address && corruptReadAddress - address < amount) {
+                rx[4 + corruptReadAddress - address] ^= 1;
+            }
+            return true;
+        case ProgramPage:
+            if (!writeEnabled || keepBusy || busyPollsRemaining > 0 ||
+                amount == 0 || amount > PageSize - address % PageSize) {
+                return false;
+            }
+            writeEnabled = false;
+            for (uint32_t i = 0; i < std::min(amount, cutProgramAfterBytes); ++i) {
+                contents[address + i] &= tx[4 + i];
+            }
+            if (cutProgramAfterBytes != InvalidOffset) {
+                powerLost = true;
+                return false;
+            }
+            busyPollsRemaining = busyPollsAfterMutation;
+            return true;
+        case EraseSector:
+            if (!writeEnabled || keepBusy || busyPollsRemaining > 0 || size != 4 || address % SectorSize != 0) {
+                return false;
+            }
+            writeEnabled = false;
+            std::fill_n(contents.begin() + address, SectorSize, 0xff);
+            busyPollsRemaining = busyPollsAfterMutation;
+            return true;
+        default:
+            ADD_FAILURE() << "Unexpected NOR opcode " << unsigned(opcode);
+            return false;
+        }
+    }
+};
+
+class Phase10LoggerTest : public testing::Test {
+protected:
+    const phase10TestApi_t *api = nullptr;
+    FakeNor nor;
+    phase10FixtureConfig_t config{PartitionStart, PartitionEnd, 10000, 4, true};
+    uint32_t nowUs = 0;
+    std::vector<uint8_t> original;
+
+    void SetUp() override
+    {
+        api = ariesPhase10LoggerTestApi();
+        ASSERT_NE(api, nullptr) << "Bind ariesPhase10LoggerTestApi to the production logger and SPI3 flash modules";
+        ASSERT_TRUE(api->reset && api->queueFlash && api->service && api->startLog &&
+            api->append && api->stopLog && api->logAt && api->readLog);
+        std::fill_n(nor.contents.begin(), 250 * 1024, 0xa6);
+        nor.contents[PartitionStart - 1] = 0x4b;
+        nor.contents[PartitionEnd] = 0x85;
+        nor.contents.back() = 0x3a;
+        original = nor.contents;
+    }
+
+    phase10Result_e queue(phase10FlashOperation_e operation, uint32_t offset = 0,
+        uint32_t length = 0, const uint8_t *input = nullptr, uint8_t *output = nullptr)
+    {
+        const phase10FlashRequest_t request{operation, offset, length, input, output};
+        return api->queueFlash(&request);
+    }
+
+    phase10Result_e tick()
+    {
+        const size_t before = nor.commands.size();
+        const phase10Result_e result = api->service(nowUs);
+        EXPECT_LE(nor.commands.size() - before, config.transactionsPerService);
+        nowUs += 20;
+        return result;
+    }
+
+    phase10Result_e finish()
+    {
+        for (unsigned attempt = 0; attempt < 512; ++attempt) {
+            const phase10Result_e result = tick();
+            if (result != PHASE10_BUSY) {
+                return result;
+            }
+        }
+        ADD_FAILURE() << "Logger did not become idle or return an error";
+        return PHASE10_BUSY;
+    }
+
+    void probe()
+    {
+        ASSERT_EQ(api->reset(&config, FakeNor::transfer, &nor), PHASE10_OK);
+        ASSERT_EQ(queue(PHASE10_PROBE), PHASE10_OK);
+        ASSERT_EQ(finish(), PHASE10_OK);
+    }
+
+    void expectProtected()
+    {
+        EXPECT_TRUE(std::equal(original.begin(), original.begin() + PartitionStart, nor.contents.begin()));
+        EXPECT_TRUE(std::equal(original.begin() + PartitionEnd, original.end(), nor.contents.begin() + PartitionEnd));
+        for (const Command &cmd : nor.commands) {
+            EXPECT_EQ(cmd.controller, Spi3Base);
+            EXPECT_NE(cmd.opcode, ChipErase);
+            EXPECT_NE(cmd.opcode, AlternateChipErase);
+            if (cmd.opcode == ReadData || cmd.opcode == ProgramPage || cmd.opcode == EraseSector) {
+                EXPECT_GE(cmd.address, PartitionStart);
+                EXPECT_LE(uint64_t(cmd.address) + cmd.size, PartitionEnd);
+            }
+            if (cmd.opcode == ProgramPage || cmd.opcode == EraseSector) {
+                EXPECT_TRUE(cmd.writeEnabled);
+            }
+        }
+    }
+
+    void writeLog(const std::vector<uint8_t> &data)
+    {
+        ASSERT_EQ(api->startLog(), PHASE10_OK);
+        ASSERT_EQ(api->append(data.data(), uint32_t(data.size())), PHASE10_OK);
+        ASSERT_EQ(api->stopLog(), PHASE10_OK);
+        ASSERT_EQ(finish(), PHASE10_OK);
+    }
+
+    void expectLogBytes(uint32_t id, uint32_t offset, const std::vector<uint8_t> &expected, uint32_t requested)
+    {
+        constexpr uint8_t sentinel = 0xde;
+        std::vector<uint8_t> output(requested + 1, sentinel);
+        uint32_t bytesRead = InvalidOffset;
+        ASSERT_EQ(api->readLog(id, offset, output.data(), requested, &bytesRead), PHASE10_OK);
+        ASSERT_EQ(finish(), PHASE10_OK);
+        ASSERT_EQ(bytesRead, expected.size());
+        ASSERT_LE(bytesRead, requested);
+        EXPECT_TRUE(std::equal(expected.begin(), expected.end(), output.begin()));
+        EXPECT_TRUE(std::all_of(output.begin() + bytesRead, output.end(), [](uint8_t byte) {
+            return byte == sentinel;
+        }));
+    }
+};
+
+TEST_F(Phase10LoggerTest, ProbeSelectsSpi3AndUsesTheAt25sf161Id)
+{
+    ASSERT_NO_FATAL_FAILURE(probe());
+
+    EXPECT_EQ(nor.count(Identify), 1U);
+    EXPECT_EQ(nor.count(ProgramPage), 0U);
+    EXPECT_EQ(nor.count(EraseSector), 0U);
+    expectProtected();
+}
+
+TEST_F(Phase10LoggerTest, InvalidOrIncompleteJedecIdLeavesStorageUnavailable)
+{
+    for (const auto &id : std::array<std::array<uint8_t, 3>, 3>{{{0, 0, 0}, {0xff, 0xff, 0xff}, {0x1f, 0x86, 0x02}}}) {
+        SCOPED_TRACE(unsigned(id[2]));
+        nor.jedecId = id;
+        ASSERT_EQ(api->reset(&config, FakeNor::transfer, &nor), PHASE10_OK);
+        ASSERT_EQ(queue(PHASE10_PROBE), PHASE10_OK);
+        EXPECT_EQ(finish(), PHASE10_UNAVAILABLE);
+        EXPECT_EQ(api->startLog(), PHASE10_UNAVAILABLE);
+    }
+
+    nor.failOpcode = Identify;
+    ASSERT_EQ(api->reset(&config, FakeNor::transfer, &nor), PHASE10_OK);
+    ASSERT_EQ(queue(PHASE10_PROBE), PHASE10_OK);
+    EXPECT_EQ(finish(), PHASE10_IO_ERROR);
+    EXPECT_NE(api->startLog(), PHASE10_OK);
+    EXPECT_EQ(nor.count(ProgramPage), 0U);
+    EXPECT_EQ(nor.count(EraseSector), 0U);
+    expectProtected();
+}
+
+TEST_F(Phase10LoggerTest, InvalidPartitionsFailBeforeAnySpiTraffic)
+{
+    const std::array<std::array<uint32_t, 2>, 5> bounds{{
+        {0, SectorSize},
+        {PartitionStart - 1, PartitionEnd},
+        {PartitionEnd, PartitionEnd},
+        {PartitionEnd, PartitionStart},
+        {PartitionStart, FlashSize + 1},
+    }};
+
+    for (const auto &region : bounds) {
+        SCOPED_TRACE(region[0]);
+        config.partitionStart = region[0];
+        config.partitionEnd = region[1];
+
+        EXPECT_EQ(api->reset(&config, FakeNor::transfer, &nor), PHASE10_INVALID);
+        EXPECT_NE(api->startLog(), PHASE10_OK);
+        EXPECT_TRUE(nor.commands.empty());
+    }
+}
+
+TEST_F(Phase10LoggerTest, InvalidRangesAndNullBuffersCannotMutateFlash)
+{
+    ASSERT_NO_FATAL_FAILURE(probe());
+    const uint32_t limit = PartitionEnd - PartitionStart;
+    const std::array<uint8_t, 2> data{0x1a, 0xb4};
+    std::array<uint8_t, 2> readback{0xd1, 0xd2};
+    const auto before = readback;
+    const size_t transfers = nor.commands.size();
+
+    EXPECT_EQ(queue(PHASE10_PROGRAM, InvalidOffset, 1, data.data()), PHASE10_INVALID);
+    EXPECT_EQ(queue(PHASE10_PROGRAM, 1, InvalidOffset, data.data()), PHASE10_INVALID);
+    EXPECT_EQ(queue(PHASE10_PROGRAM, limit, 1, data.data()), PHASE10_INVALID);
+    EXPECT_EQ(queue(PHASE10_PROGRAM, limit - 1, 2, data.data()), PHASE10_INVALID);
+    EXPECT_EQ(queue(PHASE10_PROGRAM, 0, 1), PHASE10_INVALID);
+    EXPECT_EQ(queue(PHASE10_READ, InvalidOffset, 1, nullptr, readback.data()), PHASE10_INVALID);
+    EXPECT_EQ(queue(PHASE10_READ, limit - 1, 2, nullptr, readback.data()), PHASE10_INVALID);
+    EXPECT_EQ(queue(PHASE10_READ, 0, 1), PHASE10_INVALID);
+
+    EXPECT_EQ(nor.commands.size(), transfers);
+    EXPECT_EQ(readback, before);
+    EXPECT_TRUE(nor.contents == original);
+    expectProtected();
+}
+
+TEST_F(Phase10LoggerTest, EmptyRequestsIssueNoFlashCommands)
+{
+    ASSERT_NO_FATAL_FAILURE(probe());
+    const size_t transfers = nor.commands.size();
+
+    for (const auto operation : {PHASE10_PROGRAM, PHASE10_ERASE, PHASE10_READ}) {
+        SCOPED_TRACE(operation);
+        EXPECT_EQ(queue(operation), PHASE10_OK);
+        EXPECT_EQ(finish(), PHASE10_OK);
+    }
+
+    EXPECT_EQ(nor.commands.size(), transfers);
+    expectProtected();
+}
+
+TEST_F(Phase10LoggerTest, ProgramsSplitAtEveryPageBoundaryWithoutChangingNeighbors)
+{
+    ASSERT_NO_FATAL_FAILURE(probe());
+    std::array<uint8_t, PageSize + 1> data{};
+    for (size_t i = 0; i < data.size(); ++i) {
+        data[i] = uint8_t(i ^ 0xa7);
+    }
+    const uint32_t offsets[] = {0, 1, PageSize - 1};
+    const uint32_t sizes[] = {1, PageSize - 1, PageSize, PageSize + 1};
+
+    for (const uint32_t offset : offsets) {
+        for (const uint32_t length : sizes) {
+            SCOPED_TRACE(offset);
+            SCOPED_TRACE(length);
+            const uint32_t address = PartitionStart + offset;
+            const uint32_t pageCount = (offset + length + PageSize - 1) / PageSize;
+            std::fill_n(nor.contents.begin() + PartitionStart, SectorSize, 0xff);
+            const size_t initialPrograms = nor.count(ProgramPage);
+            const size_t initialWriteEnables = nor.count(WriteEnable);
+
+            ASSERT_EQ(queue(PHASE10_PROGRAM, offset, length, data.data()), PHASE10_OK);
+            ASSERT_EQ(finish(), PHASE10_OK);
+
+            EXPECT_EQ(nor.count(ProgramPage) - initialPrograms, pageCount);
+            EXPECT_EQ(nor.count(WriteEnable) - initialWriteEnables, pageCount);
+            EXPECT_TRUE(std::equal(data.begin(), data.begin() + length, nor.contents.begin() + address));
+            if (offset > 0) {
+                EXPECT_EQ(nor.contents[address - 1], 0xff);
+            }
+            EXPECT_EQ(nor.contents[address + length], 0xff);
+        }
+    }
+
+    expectProtected();
+}
+
+TEST_F(Phase10LoggerTest, LastPartitionByteReadsAndWritesWithAdjacentBytesIntact)
+{
+    ASSERT_NO_FATAL_FAILURE(probe());
+    const uint32_t offset = PartitionEnd - PartitionStart - 1;
+    const uint8_t payload = 0x79;
+    std::array<uint8_t, 2> output{0x31, 0x42};
+
+    ASSERT_EQ(queue(PHASE10_PROGRAM, offset, 1, &payload), PHASE10_OK);
+    ASSERT_EQ(finish(), PHASE10_OK);
+    ASSERT_EQ(queue(PHASE10_READ, offset, 1, nullptr, output.data()), PHASE10_OK);
+    ASSERT_EQ(finish(), PHASE10_OK);
+
+    EXPECT_EQ(output[0], payload);
+    EXPECT_EQ(output[1], 0x42);
+    expectProtected();
+}
+
+TEST_F(Phase10LoggerTest, SectorEraseRejectsUnalignedOrCrossPartitionRequests)
+{
+    ASSERT_NO_FATAL_FAILURE(probe());
+    const uint32_t lastSector = PartitionEnd - PartitionStart - SectorSize;
+    std::fill(nor.contents.begin() + PartitionStart, nor.contents.begin() + PartitionEnd, 0);
+
+    EXPECT_EQ(queue(PHASE10_ERASE, 1, SectorSize), PHASE10_INVALID);
+    EXPECT_EQ(queue(PHASE10_ERASE, 0, SectorSize - 1), PHASE10_INVALID);
+    EXPECT_EQ(queue(PHASE10_ERASE, lastSector, 2 * SectorSize), PHASE10_INVALID);
+    EXPECT_EQ(nor.count(EraseSector), 0U);
+
+    ASSERT_EQ(queue(PHASE10_ERASE, 0, SectorSize), PHASE10_OK);
+    ASSERT_EQ(finish(), PHASE10_OK);
+    ASSERT_EQ(queue(PHASE10_ERASE, lastSector, SectorSize), PHASE10_OK);
+    ASSERT_EQ(finish(), PHASE10_OK);
+
+    EXPECT_EQ(nor.count(EraseSector), 2U);
+    EXPECT_TRUE(std::all_of(nor.contents.begin() + PartitionStart,
+        nor.contents.begin() + PartitionStart + SectorSize, [](uint8_t byte) { return byte == 0xff; }));
+    EXPECT_TRUE(std::all_of(nor.contents.begin() + PartitionStart + SectorSize,
+        nor.contents.begin() + PartitionEnd - SectorSize, [](uint8_t byte) { return byte == 0; }));
+    EXPECT_TRUE(std::all_of(nor.contents.begin() + PartitionEnd - SectorSize,
+        nor.contents.begin() + PartitionEnd, [](uint8_t byte) { return byte == 0xff; }));
+    expectProtected();
+}
+
+TEST_F(Phase10LoggerTest, WriteEnableDeniedPreventsBothMutatingCommands)
+{
+    ASSERT_NO_FATAL_FAILURE(probe());
+    const uint8_t payload = 0x52;
+    nor.denyWriteEnable = true;
+
+    ASSERT_EQ(queue(PHASE10_PROGRAM, 0, 1, &payload), PHASE10_OK);
+    EXPECT_EQ(finish(), PHASE10_IO_ERROR);
+    ASSERT_EQ(queue(PHASE10_ERASE, 0, SectorSize), PHASE10_OK);
+    EXPECT_EQ(finish(), PHASE10_IO_ERROR);
+
+    EXPECT_GE(nor.count(WriteEnable), 2U);
+    EXPECT_EQ(nor.count(ProgramPage), 0U);
+    EXPECT_EQ(nor.count(EraseSector), 0U);
+    EXPECT_EQ(nor.contents[PartitionStart], 0xff);
+    expectProtected();
+}
+
+TEST_F(Phase10LoggerTest, ProgramReadbackMismatchIsReported)
+{
+    ASSERT_NO_FATAL_FAILURE(probe());
+    const uint8_t payload = 0x52;
+    nor.corruptReadAddress = PartitionStart;
+
+    ASSERT_EQ(queue(PHASE10_PROGRAM, 0, 1, &payload), PHASE10_OK);
+    EXPECT_EQ(finish(), PHASE10_IO_ERROR);
+
+    EXPECT_EQ(nor.count(ProgramPage), 1U);
+    EXPECT_EQ(nor.contents[PartitionStart], payload);
+    expectProtected();
+}
+
+TEST_F(Phase10LoggerTest, SpiFaultDuringProgramAllowsLaterRequest)
+{
+    ASSERT_NO_FATAL_FAILURE(probe());
+    const uint8_t payload = 0x5e;
+    nor.failOpcode = ProgramPage;
+
+    ASSERT_EQ(queue(PHASE10_PROGRAM, 5, 1, &payload), PHASE10_OK);
+    EXPECT_EQ(finish(), PHASE10_IO_ERROR);
+    EXPECT_EQ(nor.contents[PartitionStart + 5], 0xff);
+
+    nor.failOpcode = 0;
+    ASSERT_EQ(queue(PHASE10_PROGRAM, 5, 1, &payload), PHASE10_OK);
+    ASSERT_EQ(finish(), PHASE10_OK);
+    EXPECT_EQ(nor.contents[PartitionStart + 5], payload);
+    expectProtected();
+}
+
+TEST_F(Phase10LoggerTest, BusyProgramYieldsAcrossClockWrapBeforeCompleting)
+{
+    ASSERT_NO_FATAL_FAILURE(probe());
+    const uint8_t payload = 0x65;
+    nor.busyPollsAfterMutation = 7;
+    nowUs = InvalidOffset - 15;
+
+    ASSERT_EQ(queue(PHASE10_PROGRAM, 0, 1, &payload), PHASE10_OK);
+    EXPECT_EQ(tick(), PHASE10_BUSY);
+    EXPECT_EQ(queue(PHASE10_ERASE, 0, SectorSize), PHASE10_BUSY);
+    ASSERT_EQ(finish(), PHASE10_OK);
+
+    EXPECT_LT(nowUs, 500U);
+    EXPECT_EQ(nor.count(ProgramPage), 1U);
+    EXPECT_EQ(nor.count(EraseSector), 0U);
+    EXPECT_EQ(nor.contents[PartitionStart], payload);
+    expectProtected();
+}
+
+TEST_F(Phase10LoggerTest, StuckNorTimesOutAcrossWrapAndRecoversWhenReady)
+{
+    config.timeoutUs = 100;
+    ASSERT_NO_FATAL_FAILURE(probe());
+    const uint8_t payload = 0x28;
+    nowUs = InvalidOffset - 39;
+    nor.keepBusy = true;
+
+    ASSERT_EQ(queue(PHASE10_PROGRAM, 0, 1, &payload), PHASE10_OK);
+    EXPECT_EQ(tick(), PHASE10_BUSY);
+    EXPECT_EQ(tick(), PHASE10_BUSY);
+    EXPECT_EQ(finish(), PHASE10_TIMEOUT);
+    EXPECT_LT(nowUs, 200U);
+    EXPECT_EQ(nor.count(ProgramPage), 0U);
+
+    nor.keepBusy = false;
+    ASSERT_EQ(queue(PHASE10_PROGRAM, 0, 1, &payload), PHASE10_OK);
+    ASSERT_EQ(finish(), PHASE10_OK);
+    EXPECT_EQ(nor.contents[PartitionStart], payload);
+    expectProtected();
+}
+
+TEST_F(Phase10LoggerTest, EraseStaysPendingUntilTheNorReportsReady)
+{
+    ASSERT_NO_FATAL_FAILURE(probe());
+    std::fill_n(nor.contents.begin() + PartitionStart, SectorSize, 0);
+    nor.busyPollsAfterMutation = 9;
+    const size_t pollsBefore = nor.count(ReadStatus);
+
+    ASSERT_EQ(queue(PHASE10_ERASE, 0, SectorSize), PHASE10_OK);
+    EXPECT_EQ(tick(), PHASE10_BUSY);
+    ASSERT_EQ(finish(), PHASE10_OK);
+
+    EXPECT_EQ(nor.count(EraseSector), 1U);
+    EXPECT_GE(nor.count(ReadStatus) - pollsBefore, 10U);
+    EXPECT_TRUE(std::all_of(nor.contents.begin() + PartitionStart,
+        nor.contents.begin() + PartitionStart + SectorSize, [](uint8_t byte) { return byte == 0xff; }));
+    expectProtected();
+}
+
+TEST_F(Phase10LoggerTest, DisabledRecorderDoesNotProgramOrErase)
+{
+    config.recordingEnabled = false;
+    ASSERT_NO_FATAL_FAILURE(probe());
+    const uint8_t payload = 0x82;
+
+    EXPECT_NE(api->startLog(), PHASE10_OK);
+    EXPECT_NE(api->append(&payload, 1), PHASE10_OK);
+    EXPECT_NE(api->stopLog(), PHASE10_BUSY);
+    EXPECT_EQ(finish(), PHASE10_OK);
+
+    EXPECT_EQ(nor.count(ProgramPage), 0U);
+    EXPECT_EQ(nor.count(EraseSector), 0U);
+    expectProtected();
+}
+
+TEST_F(Phase10LoggerTest, BlankVolumeAndEmptyStopExposeNoPayload)
+{
+    ASSERT_NO_FATAL_FAILURE(probe());
+    phase10LogInfo_t info{};
+
+    EXPECT_EQ(api->logAt(0, &info), PHASE10_UNAVAILABLE);
+    const auto stopped = api->stopLog();
+    EXPECT_TRUE(stopped == PHASE10_OK || stopped == PHASE10_INVALID);
+    ASSERT_EQ(finish(), PHASE10_OK);
+    EXPECT_EQ(api->logAt(0, &info), PHASE10_UNAVAILABLE);
+    EXPECT_EQ(nor.count(ProgramPage), 0U);
+    expectProtected();
+}
+
+TEST_F(Phase10LoggerTest, EnqueueOwnsBytesAndClosePublishesOneLog)
+{
+    ASSERT_NO_FATAL_FAILURE(probe());
+    std::array<uint8_t, 4> reusable{0xa5, 0, 0x7f, 0xff};
+    const std::vector<uint8_t> expected(reusable.begin(), reusable.end());
+    const size_t programs = nor.count(ProgramPage);
+
+    ASSERT_EQ(api->startLog(), PHASE10_OK);
+    EXPECT_NE(api->startLog(), PHASE10_OK);
+    ASSERT_EQ(api->append(reusable.data(), reusable.size()), PHASE10_OK);
+    EXPECT_EQ(nor.count(ProgramPage), programs);
+    reusable.fill(0x22);
+
+    ASSERT_EQ(api->stopLog(), PHASE10_OK);
+    ASSERT_EQ(finish(), PHASE10_OK);
+    phase10LogInfo_t info{};
+    ASSERT_EQ(api->logAt(0, &info), PHASE10_OK);
+    EXPECT_EQ(info.length, expected.size());
+    const auto stopped = api->stopLog();
+    EXPECT_TRUE(stopped == PHASE10_OK || stopped == PHASE10_INVALID);
+    ASSERT_EQ(finish(), PHASE10_OK);
+    phase10LogInfo_t next{};
+    EXPECT_EQ(api->logAt(1, &next), PHASE10_UNAVAILABLE);
+    ASSERT_NO_FATAL_FAILURE(expectLogBytes(info.id, 0, expected, expected.size()));
+    expectProtected();
+}
+
+TEST_F(Phase10LoggerTest, CloseRemainsPendingUntilBusyFlashCanCommitTheLog)
+{
+    ASSERT_NO_FATAL_FAILURE(probe());
+    const std::vector<uint8_t> data{0xc6, 0, 0x54};
+    nor.keepBusy = true;
+    ASSERT_EQ(api->startLog(), PHASE10_OK);
+    ASSERT_EQ(api->append(data.data(), data.size()), PHASE10_OK);
+    ASSERT_EQ(api->stopLog(), PHASE10_OK);
+
+    EXPECT_EQ(tick(), PHASE10_BUSY);
+    EXPECT_EQ(tick(), PHASE10_BUSY);
+    phase10LogInfo_t info{};
+    EXPECT_EQ(api->logAt(0, &info), PHASE10_UNAVAILABLE);
+    EXPECT_EQ(nor.count(ProgramPage), 0U);
+
+    nor.keepBusy = false;
+    ASSERT_EQ(finish(), PHASE10_OK);
+    ASSERT_EQ(api->logAt(0, &info), PHASE10_OK);
+    EXPECT_EQ(info.length, data.size());
+    ASSERT_NO_FATAL_FAILURE(expectLogBytes(info.id, 0, data, data.size()));
+    expectProtected();
+}
+
+TEST_F(Phase10LoggerTest, PartialReadsHonorCommittedLengthAndPreserveOutputCanary)
+{
+    ASSERT_NO_FATAL_FAILURE(probe());
+    const std::vector<uint8_t> data{0xf0, 1, 0, 3, 0xff, 5};
+    ASSERT_NO_FATAL_FAILURE(writeLog(data));
+    phase10LogInfo_t info{};
+    ASSERT_EQ(api->logAt(0, &info), PHASE10_OK);
+
+    ASSERT_NO_FATAL_FAILURE(expectLogBytes(info.id, 0, data, data.size() + 3));
+    ASSERT_NO_FATAL_FAILURE(expectLogBytes(info.id, 2, {0, 3}, 2));
+    ASSERT_NO_FATAL_FAILURE(expectLogBytes(info.id, 5, {5}, 3));
+    ASSERT_NO_FATAL_FAILURE(expectLogBytes(info.id, 6, {}, 3));
+
+    uint8_t bytes[2] = {0x42, 0x86};
+    uint32_t count = InvalidOffset;
+    EXPECT_EQ(api->readLog(info.id, 7, bytes, sizeof(bytes), &count), PHASE10_INVALID);
+    EXPECT_EQ(api->readLog(info.id, InvalidOffset, bytes, sizeof(bytes), &count), PHASE10_INVALID);
+    EXPECT_EQ(api->readLog(info.id ^ 0x80000000U, 0, bytes, sizeof(bytes), &count), PHASE10_UNAVAILABLE);
+    EXPECT_EQ(bytes[0], 0x42);
+    EXPECT_EQ(bytes[1], 0x86);
+    expectProtected();
+}
+
+TEST_F(Phase10LoggerTest, CompletedLogsSurviveRebootWithStableIds)
+{
+    ASSERT_NO_FATAL_FAILURE(probe());
+    const std::vector<uint8_t> first{0x10, 0x20, 0xff};
+    const std::vector<uint8_t> second{0xa5, 0x5a};
+    ASSERT_NO_FATAL_FAILURE(writeLog(first));
+    ASSERT_NO_FATAL_FAILURE(writeLog(second));
+    phase10LogInfo_t before[2]{};
+    ASSERT_EQ(api->logAt(0, &before[0]), PHASE10_OK);
+    ASSERT_EQ(api->logAt(1, &before[1]), PHASE10_OK);
+    ASSERT_NE(before[0].id, before[1].id);
+    ASSERT_NE(before[0].length, before[1].length);
+
+    nor.powerCycle();
+    nowUs = 0;
+    ASSERT_NO_FATAL_FAILURE(probe());
+
+    for (unsigned i = 0; i < 2; ++i) {
+        phase10LogInfo_t after{};
+        ASSERT_EQ(api->logAt(i, &after), PHASE10_OK);
+        EXPECT_EQ(after.id, before[i].id);
+        EXPECT_EQ(after.length, before[i].length);
+        const auto &expected = after.length == first.size() ? first : second;
+        ASSERT_NO_FATAL_FAILURE(expectLogBytes(after.id, 0, expected, expected.size()));
+    }
+    phase10LogInfo_t extra{};
+    EXPECT_EQ(api->logAt(2, &extra), PHASE10_UNAVAILABLE);
+    expectProtected();
+}
+
+TEST_F(Phase10LoggerTest, RecordsSpanningPagesExportInOrderAfterReboot)
+{
+    ASSERT_NO_FATAL_FAILURE(probe());
+    std::vector<uint8_t> expected;
+    ASSERT_EQ(api->startLog(), PHASE10_OK);
+    for (uint8_t index = 0; index < 20; ++index) {
+        SCOPED_TRACE(unsigned(index));
+        std::array<uint8_t, 16> record{};
+        record.fill(uint8_t(index ^ 0xa5));
+        record[1] = 0;
+        record[2] = 0xff;
+        ASSERT_EQ(api->append(record.data(), record.size()), PHASE10_OK);
+        ASSERT_EQ(finish(), PHASE10_OK);
+        expected.insert(expected.end(), record.begin(), record.end());
+    }
+    ASSERT_EQ(api->stopLog(), PHASE10_OK);
+    ASSERT_EQ(finish(), PHASE10_OK);
+
+    nor.powerCycle();
+    nowUs = 0;
+    ASSERT_NO_FATAL_FAILURE(probe());
+
+    phase10LogInfo_t info{};
+    ASSERT_EQ(api->logAt(0, &info), PHASE10_OK);
+    EXPECT_EQ(info.length, expected.size());
+    ASSERT_NO_FATAL_FAILURE(expectLogBytes(info.id, 0, expected, expected.size()));
+    const std::vector<uint8_t> crossing(expected.begin() + PageSize - 2, expected.begin() + PageSize + 2);
+    ASSERT_NO_FATAL_FAILURE(expectLogBytes(info.id, PageSize - 2, crossing, crossing.size()));
+    expectProtected();
+}
+
+TEST_F(Phase10LoggerTest, TornFirstProgramOfNewSessionPreservesEarlierCommittedLog)
+{
+    ASSERT_NO_FATAL_FAILURE(probe());
+    const std::vector<uint8_t> earlier{0x11, 0x22, 0x33};
+    ASSERT_NO_FATAL_FAILURE(writeLog(earlier));
+    phase10LogInfo_t saved{};
+    ASSERT_EQ(api->logAt(0, &saved), PHASE10_OK);
+    const auto retainedImage = nor.contents;
+    const std::vector<uint8_t> interrupted(16, 0x47);
+
+    for (const uint32_t cut : {0U, 1U}) {
+        SCOPED_TRACE(cut);
+        nor.contents = retainedImage;
+        nor.powerCycle();
+        ASSERT_NO_FATAL_FAILURE(probe());
+        nor.cutProgramAfterBytes = cut;
+        ASSERT_EQ(api->startLog(), PHASE10_OK);
+        ASSERT_EQ(api->append(interrupted.data(), interrupted.size()), PHASE10_OK);
+        ASSERT_EQ(api->stopLog(), PHASE10_OK);
+        EXPECT_EQ(finish(), PHASE10_IO_ERROR);
+        ASSERT_TRUE(nor.powerLost);
+
+        nor.powerCycle();
+        nowUs = 0;
+        ASSERT_NO_FATAL_FAILURE(probe());
+        phase10LogInfo_t recovered{};
+        ASSERT_EQ(api->logAt(0, &recovered), PHASE10_OK);
+        EXPECT_EQ(recovered.id, saved.id);
+        EXPECT_EQ(recovered.length, earlier.size());
+        ASSERT_NO_FATAL_FAILURE(expectLogBytes(recovered.id, 0, earlier, earlier.size()));
+
+        phase10LogInfo_t incomplete{};
+        if (api->logAt(1, &incomplete) == PHASE10_OK) {
+            EXPECT_EQ(incomplete.length, 0U);
+        }
+        expectProtected();
+    }
+}
+
+} // namespace
