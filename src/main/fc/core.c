@@ -48,6 +48,9 @@
 #include "drivers/light_led.h"
 #include "drivers/motor.h"
 #include "drivers/sound_beeper.h"
+#ifdef USE_STACK_CHECK
+#include "drivers/stack_check.h"
+#endif
 #include "drivers/system.h"
 #include "drivers/time.h"
 #include "drivers/transponder_ir.h"
@@ -464,13 +467,24 @@ if (crashFlipModeActive) {
             unsetArmingDisabled(ARMING_DISABLED_ANGLE);
         }
 
+#if defined(USE_LATE_TASK_STATISTICS) || defined(USE_STACK_CHECK)
+        bool loadBlocked = false;
 #if defined(USE_LATE_TASK_STATISTICS)
-        if ((getCpuPercentageLate() > schedulerConfig()->cpuLatePercentageLimit)) {
+        if (getCpuPercentageLate() > schedulerConfig()->cpuLatePercentageLimit) {
+            loadBlocked = true;
+        }
+#endif
+#if defined(USE_STACK_CHECK)
+        if (stackCheckIsLow()) {
+            loadBlocked = true;
+        }
+#endif
+        if (loadBlocked) {
             setArmingDisabled(ARMING_DISABLED_LOAD);
         } else {
             unsetArmingDisabled(ARMING_DISABLED_LOAD);
         }
-#endif // USE_LATE_TASK_STATISTICS
+#endif // USE_LATE_TASK_STATISTICS || USE_STACK_CHECK
 
         if (isCalibrating()) {
             setArmingDisabled(ARMING_DISABLED_CALIBRATING);
@@ -1058,7 +1072,7 @@ void processRxModes(timeUs_t currentTimeUs)
     ) {
         if (isUsingSticksForArming()) {
             if (throttleStatus == THROTTLE_LOW) {
-                if ((autoDisarmDelayUs > 0) && (currentTimeUs > disarmAt)) {
+                if ((autoDisarmDelayUs > 0) && (cmpTimeUs(currentTimeUs, disarmAt) > 0)) {
                     // auto-disarm configured and delay is over
                     disarm(DISARM_REASON_THROTTLE_TIMEOUT);
                     armedBeeperOn = false;
@@ -1182,25 +1196,36 @@ void processRxModes(timeUs_t currentTimeUs)
     bool rescueSwitchRequest = false;
 #if defined(USE_GPS_RESCUE) && ENABLE_RESCUE_PLAN
     bool rescueDescentRequest = false;
-    static bool rescueSwitchStaged = false;
     static bool rescueSwitchDescending = false;
     if (ARMING_FLAG(ARMED) && IS_RC_MODE_ACTIVE(BOXGPSRESCUE) && !failsafeIsActive()) {
-        if (!rescueSwitchStaged) {
-            rescueSwitchStaged = flightPlanNavStageRescuePlan();
-        }
-        // Latch the descent once the staged plan aborts: re-engaging would only
-        // re-fly into the same abort. A staging failure (no fix) is not latched -
-        // if a fix returns, staging succeeds next cycle and the real plan flies.
-        if (rescueSwitchStaged && flightPlanNavGetState() == FP_NAV_ABORTED) {
+        const bool rescueCanFlyMission = STATE(GPS_FIX_HOME)
+            && ((sensors(SENSOR_GPS) && STATE(GPS_FIX)) || missionKeepsWithoutFix());
+
+        if (flightPlanNavIsRescuePlanActive() && flightPlanNavGetState() == FP_NAV_ABORTED) {
             rescueSwitchDescending = true;
         }
-        if (rescueSwitchDescending || !rescueSwitchStaged) {
+
+        if (rescueSwitchDescending || !rescueCanFlyMission) {
             rescueDescentRequest = true;
+            if (!rescueCanFlyMission) {
+                flightPlanNavClearStagedPlan();
+            }
         } else {
-            rescueSwitchRequest = true;
+            bool rescueReady = flightPlanNavIsRescuePlanActive() || flightPlanNavHasStagedPlan();
+            if (!rescueReady) {
+                rescueReady = flightPlanNavStageRescuePlan();
+            }
+            if (rescueReady) {
+                rescueSwitchRequest = true;
+            } else {
+                rescueDescentRequest = true;
+            }
         }
     } else {
-        rescueSwitchStaged = false;
+        // Retire unconsumed staged rescue plans whenever switch/failsafe request ends
+        if (!failsafeIsActive() || failsafePhase() != FAILSAFE_AUTOPILOT) {
+            flightPlanNavClearStagedPlan();
+        }
         rescueSwitchDescending = false;
     }
     flightPlanNavRescueDescent(rescueDescentRequest, currentTimeUs);

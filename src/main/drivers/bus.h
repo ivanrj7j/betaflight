@@ -86,6 +86,7 @@ typedef struct busDevice_s {
 #endif // USE_DMA
     volatile struct busSegment_s* volatile curSegment;
     bool initSegment;
+    bool transferFailed;
 } busDevice_t;
 
 // External device has an associated bus and bus dependent address

@@ -31,6 +31,7 @@
 #include "drivers/stack_check.h"
 
 #define STACK_FILL_CHAR 0xa5
+#define STACK_LOW_MARGIN_BYTES 256U
 
 extern char _estack; // end of stack, declared in .LD file
 extern char _Min_Stack_Size; // declared in .LD file
@@ -60,35 +61,57 @@ extern char _Min_Stack_Size; // declared in .LD file
 
 #ifdef USE_STACK_CHECK
 
-static uint32_t usedStackSize;
+static volatile uint32_t usedStackSize;
+static volatile uint32_t freeStackMargin;
+static volatile bool stackLowWater;
 
 void taskStackCheck(timeUs_t currentTimeUs)
 {
     UNUSED(currentTimeUs);
 
     char * const stackHighMem = &_estack;
-    const uint32_t stackSize = (uint32_t)&_Min_Stack_Size;
+    const uint32_t stackSize = (uint32_t)(uintptr_t)&_Min_Stack_Size;
     char * const stackLowMem = stackHighMem - stackSize;
     const char * const stackCurrent = (char *)&stackLowMem;
+    const char * const scanLimit =
+        ((uintptr_t)stackCurrent >= (uintptr_t)stackLowMem && (uintptr_t)stackCurrent <= (uintptr_t)stackHighMem)
+            ? stackCurrent
+            : stackHighMem;
 
     char *p;
-    for (p = stackLowMem; p < stackCurrent; ++p) {
-        if (*p != STACK_FILL_CHAR) {
+    for (p = stackLowMem; p < scanLimit; ++p) {
+        if (*p != (char)STACK_FILL_CHAR) {
             break;
         }
     }
 
-    usedStackSize = (uint32_t)stackHighMem - (uint32_t)p;
+    const uint32_t used = (uint32_t)(stackHighMem - p);
+    const uint32_t remaining = (uint32_t)(p - stackLowMem);
+    usedStackSize = (used > stackSize) ? stackSize : used;
+    freeStackMargin = remaining;
+    if (remaining < STACK_LOW_MARGIN_BYTES) {
+        stackLowWater = true;
+    }
 
-    DEBUG_SET(DEBUG_STACK, 0, (uint32_t)stackHighMem & 0xffff);  //!< Stack High Address
-    DEBUG_SET(DEBUG_STACK, 1, (uint32_t)stackLowMem & 0xffff);   //!< Stack Low Address
-    DEBUG_SET(DEBUG_STACK, 2, (uint32_t)stackCurrent & 0xffff);  //!< Current Stack Pointer
-    DEBUG_SET(DEBUG_STACK, 3, (uint32_t)p & 0xffff);             //!< Lowest Untouched Address
+    DEBUG_SET(DEBUG_STACK, 0, (uint32_t)(uintptr_t)stackHighMem & 0xffff);  //!< Stack High Address
+    DEBUG_SET(DEBUG_STACK, 1, (uint32_t)(uintptr_t)stackLowMem & 0xffff);   //!< Stack Low Address
+    DEBUG_SET(DEBUG_STACK, 2, (uint32_t)(uintptr_t)stackCurrent & 0xffff);  //!< Current Stack Pointer
+    DEBUG_SET(DEBUG_STACK, 3, (uint32_t)(uintptr_t)p & 0xffff);             //!< Lowest Untouched Address
 }
 
 uint32_t stackUsedSize(void)
 {
     return usedStackSize;
+}
+
+uint32_t stackFreeSize(void)
+{
+    return freeStackMargin;
+}
+
+bool stackCheckIsLow(void)
+{
+    return stackLowWater;
 }
 #endif
 

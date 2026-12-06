@@ -8,7 +8,7 @@ Methodology:
   Exercises the real bash script src/test/unit/aries/build_verify.sh against
   controlled mock toolchain/git shims in PATH to verify:
     1. Audit 1 accepts active rebuild / optimization branches and rejects master/unknown branches.
-    2. Audit 3 & Audit 9 enforce exact 247,808 B (242 KB) and 0x0023E7FF SRAM ceilings.
+    2. Audit 3 & Audit 9 enforce 247,808 B and the exclusive 0x0023E800 endpoint.
     3. Audit 5 rejects any 16-bit RVC compressed instruction (mcause=2 prevention).
 """
 
@@ -16,6 +16,7 @@ import os
 import stat
 import subprocess
 import tempfile
+from typing import Optional
 import unittest
 
 
@@ -47,6 +48,7 @@ class AriesBuildVerifyScriptTest(unittest.TestCase):
         entry_addr: str = "0x202000",
         sram_end_hex: str = "0023a080",
         objdump_asm: str = "  202000:\t00000013          \tnop\n",
+        binary: Optional[bytes] = bytes(1024),
     ):
         with tempfile.TemporaryDirectory() as tmpdir:
             bin_dir = os.path.join(tmpdir, "bin")
@@ -55,8 +57,9 @@ class AriesBuildVerifyScriptTest(unittest.TestCase):
             bin_path = os.path.join(tmpdir, "betaflight_ARIESV3.bin")
             with open(elf_path, "wb") as f:
                 f.write(b"\x7fELFdummy")
-            with open(bin_path, "wb") as f:
-                f.write(b"\x00" * 1024)
+            if binary is not None:
+                with open(bin_path, "wb") as f:
+                    f.write(binary)
 
             self._write_exec(
                 bin_dir,
@@ -106,6 +109,13 @@ cat << 'EOF'
 {objdump_asm}EOF
 """,
             )
+            self._write_exec(
+                bin_dir,
+                "riscv32-esp-elf-objcopy",
+                "#!/usr/bin/env bash\n"
+                '[[ "$1" == "-O" && "$2" == "binary" && -f "$3" ]] || exit 1\n'
+                'head -c 1024 /dev/zero > "$4"\n',
+            )
 
             env = os.environ.copy()
             env["PATH"] = bin_dir + os.pathsep + env.get("PATH", "")
@@ -147,12 +157,12 @@ cat << 'EOF'
                 self.assertIn("[Audit 1/10] Git Branch Check: FAIL", proc.stdout)
 
     def test_03_audit3_and_audit9_enforce_exact_242kb_ceiling_and_sram_end_bounds(self):
-        # Exact 247,808 B ceiling and 0x0023E7FF _end pass
+        # Exact 247,808 B ceiling and the exclusive linker endpoint both pass.
         pass_proc = self._run_build_verify(
             branch="optimization/nidar-v2-2-footprint-and-nav",
             size_bytes=247808,
             entry_addr="0x202000",
-            sram_end_hex="0023e7ff",
+            sram_end_hex="0023e800",
         )
         self.assertEqual(pass_proc.returncode, 0, pass_proc.stdout + pass_proc.stderr)
 
@@ -164,10 +174,10 @@ cat << 'EOF'
         self.assertNotEqual(over_size.returncode, 0)
         self.assertIn("[Audit 3/10] Total Binary Footprint Audit: FAIL", over_size.stdout)
 
-        # _end at 0x0023E800 (encroaching on ROM bootloader workspace) fails Audit 9
+        # The first byte allocated within the ROM workspace fails Audit 9.
         over_end = self._run_build_verify(
             branch="optimization/nidar-v2-2-footprint-and-nav",
-            sram_end_hex="0023e800",
+            sram_end_hex="0023e801",
         )
         self.assertNotEqual(over_end.returncode, 0)
         self.assertIn("[Audit 9/10] SRAM Upper Bound Ceiling Audit: FAIL", over_end.stdout)
@@ -191,6 +201,30 @@ cat << 'EOF'
         )
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("[Audit 5/10] Compressed Opcode (RVC) Audit: FAIL", proc.stdout)
+
+    def test_05_audit5_rejects_an_aliased_16bit_instruction_by_encoding_width(self):
+        # The 16-bit li alias can look like a legal 32-bit instruction in the mnemonic column.
+        branch = "optimization/nidar-v2-2-footprint-and-nav"
+        for mnemonic in ("li\ta0,0", "c.li\ta0,0"):
+            with self.subTest(mnemonic=mnemonic):
+                proc = self._run_build_verify(branch, objdump_asm=f"  202000:\t4501\t{mnemonic}\n")
+                self.assertNotEqual(proc.returncode, 0, proc.stdout)
+                self.assertIn("[Audit 5/10] Compressed Opcode (RVC) Audit: FAIL", proc.stdout)
+
+        proc = self._run_build_verify(branch, objdump_asm="  202000:\t00000513\tli\ta0,0\n")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_06_audit10_requires_a_binary_matching_the_paired_elf(self):
+        # The objcopy shim produces 1024 zero bytes. A mixed-up release image can have exactly that size.
+        branch = "optimization/nidar-v2-2-footprint-and-nav"
+        for label, binary in (("missing", None), ("same-size wrong image", bytes(1023) + b"\x01")):
+            with self.subTest(artifact=label):
+                proc = self._run_build_verify(branch, binary=binary)
+                self.assertNotEqual(proc.returncode, 0, proc.stdout)
+                self.assertIn("[Audit 10/10] Binary Output (.bin) Check: FAIL", proc.stdout)
+
+        proc = self._run_build_verify(branch, binary=bytes(1024))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
 
 if __name__ == "__main__":

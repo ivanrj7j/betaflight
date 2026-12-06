@@ -238,6 +238,10 @@ bool mpuAccReadSPI(accDev_t *acc)
         // Wait for completion
         spiWait(&acc->gyro->dev);
 
+        if (acc->gyro->dev.bus->transferFailed) {
+            return false;
+        }
+
         // Non-DMA read starts at accDataReg, so data is always at index 1
         int16_t *accData = (int16_t *)acc->gyro->dev.rxBuf;
         acc->ADCRaw[X] = __builtin_bswap16(accData[1]);
@@ -321,6 +325,10 @@ bool mpuGyroReadSPI(gyroDev_t *gyro)
 
         // Wait for completion
         spiWait(&gyro->dev);
+
+        if (gyro->dev.bus->transferFailed) {
+            return false;
+        }
 
         gyro->gyroADCRaw[X] = __builtin_bswap16(gyroData[1]);
         gyro->gyroADCRaw[Y] = __builtin_bswap16(gyroData[2]);

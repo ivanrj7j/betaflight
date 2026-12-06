@@ -1055,7 +1055,7 @@ TEST_F(AriesPwmMotorTest, Test_PwmRateGate_400HzPeriodBlocksTooEarlyIdleUpdateAn
 }
 
 // A7: Honors configured motorPwmRate (50 Hz servo vs 4000 Hz OneShot125) without fixed stall
-TEST_F(AriesPwmMotorTest, Test_PwmRateGate_HonorsCustomRateAndOneShotPeriodWithoutStaleFrameFreeze)
+TEST_F(AriesPwmMotorTest, Test_PwmRateGate_HonorsCustomStandardPwmRateWithoutStaleFrameFreeze)
 {
     // Case 1: 50 Hz standard servo/ESC rate -> 20,000 us period
     motorDevice_t dev50 = initRealAriesPwm(50U, PWM_TYPE_PWM);
@@ -1076,23 +1076,92 @@ TEST_F(AriesPwmMotorTest, Test_PwmRateGate_HonorsCustomRateAndOneShotPeriodWitho
     dev50.vTable->updateComplete();
     EXPECT_NE(THEJAS32_TIMER(1).Control, 0U);
 
-    // Case 2: OneShot125 @ 4000 Hz -> 250 us period (must NOT be throttled to 2500 us)
-    motorDevice_t devOs = initRealAriesPwm(4000U, PWM_TYPE_ONESHOT125);
-    thejas32_host_mcycle_set(0ULL);
-    armMidPulseAllFourMotors(&devOs, 125U, 125U, 125U, 125U);
-    THEJAS32_INTR_CTRL.INTR_STATUS = (1UL << THEJAS32_IRQ_TIMER1);
-    handle_trap(0x8000000BUL, 0U, nullptr);
+}
+
+TEST_F(AriesPwmMotorTest, UnsupportedAnalogProtocolsCannotInitializeMotorOutputs)
+{
+    const uint8_t unsupported[] = {
+        MOTOR_PROTOCOL_ONESHOT125, MOTOR_PROTOCOL_ONESHOT42,
+        MOTOR_PROTOCOL_MULTISHOT, MOTOR_PROTOCOL_BRUSHED,
+    };
+
+    for (uint8_t protocol : unsupported) {
+        SCOPED_TRACE(static_cast<unsigned>(protocol));
+        thejas32_host_reset_all();
+        IOInitGlobal();
+        motorDevice_t device = {};
+        motorDevConfig_t config = {};
+        config.motorProtocol = protocol;
+        config.motorPwmRate = 400;
+
+        // Reject the requested protocol before configuring the pins as motor outputs.
+        EXPECT_FALSE(motorPwmDevInit(&device, &config, 1000));
+        EXPECT_FALSE(device.initialized);
+        EXPECT_EQ(device.vTable, nullptr);
+        EXPECT_EQ(IOGetOwner(IOGetByTag(DEFIO_TAG_E__PA1)), OWNER_FREE);
+        assertAllMotorsHaltedAndLow();
+    }
+}
+
+TEST_F(AriesPwmMotorTest, SavedPermutationControlsPhysicalFallingEdgeOrder)
+{
+    thejas32_host_reset_all();
+    IOInitGlobal();
+    motorDevice_t device = {};
+    motorDevConfig_t config = {};
+    config.motorProtocol = MOTOR_PROTOCOL_PWM;
+    config.motorPwmRate = 400;
+    const ioTag_t pins[] = {DEFIO_TAG_E__PA1, DEFIO_TAG_E__PA2, DEFIO_TAG_E__PA3, DEFIO_TAG_E__PA4};
+    const uint8_t permutation[] = {2, 0, 3, 1};
+    memcpy(config.ioTags, pins, sizeof(pins));
+    memcpy(config.motorOutputReordering, permutation, sizeof(permutation));
+    ASSERT_TRUE(motorPwmDevInit(&device, &config, 1000));
+    ASSERT_TRUE(device.vTable->enable());
+
+    // Each distinct command identifies a logical motor independently of its resource tag.
+    armMidPulseAllFourMotors(&device, 1100, 1300, 1500, 1700);
+    THEJAS32_INTR_CTRL.INTR_STATUS = 1UL << THEJAS32_IRQ_TIMER1;
+    for (uint8_t motor = 0; motor < 4; ++motor) {
+        SCOPED_TRACE(static_cast<unsigned>(motor));
+        thejas32_host_mcycle_set((1100 + motor * 200) * 100ULL);
+        handle_trap(0x8000000BUL, 0, nullptr);
+        for (uint8_t logical = 0; logical < 4; ++logical) {
+            EXPECT_EQ(thejas32_host_gpio_data[0][permutation[logical] + 1] != 0, logical > motor);
+        }
+    }
     assertAllMotorsHaltedAndLow();
+}
 
-    // At t = 300 us (>= 250 us period and pulse finished at 125 us), OneShot125 fires next frame cleanly
-    thejas32_host_mcycle_set(300ULL * 100ULL);
-    devOs.vTable->writeInt(0, 200U);
-    devOs.vTable->updateComplete();
-    EXPECT_NE(THEJAS32_TIMER(1).Control, 0U);
+TEST_F(AriesPwmMotorTest, OneKhzCommandTicksRespectPwmFrameSpacingAndKeepUpdating)
+{
+    motorDevice_t device = initRealAriesPwm(400, PWM_TYPE_PWM);
+    uint32_t lastStart = 0;
+    unsigned frames = 0;
 
-    // Real-world flight consequence:
-    // Deriving frame period dynamically from motorConfig->motorPwmRate supports both 50 Hz planes/servos
-    // and fast OneShot125 loops without artificially throttling high-rate protocols.
+    // Offer only 1 kHz PID ticks. Equal 1,100 us pulses complete before the next eligible frame.
+    for (uint32_t now = 0; now <= 12000; now += 1000) {
+        if (frames && now - lastStart >= 1100 && THEJAS32_TIMER(1).Control) {
+            thejas32_host_mcycle_set((lastStart + 1100) * 100ULL);
+            THEJAS32_INTR_CTRL.INTR_STATUS = 1UL << THEJAS32_IRQ_TIMER1;
+            handle_trap(0x8000000BUL, 0, nullptr);
+            THEJAS32_INTR_CTRL.INTR_STATUS = 0;
+        }
+        const bool activeBefore = THEJAS32_TIMER(1).Control != 0;
+        thejas32_host_mcycle_set(now * 100ULL);
+        for (unsigned i = 0; i < 4; ++i) {
+            device.vTable->writeInt(i, 1100);
+        }
+        device.vTable->updateComplete();
+        if (!activeBefore && THEJAS32_TIMER(1).Control) {
+            if (frames) {
+                EXPECT_GE(now - lastStart, 2500U);
+                EXPECT_LT(now - lastStart, 3500U);
+            }
+            lastStart = now;
+            ++frames;
+        }
+    }
+    EXPECT_GE(frames, 4U);
 }
 
 TEST_F(AriesPwmMotorTest, Phase7_ConfiguredPwmRate_GatesRepeatedFramesAtExactPeriod)

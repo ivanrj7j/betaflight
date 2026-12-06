@@ -17,6 +17,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 
 extern "C" {
 
@@ -36,7 +37,10 @@ extern "C" {
     #include "fc/rc_modes.h"
     #include "fc/runtime_config.h"
 
+    #include "flight/alt_hold_multirotor.h"
     #include "flight/failsafe.h"
+    #include "flight/flight_plan_capture.h"
+    #include "flight/flight_plan_nav.h"
     #include "flight/gps_rescue.h"
     #include "flight/imu.h"
     #include "flight/mixer.h"
@@ -50,6 +54,7 @@ extern "C" {
     #include "io/gps.h"
 
     #include "pg/autopilot.h"
+    #include "pg/flight_plan.h"
     #include "pg/gps_rescue.h"
     #include "pg/motor.h"
     #include "pg/rx.h"
@@ -117,6 +122,8 @@ uint32_t simulationFeatureFlags = 0;
 uint32_t simulationTime = 0;
 bool gyroCalibDone = false;
 bool simulationHaveRx = false;
+static bool simulationValidChannels = false;
+static bool simulationAltitudeAvailable = true;
 
 #include "gtest/gtest.h"
 
@@ -1057,6 +1064,164 @@ TEST(ArmingPreventionTest, Paralyze)
     EXPECT_TRUE(IS_RC_MODE_ACTIVE(BOXVTXPITMODE));
 }
 
+TEST(ArmingPreventionTest, MotorStopIdleDisarmWaitsForItsDeadlineAcrossMicrosWrap)
+{
+    // Arrange the stick-arming-only idle timeout with 1 s left on the pre-wrap clock.
+    armingFlags = 0;
+    flightModeFlags = 0;
+    simulationFeatureFlags = FEATURE_MOTOR_STOP;
+    memset(modeActivationConditionsMutable(0), 0, sizeof(modeActivationCondition_t) * MAX_MODE_ACTIVATION_CONDITION_COUNT);
+    systemConfigMutable()->enableStickArming = true;
+    armingConfigMutable()->auto_disarm_delay = 5;
+    rxConfigMutable()->mincheck = 1050;
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        rcData[axis] = 1500;
+    }
+    rcData[THROTTLE] = 1000;
+    rcControlsInit();
+    ASSERT_TRUE(isUsingSticksForArming());
+
+    // Process one disarmed tick to establish the same deadline used when starting at idle.
+    constexpr timeUs_t start = UINT32_MAX - 999999U;
+    simulationTime = start;
+    processRxModes(simulationTime);
+    ENABLE_ARMING_FLAG(ARMED);
+
+    for (const uint32_t elapsed : {1U, 1000000U, 4999999U}) {
+        SCOPED_TRACE(elapsed);
+        simulationTime = start + elapsed;
+        processRxModes(simulationTime);
+        EXPECT_TRUE(ARMING_FLAG(ARMED));
+    }
+
+    simulationTime = start + 5000001U;
+    processRxModes(simulationTime);
+    EXPECT_FALSE(ARMING_FLAG(ARMED));
+    simulationFeatureFlags = 0;
+    systemConfigMutable()->enableStickArming = false;
+}
+
+class RescueDispatchRegressionTest : public ::testing::Test {
+protected:
+    void SetUp() override
+    {
+        armingFlags = 0;
+        flightModeFlags = 0;
+        simulationFeatureFlags = 0;
+        simulationHaveRx = simulationValidChannels = simulationAltitudeAvailable = true;
+        simulationTime = 1000000;
+        sensorsSet(SENSOR_ACC | SENSOR_GPS);
+        ENABLE_STATE(GPS_FIX_HOME);
+        ENABLE_STATE(GPS_FIX);
+        GPS_home_llh = gpsLocation_t{};
+        gpsSol = gpsSolutionData_t{};
+        gpsSol.llh.lat = 12000;
+        gpsSol.llh.altCm = 2500;
+        GPS_distanceToHome = 120;
+        GPS_distanceToHomeCm = 12000;
+
+        flightPlanConfigMutable()->waypointCount = 1;
+        auto &wp = flightPlanConfigMutable()->waypoints[0];
+        wp = waypoint_t{};
+        wp.type = WAYPOINT_TYPE_FLYOVER;
+        wp.latitude = 23000;
+        wp.longitude = 8000;
+        wp.altitude = 3000;
+        wp.speed = 500;
+        gpsRescueConfigMutable()->groundSpeedCmS = 500;
+        gpsRescueConfigMutable()->descendRate = 100;
+
+        memset(modeActivationConditionsMutable(0), 0, sizeof(modeActivationCondition_t) * MAX_MODE_ACTIVATION_CONDITION_COUNT);
+        configureSwitch(0, BOXGPSRESCUE);
+        configureSwitch(1, BOXAUTOPILOT);
+        for (unsigned i = 0; i < 3; ++i) {
+            rcData[i] = 1500;
+        }
+        rcData[THROTTLE] = 1500;
+        rcData[4] = rcData[5] = 1000;
+        rxConfigMutable()->mincheck = 1050;
+        rxConfigMutable()->airModeActivateThreshold = 25;
+        systemConfigMutable()->enableStickArming = true;
+        static pidProfile_t profile = {};
+        currentPidProfile = &profile;
+        rcControlsInit();
+        positionNavReset();
+        flightPlanNavInit();
+        ENABLE_ARMING_FLAG(ARMED);
+        ASSERT_TRUE(processRx(simulationTime));
+        ASSERT_TRUE(wasThrottleRaised());
+        tick();
+    }
+
+    void TearDown() override
+    {
+        armingFlags = 0;
+        rcData[4] = rcData[5] = 1000;
+        simulationAltitudeAvailable = true;
+        tick();
+        flightPlanNavInit();
+        sensorsClear(SENSOR_ACC | SENSOR_GPS);
+        DISABLE_STATE(GPS_FIX);
+        DISABLE_STATE(GPS_FIX_HOME);
+        simulationValidChannels = simulationHaveRx = false;
+        systemConfigMutable()->enableStickArming = false;
+    }
+
+    static void configureSwitch(unsigned index, boxId_e mode)
+    {
+        auto *condition = modeActivationConditionsMutable(index);
+        condition->auxChannelIndex = index;
+        condition->modeId = mode;
+        condition->range.startStep = CHANNEL_VALUE_TO_STEP(1700);
+        condition->range.endStep = CHANNEL_VALUE_TO_STEP(CHANNEL_RANGE_MAX);
+    }
+
+    static void tick()
+    {
+        simulationTime += 20000;
+        processRxModes(simulationTime);
+    }
+};
+
+TEST_F(RescueDispatchRegressionTest, HeldRescueSwitchUsesDescentOnFixLossAndNeverEngagesSavedMission)
+{
+    rcData[4] = 1800;
+    tick();
+    ASSERT_TRUE(flightPlanNavIsRescuePlanActive());
+
+    DISABLE_STATE(GPS_FIX);
+    tick();
+    tick();
+    ASSERT_TRUE(ARMING_FLAG(ARMED));
+    EXPECT_FALSE(FLIGHT_MODE(AUTOPILOT_MODE));
+    EXPECT_TRUE(flightPlanNavIsRescueDescentActive());
+
+    // Restored fix may resume rescue, or descent may remain latched until the switch is cycled.
+    ENABLE_STATE(GPS_FIX);
+    tick();
+    EXPECT_TRUE(flightPlanNavIsRescuePlanActive() || flightPlanNavIsRescueDescentActive());
+    EXPECT_TRUE(!FLIGHT_MODE(AUTOPILOT_MODE) || flightPlanNavIsRescuePlanActive());
+}
+
+TEST_F(RescueDispatchRegressionTest, ReleasingRescueBeforeEngagementPreservesTheNextOrdinaryMission)
+{
+    simulationAltitudeAvailable = false;
+    rcData[4] = 1800;
+    tick();
+    ASSERT_FALSE(FLIGHT_MODE(AUTOPILOT_MODE));
+    rcData[4] = 1000;
+    tick();
+
+    simulationAltitudeAvailable = true;
+    rcData[5] = 1800;
+    tick();
+    ASSERT_TRUE(ARMING_FLAG(ARMED));
+    ASSERT_TRUE(FLIGHT_MODE(AUTOPILOT_MODE));
+    ASSERT_TRUE(flightPlanNavIsActive());
+    EXPECT_FALSE(flightPlanNavIsRescuePlanActive());
+    EXPECT_FALSE(flightPlanNavIsInjectedPlanActive());
+}
+
 // STUBS
 extern "C" {
     void sincosf_approx(float x, float *out_s, float *out_c) {
@@ -1099,8 +1264,9 @@ extern "C" {
     void failsafeStartMonitoring(void) {}
     void failsafeUpdateState(void) {}
     bool failsafeIsActive(void) { return false; }
+    failsafePhase_e failsafePhase(void) { return FAILSAFE_IDLE; }
     bool failsafeIsReceivingRxData(void) { return true; }
-    bool rxAreFlightChannelsValid(void) { return false; }
+    bool rxAreFlightChannelsValid(void) { return simulationValidChannels; }
     void pidResetIterm(void) {}
     void updateAdjustmentStates(void) {}
     void processRcAdjustments(controlRateConfig_t *) {}
@@ -1152,7 +1318,7 @@ extern "C" {
     void pinioBoxTaskControl(void) {}
     void schedulerSetNextStateTime(timeDelta_t) {}
 
-    bool isAltitudeAvailable(void)  { return true; }
+    bool isAltitudeAvailable(void)  { return simulationAltitudeAvailable; }
     float getAltitudeCm(void) {return 0.0f;}
     float getAltitudeDerivative(void) {return 0.0f;}
     float getAltitudeCmControl(void) { return 0.0f; }
@@ -1175,20 +1341,26 @@ extern "C" {
        UNUSED(bearing);
     }
 
-void GPS_distance2d(const gpsLocation_t* /*from*/, const gpsLocation_t* /*to*/, vector2_t* /*dest*/) { }
+    void GPS_distance2d(const gpsLocation_t *from, const gpsLocation_t *to, vector2_t *dest)
+    {
+        dest->x = static_cast<float>(to->lon - from->lon);
+        dest->y = static_cast<float>(to->lat - from->lat);
+    }
 
     static positionEstimate3d_t stubEstimate = {};
     const positionEstimate3d_t *positionEstimatorGetEstimate(void) { return &stubEstimate; }
     void positionEstimatorEnableXY(bool /*enable*/) { }
-    bool positionEstimatorIsValidXY(void) { return false; }
-
-    void positionNavInit(void) { }
-    void positionNavReset(void) { }
-    void positionNavUpdate(float /*dt*/, const positionEstimate3d_t * /*est*/) { }
-    bool positionNavHasActiveTarget(void) { return false; }
-    bool positionNavTargetReached(void) { return false; }
-    vector3_t positionNavGetTargetVelocityCmS(void) { return (vector3_t){{0, 0, 0}}; }
-    const positionNavCommand_t *positionNavGetActiveCommand(void) { return NULL; }
+    bool positionEstimatorIsValidXY(void) { return simulationValidChannels; }
+    bool positionEstimatorIsHeadingRequired(void) { return true; }
+    bool positionEstimatorGetGpsOrigin(gpsLocation_t *origin)
+    {
+        *origin = GPS_home_llh;
+        return STATE(GPS_FIX_HOME);
+    }
+    float positionEstimatorGetAltitudeCm(void) { return getAltitudeCmControl(); }
+    void flightPlanCaptureUpdate(timeUs_t, bool, bool) {}
+    void altHoldSetEmergencyDescent(bool, float) {}
+    float altHoldGetClimbRateCmS(void) { return 100.0f; }
     bool imuIsHeadingValid(void) { return true; }
 
     bool canUseGPSHeading;

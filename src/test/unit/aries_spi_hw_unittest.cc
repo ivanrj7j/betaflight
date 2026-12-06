@@ -43,6 +43,8 @@
 
 extern "C" {
 #include "../main/platform.h"
+#include "drivers/accgyro/accgyro.h"
+#include "drivers/accgyro/accgyro_mpu.h"
 #include "drivers/bus.h"
 #include "drivers/bus_spi_types.h"
 #include "drivers/bus_spi.h"
@@ -879,6 +881,58 @@ TEST_F(AriesSpiHwTest, Test_25_RealBusSpiAriesC_12_5MHzClampAndTimeoutRecovery)
     THEJAS32_SPI(0).Status = 0U; // Simulate stalled peripheral (RX_COMPLETE never rises)
     EXPECT_FALSE(spiInternalReadWriteBufPolled((spiResource_t *)THEJAS32_SPI_0_1_BASE, tx, rx, 2));
     EXPECT_GT(spiDevice[SPIDEV_1].errorCount, 0U);
+}
+
+TEST_F(AriesSpiHwTest, RealGyroSpiReadRejectsTimedOutDataAndRecoversOnCompleteTransfer)
+{
+    thejas32_host_reset_all();
+    IOInitGlobal();
+    spiPinConfig_t config[SPIDEV_COUNT] = {};
+    config[0].ioTagSck = DEFIO_TAG_E__PA5;
+    config[0].ioTagMiso = DEFIO_TAG_E__PA6;
+    config[0].ioTagMosi = DEFIO_TAG_E__PA7;
+    spiPinConfigure(config);
+    spiInitDevice(SPIDEV_1);
+
+    busDevice_t bus = {};
+    bus.busType = BUS_TYPE_SPI;
+    bus.busType_u.spi.instance = (spiResource_t *)THEJAS32_SPI_0_1_BASE;
+    alignas(2) uint8_t rx[16];
+    uint8_t tx[16] = {};
+    memset(rx, 0x55, sizeof(rx));
+    gyroDev_t gyro = {};
+    gyro.dev.bus = &bus;
+    gyro.dev.txBuf = tx;
+    gyro.dev.rxBuf = rx;
+    gyro.dev.busType_u.spi.csnPin = IOGetByTag(DEFIO_TAG_E__PA8);
+    gyro.gyroModeSPI = GYRO_EXTI_NO_INT;
+    gyro.gyroADCRaw[0] = 100;
+    gyro.gyroADCRaw[1] = -200;
+    gyro.gyroADCRaw[2] = 300;
+
+    // Act: repeatedly timeout with a stale buffer, then deliver a whole fresh transfer.
+    for (unsigned attempt = 0; attempt < 2; ++attempt) {
+        SCOPED_TRACE(attempt);
+        // Model a receive buffer with only its leading axis refreshed by an interrupted burst.
+        rx[2] = 0x01;
+        rx[3] = static_cast<uint8_t>(attempt);
+        const auto errors = spiDevice[SPIDEV_1].errorCount;
+        THEJAS32_SPI(0).Status = THEJAS32_SPI_STAT_TX_EMPTY;
+        EXPECT_FALSE(mpuGyroReadSPI(&gyro));
+        EXPECT_GT(spiDevice[SPIDEV_1].errorCount, errors);
+        EXPECT_FALSE(spiIsBusy(&gyro.dev));
+        EXPECT_EQ(gyro.gyroADCRaw[0], 100);
+        EXPECT_EQ(gyro.gyroADCRaw[1], -200);
+        EXPECT_EQ(gyro.gyroADCRaw[2], 300);
+    }
+
+    THEJAS32_SPI(0).Status = THEJAS32_SPI_STAT_RX_COMPLETE | THEJAS32_SPI_STAT_TX_EMPTY;
+    THEJAS32_SPI(0).RxData = 0x12;
+    ASSERT_TRUE(mpuGyroReadSPI(&gyro));
+    EXPECT_FALSE(spiIsBusy(&gyro.dev));
+    for (int16_t axis : gyro.gyroADCRaw) {
+        EXPECT_EQ(axis, 0x1212);
+    }
 }
 
 // =============================================================================

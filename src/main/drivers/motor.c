@@ -160,10 +160,12 @@ bool checkMotorProtocolEnabled(const motorDevConfig_t *motorDevConfig, bool *isP
 
     switch (motorDevConfig->motorProtocol) {
     case MOTOR_PROTOCOL_PWM :
+#if !defined(ARIES) && !defined(THEJAS32)
     case MOTOR_PROTOCOL_ONESHOT125:
     case MOTOR_PROTOCOL_ONESHOT42:
     case MOTOR_PROTOCOL_MULTISHOT:
     case MOTOR_PROTOCOL_BRUSHED:
+#endif
         enabled = true;
         break;
 

@@ -265,6 +265,7 @@ aries_spi_hw_unittest_SRC := \
 		$(ARIES_DIR)/adc_aries.c \
 		$(ARIES_DIR)/io_aries.c \
 		$(ARIES_DIR)/system.c \
+		$(USER_DIR)/drivers/accgyro/accgyro_mpu.c \
 		$(USER_DIR)/drivers/bus_spi.c \
 		$(USER_DIR)/drivers/bus_i2c_busdev.c \
 		$(USER_DIR)/drivers/bus.c \
@@ -272,6 +273,9 @@ aries_spi_hw_unittest_SRC := \
 
 aries_spi_hw_unittest_DEFINES := \
 		$(ARIES_UNIT_DEFINES)
+
+aries_spi_hw_unittest_C_FLAGS := -ffunction-sections -fdata-sections
+aries_spi_hw_unittest_LDFLAGS := -Wl,--gc-sections
 
 aries_spi_hw_unittest_INCLUDE_DIRS := \
 		$(ARIES_UNIT_INCLUDE_DIRS)
@@ -879,10 +883,16 @@ arming_prevention_unittest_SRC := \
 		$(USER_DIR)/fc/rc_modes.c \
 		$(USER_DIR)/fc/runtime_config.c \
 		$(USER_DIR)/flight/autopilot_multirotor.c \
-		$(USER_DIR)/flight/gps_rescue_multirotor.c
+		$(USER_DIR)/flight/flight_plan_nav.c \
+		$(USER_DIR)/flight/gps_rescue_multirotor.c \
+		$(USER_DIR)/flight/position_nav.c \
+		$(USER_DIR)/pg/flight_plan.c
 
 arming_prevention_unittest_DEFINES := \
-            USE_GPS_RESCUE=
+            USE_GPS_RESCUE= \
+            USE_FLIGHT_PLAN= \
+            ENABLE_FLIGHT_PLAN=1 \
+            ENABLE_RESCUE_PLAN=1
 
 atomic_unittest_SRC := \
 		$(USER_DIR)/build/atomic.c \

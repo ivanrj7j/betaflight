@@ -348,6 +348,39 @@ bool motorPwmDevInit(motorDevice_t *device, const motorDevConfig_t *motorDevConf
     UNUSED(idlePulse);
     if (!device) return false;
 
+    device->initialized = false;
+    device->vTable = NULL;
+    device->count = 0;
+
+    if (motorDevConfig && motorDevConfig->motorProtocol != MOTOR_PROTOCOL_PWM) {
+        return false;
+    }
+
+    uint8_t resolvedOrder[ARIES_MAX_MOTORS];
+    for (uint8_t i = 0; i < ARIES_MAX_MOTORS; i++) {
+        resolvedOrder[i] = i;
+    }
+    if (motorDevConfig) {
+        bool anyNonZero = false;
+        for (uint8_t i = 0; i < ARIES_MAX_MOTORS; i++) {
+            if (motorDevConfig->motorOutputReordering[i] != 0U) {
+                anyNonZero = true;
+                break;
+            }
+        }
+        if (anyNonZero) {
+            uint32_t seenMask = 0U;
+            for (uint8_t i = 0; i < ARIES_MAX_MOTORS; i++) {
+                const uint8_t reordered = motorDevConfig->motorOutputReordering[i];
+                if (reordered >= ARIES_MAX_MOTORS || (seenMask & (1UL << reordered)) != 0U) {
+                    return false;
+                }
+                seenMask |= (1UL << reordered);
+                resolvedOrder[i] = reordered;
+            }
+        }
+    }
+
     memset(aries_motors, 0, sizeof(aries_motors));
     memset(aries_sorted_deadlines, 0, sizeof(aries_sorted_deadlines));
     aries_motor_count = 0;
@@ -366,13 +399,14 @@ bool motorPwmDevInit(motorDevice_t *device, const motorDevConfig_t *motorDevConf
     };
 
     for (uint8_t i = 0; i < ARIES_MAX_MOTORS; i++) {
-        ioTag_t tag = (motorDevConfig && motorDevConfig->ioTags[i]) ? motorDevConfig->ioTags[i] : default_motor_tags[i];
+        const uint8_t reordered = resolvedOrder[i];
+        ioTag_t tag = (motorDevConfig && motorDevConfig->ioTags[reordered]) ? motorDevConfig->ioTags[reordered] : default_motor_tags[reordered];
         if (!tag) continue;
 
         IO_t io = IOGetByTag(tag);
         if (!io) continue;
 
-        IOInit(io, OWNER_MOTOR, RESOURCE_INDEX(i));
+        IOInit(io, OWNER_MOTOR, RESOURCE_INDEX(reordered));
         IOConfigGPIO(io, IOCFG_OUT_PP);
         IOLo(io); // Idle initial state (0V)
 

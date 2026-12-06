@@ -145,14 +145,16 @@ TEST_F(AriesPhase7NavPvtTest, WrongPayloadLength_DoesNotPublishStaleFields)
     // Arrange a previous fix. A malformed but checksummed frame can reuse old buffer contents.
     const Payload newer = navPvt(123500);
     const Bytes encodedPayload(newer.begin(), newer.end());
+    uint32_t priorTow = 123400u;
     for (size_t invalidLength : {24u, 91u, 93u}) {
         SCOPED_TRACE(invalidLength);
-        ASSERT_EQ(feed(navFrame(navPvt(123400))), 1u);
+        ASSERT_EQ(feed(navFrame(navPvt(priorTow))), 1u);
         Bytes malformed = encodedPayload;
         malformed.resize(invalidLength);
 
         EXPECT_EQ(feed(ubxFrame(0x01, 0x07, malformed)), 0u);
-        EXPECT_EQ(gpsSol.time, 123400u);
+        EXPECT_EQ(gpsSol.time, priorTow);
+        priorTow += 10u;
     }
 
     EXPECT_EQ(feed(navFrame(newer)), 1u);
@@ -197,6 +199,33 @@ TEST_F(AriesPhase7NavPvtTest, ConsecutiveEpochs_Keep100MsIntervalAcrossWeekRollo
         EXPECT_EQ(gpsSol.time, epochs[i]);
         EXPECT_EQ(gpsSol.navIntervalMs, 100u);
     }
+}
+
+TEST_F(AriesPhase7NavPvtTest, RepeatedMeasurementEpochDoesNotRepublishPositionOrVelocity)
+{
+    // Arrange a good fix and a checksum-valid repeat with different payload fields.
+    constexpr uint32_t epoch = 785400;
+    ASSERT_EQ(feed(navFrame(navPvt(epoch))), 1u);
+    const int32_t latitude = gpsSol.llh.lat;
+    const int16_t eastVelocity = gpsSol.velned.velE;
+    Payload repeat = navPvt(epoch);
+    putLe32(repeat, 28, latitude + 1000);
+    putLe32(repeat, 52, 4000);
+
+    // Act and assert: even a live serial link must not feed a frozen GNSS epoch to the estimator.
+    for (unsigned i = 0; i < 3; ++i) {
+        SCOPED_TRACE(i);
+        EXPECT_EQ(feed(navFrame(repeat)), 0u);
+        EXPECT_EQ(gpsSol.llh.lat, latitude);
+        EXPECT_EQ(gpsSol.velned.velE, eastVelocity);
+    }
+
+    // A fresh measurement must recover publishing at the actual interval.
+    putLe32(repeat, 0, epoch + 100);
+    ASSERT_EQ(feed(navFrame(repeat)), 1u);
+    EXPECT_EQ(gpsSol.llh.lat, latitude + 1000);
+    EXPECT_EQ(gpsSol.velned.velE, 400);
+    EXPECT_EQ(gpsSol.navIntervalMs, 100u);
 }
 
 } // namespace

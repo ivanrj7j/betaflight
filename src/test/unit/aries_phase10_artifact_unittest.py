@@ -4,11 +4,12 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import struct
 import subprocess
 import tempfile
 import unittest
 
-from src.test.unit.aries_elf_invariants_unittest import find_riscv_tool
+from src.test.unit.aries_elf_invariants_unittest import find_riscv_tool, parse_elf32_header_and_sections
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -94,3 +95,23 @@ class Phase10ArtifactTest(unittest.TestCase):
         for name in sorted(expected_names):
             with self.subTest(name=name):
                 self.assertEqual(listed[name], hashlib.sha256((ARTIFACT_DIR / name).read_bytes()).hexdigest())
+
+    def test_scheduled_stack_check_has_a_body_in_every_firmware_profile(self):
+        # A retained task symbol alone is insufficient. LTO reduced both MAVLink tasks to ret.
+        for variant in PROFILES:
+            with self.subTest(variant=variant):
+                elf = parse_elf32_header_and_sections(self.artifact(variant, "elf"))
+                sections, raw = elf["sections"], elf["raw"]
+                symbols = sections[".symtab"]
+                strings = sections[".strtab"]["offset"]
+                text = sections[".text"]
+                for offset in range(symbols["offset"], symbols["offset"] + symbols["size"], 16):
+                    name, address, size, kind, _, _ = struct.unpack_from("<IIIBBH", raw, offset)
+                    if kind & 0x0F == 2 and raw.startswith(b"taskStackCheck\0", strings + name):
+                        start = text["offset"] + address - text["addr"]
+                        self.assertGreater(size, 4, f"{variant} stack checker is a single instruction")
+                        self.assertNotEqual(raw[start:start + 4], b"\x67\x80\x00\x00",
+                                            f"{variant} stack checker returns immediately")
+                        break
+                else:
+                    self.fail(f"{variant} has no scheduled stack checker")

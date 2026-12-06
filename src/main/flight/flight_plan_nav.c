@@ -1820,6 +1820,16 @@ bool flightPlanNavIsRescuePlanActive(void)
     return fp.active && fp.isRescuePlan;
 }
 
+bool flightPlanNavHasStagedPlan(void)
+{
+    return fp.stagedCount > 0;
+}
+
+void flightPlanNavClearStagedPlan(void)
+{
+    fp.stagedCount = 0;
+}
+
 // Altitude-only fallback descent. Runs independently of the executor (fp.active):
 // the switch-rescue staging-failure case has no GPS fix at all, so the position
 // controller cannot run. alt-hold owns the throttle (its landing branch, gated on

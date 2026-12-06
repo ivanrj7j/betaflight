@@ -811,6 +811,14 @@ uint8_t getGyroDetectedFlags(void)
 
 void gyroSetTargetLooptime(uint8_t pidDenom)
 {
+#if defined(ARIES) || defined(THEJAS32)
+    if (gyro.sampleRateHz > 0) {
+        const uint32_t minDenom = (gyro.sampleRateHz + 999U) / 1000U;
+        if (pidDenom < minDenom) {
+            pidDenom = (minDenom > MAX_PID_PROCESS_DENOM) ? MAX_PID_PROCESS_DENOM : (uint8_t)minDenom;
+        }
+    }
+#endif
     activePidLoopDenom = pidDenom;
     if (gyro.sampleRateHz) {
         gyro.sampleLooptime = 1e6f / gyro.sampleRateHz;

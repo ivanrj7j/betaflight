@@ -82,9 +82,20 @@ FAST_CODE uint32_t getCycleCounter(void)
 #endif
 }
 
+static uint64_t s_cycleBootEpoch = 0ULL;
+
 void cycleCounterInit(void)
 {
-    // Hardware mcycle counts continuously upon core reset
+    // Record current mcycle so warm vector-jump resets restart firmware micros()/millis() from 0
+    // while leaving raw getCycleCounter64() continuous.
+    s_cycleBootEpoch = getCycleCounter64();
+}
+
+static FAST_CODE void getElapsedCycleWords(uint32_t *hi, uint32_t *lo)
+{
+    const uint64_t elapsed = getCycleCounter64() - s_cycleBootEpoch;
+    *hi = (uint32_t)(elapsed >> 32);
+    *lo = (uint32_t)elapsed;
 }
 
 /*
@@ -146,7 +157,7 @@ uint32_t timer0GetOverflows(void)
 FAST_CODE timeUs_t micros(void)
 {
     uint32_t hi, lo;
-    getCycleCounterWords(&hi, &lo);
+    getElapsedCycleWords(&hi, &lo);
 
     uint32_t r_hi = hi % 100U;
     uint32_t add = r_hi * 96U;
@@ -159,7 +170,7 @@ FAST_CODE timeUs_t micros(void)
 timeMs_t millis(void)
 {
     uint32_t hi, lo;
-    getCycleCounterWords(&hi, &lo);
+    getElapsedCycleWords(&hi, &lo);
 
     // Pure 32-bit exact reduction (zero __udivdi3 / __muldi3): 2^32 = 42949 * 100000 + 67296, 67296 = (1<<16) + 1760
     uint32_t r_hi = hi % 100000U;

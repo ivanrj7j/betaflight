@@ -29,6 +29,7 @@ extern "C" {
 #include "drivers/persistent.h"
 uint64_t getCycleCounter64(void);
 uint32_t getCycleCounter(void);
+void cycleCounterInit(void);
 uint32_t micros(void);
 uint32_t millis(void);
 void thejas32_timer_init(void);
@@ -367,6 +368,30 @@ TEST(AriesSystemTimeTest, Test_Timebase_ExternalInterrupt_CTZ_FastPath) {
 // =============================================================================
 // Test 8: Soft-Reset Vector Jump Target Validation
 // =============================================================================
+TEST(AriesSystemTimeTest, WarmStartupRestartsFirmwareTimeWithoutResettingRawCycleCounter)
+{
+    // Arrange a warm reboot after the prior arming grace and failsafe startup intervals.
+    thejas32_host_reset_all();
+    constexpr uint64_t oldCycles = 3000001234ULL;
+    thejas32_host_mcycle_set(oldCycles);
+
+    // The unit-test reset returns at the vector jump. Run the real timebase init from systemInit next.
+    systemReset();
+    cycleCounterInit();
+    EXPECT_EQ(getCycleCounter64(), oldCycles);
+    EXPECT_EQ(micros(), 0U);
+    EXPECT_EQ(millis(), 0U);
+
+    thejas32_host_mcycle_advance(250037ULL * 100ULL);
+    EXPECT_EQ(getCycleCounter64(), oldCycles + 250037ULL * 100ULL);
+    EXPECT_EQ(micros(), 250037U);
+    EXPECT_EQ(millis(), 250U);
+
+    // Reset the epoch for other cases that feed absolute mock cycle counts.
+    thejas32_host_reset_all();
+    cycleCounterInit();
+}
+
 TEST(AriesSystemTimeTest, Test_Timebase_SoftReset_VectorJumpValidation) {
     // Arrange: Platform execution origin
     const uint32_t sram_origin = THEJAS32_SRAM_ORIGIN;

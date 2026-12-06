@@ -492,6 +492,7 @@ void spiSequence(const extDevice_t *dev, busSegment_t *segments)
             return;
         } else {
             // Claim the bus with this list of segments
+            bus->transferFailed = false;
             bus->curSegment = segments;
         }
     }
@@ -613,11 +614,18 @@ FAST_CODE void spiProcessSegmentsPolled(const extDevice_t *dev)
             IOLo(dev->busType_u.spi.csnPin);
         }
 
-        spiInternalReadWriteBufPolled(
+        const bool segmentOk = spiInternalReadWriteBufPolled(
             bus->busType_u.spi.instance,
             bus->curSegment->u.buffers.txData,
             bus->curSegment->u.buffers.rxData,
             bus->curSegment->len);
+
+        if (!segmentOk) {
+            IOHi(dev->busType_u.spi.csnPin);
+            bus->transferFailed = true;
+            bus->curSegment = (busSegment_t *)BUS_SPI_FREE;
+            return;
+        }
 
         if (bus->curSegment->negateCS) {
             // Negate Chip Select
@@ -654,6 +662,7 @@ FAST_CODE void spiProcessSegmentsPolled(const extDevice_t *dev)
         busSegment_t *endSegment = (busSegment_t *)bus->curSegment;
         const extDevice_t *nextDev = endSegment->u.link.dev;
         busSegment_t *nextSegments = (busSegment_t *)endSegment->u.link.segments;
+        bus->transferFailed = false;
         bus->curSegment = nextSegments;
         endSegment->u.link.dev = NULL;
         endSegment->u.link.segments = NULL;

@@ -387,6 +387,7 @@ static void gpsHandleFrameComplete(void);
 static bool gpsNewFrameNMEA(char c);
 #endif
 #ifdef USE_GPS_UBLOX
+static bool ubxHasNavEpoch = false;
 static bool gpsNewFrameUBLOX(uint8_t data);
 #endif
 
@@ -398,6 +399,11 @@ static void gpsSetState(gpsState_e state)
     gpsData.state_position = 0;
     gpsData.state_ts = gpsData.now;
     gpsData.ackState = UBLOX_ACK_IDLE;
+#ifdef USE_GPS_UBLOX
+    if (state != GPS_STATE_RECEIVING_DATA) {
+        ubxHasNavEpoch = false;
+    }
+#endif
 }
 
 // skip the USART and DMA teardown in uartReconfigure() when the port is already at this rate (#13946)
@@ -415,6 +421,7 @@ void gpsInit(void)
     gpsData.timeouts = 0;
     gpsData.state_ts = millis();
 #ifdef USE_GPS_UBLOX
+    ubxHasNavEpoch = false;
     gpsData.ubloxUsingFlightModel = false;
     gpsData.platformVersion = UBX_VERSION_UNDEF;
 #endif
@@ -2586,10 +2593,23 @@ static bool UBLOX_parse_gps(void)
         if (ubxRcvMsgPayloadLength != sizeof(ubxNavPvt_t)) {
             return false;
         }
+        {
+            const bool newValidFix = (ubxRcvMsgPayload.ubxNavPvt.flags & NAV_STATUS_FIX_VALID) && (ubxRcvMsgPayload.ubxNavPvt.fixType == FIX_3D);
+            const uint32_t navTimeMs = ubxRcvMsgPayload.ubxNavPvt.time;
+            if (ubxHasNavEpoch && (navTimeMs == gpsData.lastNavSolTs) && (navTimeMs == gpsSol.time)) {
+                // Separate fix invalidation from fresh solution publication on repeated iTOW.
+                if (!newValidFix) {
+                    ubxHaveNewValidFix = false;
+                    gpsSetFixState(false);
+                }
+                return false;
+            }
+            ubxHasNavEpoch = true;
+            ubxHaveNewValidFix = newValidFix;
+        }
 #ifdef USE_DASHBOARD
         *dashboardGpsPacketLogCurrentChar = DASHBOARD_LOG_UBLOX_SOL;
 #endif
-        ubxHaveNewValidFix = (ubxRcvMsgPayload.ubxNavPvt.flags & NAV_STATUS_FIX_VALID) && (ubxRcvMsgPayload.ubxNavPvt.fixType == FIX_3D);
         gpsSol.time = ubxRcvMsgPayload.ubxNavPvt.time;
         calculateNavInterval();
         gpsSol.llh.lon = ubxRcvMsgPayload.ubxNavPvt.lon;

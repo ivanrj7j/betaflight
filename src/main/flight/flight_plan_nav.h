@@ -104,6 +104,8 @@ bool flightPlanNavIsInjectedPlanActive(void);
 // caller then degrades to an altitude-only landing.
 bool flightPlanNavStageRescuePlan(void);
 bool flightPlanNavIsRescuePlanActive(void);
+bool flightPlanNavHasStagedPlan(void);
+void flightPlanNavClearStagedPlan(void);
 
 // Altitude-only emergency descent for a switch-invoked rescue that cannot stage
 // (no home/fix) or whose plan aborts (flyaway/stall/GPS loss/heading). alt-hold

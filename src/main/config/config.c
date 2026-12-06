@@ -767,6 +767,13 @@ void validateAndFixGyroConfig(void)
                 pidConfigMutable()->pid_process_denom = MAX(pidConfigMutable()->pid_process_denom, minPidProcessDenom);
             }
         }
+#if defined(ARIES) || defined(THEJAS32)
+        // ARIES RV32I soft-float core max PID loop rate is 1.0 kHz (>= 1000 us)
+        // regardless of motorProtocol or useContinuousUpdate.
+        uint8_t ariesMinDenom = (uint8_t)((gyro.sampleRateHz + 999U) / 1000U);
+        ariesMinDenom = constrain(ariesMinDenom, 1, MAX_PID_PROCESS_DENOM);
+        pidConfigMutable()->pid_process_denom = MAX(pidConfigMutable()->pid_process_denom, ariesMinDenom);
+#endif
     }
 
     if (systemConfig()->activeRateProfile >= CONTROL_RATE_PROFILE_COUNT) {

@@ -155,6 +155,29 @@ protected:
     }
 };
 
+TEST_F(Phase8MavlinkBootTest, PersistedPidDividerCannotExceedOneKhzWithContinuousPwm)
+{
+    // Arrange real configuration groups with the observed gyro rate and default PWM mode.
+    runInitEepromSequence();
+    ASSERT_FALSE(s_failureCalled);
+    ASSERT_EQ(motorConfig()->dev.motorProtocol, MOTOR_PROTOCOL_PWM);
+    ASSERT_TRUE(motorConfig()->dev.useContinuousUpdate);
+    const uint16_t previousRate = gyro.sampleRateHz;
+    gyro.sampleRateHz = 8000;
+
+    // Act and assert at the same validation entry used during firmware init.
+    // A low persisted setting can otherwise starve the cooperative control loop.
+    const uint8_t requests[] = {0, 1, 7, 8, 9, MAX_PID_PROCESS_DENOM};
+    for (uint8_t requested : requests) {
+        SCOPED_TRACE(static_cast<unsigned>(requested));
+        pidConfigMutable()->pid_process_denom = requested;
+        validateAndFixGyroConfig();
+        const unsigned expected = requested < 8U ? 8U : requested;
+        EXPECT_EQ(pidConfig()->pid_process_denom, expected);
+    }
+    gyro.sampleRateHz = previousRate;
+}
+
 TEST_F(Phase8MavlinkBootTest, CleanReset_MavlinkOnlyOwnsUart0WithoutMspClaim)
 {
     pgResetAll();

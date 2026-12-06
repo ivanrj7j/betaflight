@@ -266,3 +266,75 @@ The capture establishes failed gyro detection at boot and an empty catalog. The 
 - **What went wrong in the capture run:** Running [`phase8_mavlink_test.py`](../../scripts/phase8_mavlink_test.py) without an attached/detected IMU left the board in `NOGYRO BOOTGRACE` (disarmed), so `LOG_ENTRY` stayed `num_logs=0` — and because `mavlink_log.c` returns the same zero-count `LOG_ENTRY` whether `SPI3` storage is unavailable or simply empty, the log alone cannot yet distinguish missing NOR flash from an empty partition.
 - **What could have been done better:** Verify non-zero gyro detection in Configurator `MSP_STATUS` / sensor tab (`BENCH`) and run `--log-only --log-list` before attempting `--log-download 1`, and consider exposing `ariesLoggerIsStorageReady()` + `ariesSpi3FlashErrorCount()` via thin probe or `STATUSTEXT` on boot diagnostics.
 - **What worked brilliantly:** Strict profile separation (`bench` vs `mavlink_only`) and `.noinit` persistence passed physical Configurator testing (`11,758` lines, `0` CRC errors, `68` motor writes, save+reboot preserved), while [`phase8_mavlink_test.py`](../../scripts/phase8_mavlink_test.py) immediately respected `num_logs=0` without hanging or corrupting telemetry.
+
+---
+
+## Phase 10 Audit Batch 1 & Batch 3 Remediation Sign-Off
+
+### 1. Header & Traceability
+
+- **Branch:** `optimization/nidar-v2-2-footprint-and-nav`
+- **Target Silicon:** C-DAC ARIES v3.0 (THEJAS32 / VEGA ET1031 RV32IM @ 100 MHz, 242 KB usable firmware ceiling `0x00202000..0x0023E7FF`)
+- **Audit Scope:** All 13 findings from [Batch 1 Memory/Runtime/Build Audit](phase_10_audit_batch_1_memory_runtime_build.md) (`RUN-1`..`RUN-5`), [Batch 3 Navigation/Flight-Control/Failsafe Audit](phase_10_audit_batch_3_navigation_flight_control_failsafe.md) (`NAV-1`..`NAV-8`), [Evaluation Node 18](../../knowledgebase/codebase_evaluations/18_EVAL_ARIES_FLIGHT_AND_RUNTIME_AUDIT.md), and [Implementation Guide](opt_phase_10_audit_fix_implementation_guide.md).
+- **Triple Reference Verification:** Verified register and subsystem semantics against [VEGA SDK SPI/Timer](../../lib/vega-sdk/vega-sdk/bsp/drivers/spi/spi.c), [STM32 SPI/PWM](../../src/platform/STM32/pwm_output_hw.c), and [ESP32 SPI/PWM](../../src/platform/ESP32/bus_spi_esp32.c) prior to implementation.
+
+### 2. High-Level Executive Overview
+
+All 13 audit findings were remediated, bringing every host C++ regression suite (`62/62` runs, `1,197` assertions including `25 Hz` Phase 9), offline/toolchain Python verification (`54/54` tests + `py_compile`), release verification script checks (`10/10` across all 5 builds), and all 4 staged binary/ELF pairs (`8/8` SHA-256 hashes) cleanly to PASS.
+
+- **`RUN-1` (`<= 1.0 kHz` PID Divider Enforcement):** Clamped persisted/runtime PID divider in [`config.c`](../../src/main/config/config.c) (`validateAndFixGyroConfig()`, independent of `motorConfig()->dev.useContinuousUpdate`) and added a matching floor in [`gyro_init.c`](../../src/main/sensors/gyro_init.c) (`gyroSetTargetLooptime()`).
+- **`RUN-2` & `RUN-3` (Verifier Encoding-Width, Opcode & BIN Pairing):** Updated [`build_verify.sh`](../../src/test/unit/aries/build_verify.sh) Audit 5 to flag 16-bit compressed instructions by hex width (`[0-9a-fA-F]{4}`) as well as `c.[a-z0-9_]+` (retaining `(RVC c.*)` in the check header for legacy linker regex tests), forbid M-extension (`mul`/`div`/`rem`) and HW FPU instructions, expand double-float symbol checks in Audit 6, align Audit 9 SRAM ceiling to `0x0023E800`, and require a paired `.bin` matching `objcopy -O binary` bytes in Audit 10.
+- **`RUN-4` (`taskStackCheck` LTO Preservation & Low-Margin Arming Gate):** Marked stack watermark accumulators `volatile` in [`stack_check.c`](../../src/main/drivers/stack_check.c), clamped scan limits strictly within `[stackLowMem, stackHighMem]`, added `stackFreeSize()` / `stackCheckIsLow()` (`STACK_LOW_MARGIN_BYTES = 256` B), and wired low-stack arming prevention (`ARMING_DISABLED_LOAD`) in [`core.c`](../../src/main/fc/core.c). Both `bench` (`160` B) and `mavlink_only` (`128` B) now retain non-trivial `taskStackCheck` bodies under `-flto`.
+- **`RUN-5` (Warm-Reset Firmware Timebase Epoch):** Recorded `s_cycleBootEpoch = getCycleCounter64()` in [`system.c`](../../src/platform/ARIES/system.c) (`cycleCounterInit()`), rebasing `micros()`/`millis()` to `0` after warm `systemReset()` while keeping `getCycleCounter64()` / `getCycleCounterWords()` monotonically continuous.
+- **`NAV-1` (Polled SPI Error Propagation):** Propagated transfer failure from `spiInternalReadWriteBufPolled()` via `bus->transferFailed` in [`bus.h`](../../src/main/drivers/bus.h) and [`bus_spi.c`](../../src/main/drivers/bus_spi.c), releasing CS `IOHi`, halting the active segment chain, freeing `BUS_SPI_FREE`, and returning `false` from `mpuGyroReadSPI()` / `mpuAccReadSPI()` in [`accgyro_mpu.c`](../../src/main/drivers/accgyro/accgyro_mpu.c) without overwriting raw samples.
+- **`NAV-2` & `NAV-3` (Rescue Dispatch Sync & Unconsumed Plan Cleanup):** Exported `flightPlanNavHasStagedPlan()` and `flightPlanNavClearStagedPlan()` in [`flight_plan_nav.h`](../../src/main/flight/flight_plan_nav.h) and [`flight_plan_nav.c`](../../src/main/flight/flight_plan_nav.c); synchronized [`core.c`](../../src/main/fc/core.c) `BOXGPSRESCUE` with live executor/GPS state (triggering immediate altitude-only descent on fix loss, avoiding mission mis-engagement on fix recovery, and clearing unconsumed staged plans when rescue ends outside active `FAILSAFE_AUTOPILOT`).
+- **`NAV-4` & `NAV-5` (PWM Motor Protocol & Reordering Consistency):** Rejected analog non-PWM protocols (`OneShot125`, `OneShot42`, `MultiShot`, `BRUSHED`) in [`motor.c`](../../src/main/drivers/motor.c) on ARIES/THEJAS32 and before pin reservation in [`pwm_motor_aries.c`](../../src/platform/ARIES/pwm_motor_aries.c); validated `motorConfig()->dev.motorOutputReordering` as a valid `0..3` permutation (preserving zero-initialized default `{0,0,0,0}` identity and packed missing-pin handling).
+- **`NAV-6`, `NAV-7`, `NAV-8` (GPS Epoch De-Duplication, Wrap-Safe Auto-Disarm & 1 kHz Frame Ceiling):** Gated repeated `NAV-PVT` `iTOW` epochs in [`gps.c`](../../src/main/io/gps.c) (resetting epoch state on `gpsInit()`/`gpsSetState()` disconnect while still clearing `GPS_FIX` when `!newValidFix`) and switched `FEATURE_MOTOR_STOP` idle auto-disarm in [`core.c`](../../src/main/fc/core.c) to `cmpTimeUs(currentTimeUs, disarmAt) > 0`.
+
+### 3. Implementation & Test Rationales
+
+- **GNSS `WrongPayloadLength_DoesNotPublishStaleFields` Alignment (`aries_phase7_nav_pvt_unittest.cc`):** Pre-remediation, [`aries_phase7_nav_pvt_unittest.cc`](../../src/test/unit/aries_phase7_nav_pvt_unittest.cc) reused identical `priorTow = 123400` across three consecutive invalid-length frame injections. Once `NAV-6` rejected repeated `iTOW` measurement epochs, the second and third iterations legitimately dropped `123400`; advancing `priorTow` (`123400`, `123410`, `123420`) preserves coverage of all three malformed lengths (`24`, `91`, `93` bytes) under genuine epoch progression.
+- **Rescue Cleanup Separation from Failsafe Stubs:** Existing failsafe unit suites stub only four `flightPlanNav*` symbols and do not link `flight_plan_nav.c`. Purging unconsumed staged plans from [`core.c`](../../src/main/fc/core.c) whenever `BOXGPSRESCUE` is off and `!failsafeIsActive() || failsafePhase() != FAILSAFE_AUTOPILOT` avoids altering failsafe stub link surfaces while retiring orphaned staged plans on both switch cancellation and autopilot-failsafe expiry.
+- **Zero-Initialized `motorOutputReordering` Compatibility:** Existing unit fixtures instantiate zeroed `motorDevConfig_t` structs (`{0,0,0,0}`). Treating all-zero entries as identity `{0,1,2,3}` while rejecting any partial-zero duplicate or out-of-range permutation keeps default configs valid without masking real misconfiguration.
+
+### 4. Expected vs. Actual Verification Outputs
+
+#### C++ & Python Host Suites (Post-Final Edit)
+
+| Check Suite | Command Summary | Expected | Actual Result | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| Full ARIES, Nav, Failsafe & Scheduler C++ Suite + 25 Hz Phase 9 | `62` targets (`src/test/unit/aries*_unittest.cc`, `scheduler`, `*mavlink*`, `flight_*`, `position_*`, `poshold`, `arming_prevention`, plus `ARIES_PHASE9_RATE_HZ=25 test_aries_phase9_rate_and_nav_unittest`) | `62/62` PASS | **`62/62` PASS (`1,197/1,197` cases)** | `0` failed, `0` skipped; includes all batch 1 & batch 3 new regression tests and legacy suites (`aries_linker_unittest` `13/13`, `aries_phase7_nav_pvt` `7/7`, `aries_pwm_motor` `31/31`, `aries_spi_hw` `29/29`, `aries_system_time` `25/25`, `flight_plan_rescue` + `arming_prevention` `14/14`). |
+| Release Verifier (`build_verify.sh`) | `./src/test/unit/aries/build_verify.sh` on all 5 builds | `10/10` PASS each | **`10/10` PASS across all 5 builds** | Verified `LEAN_MSP`, `BENCH`, `BENCH_THIN_PROBE`, `MAVLINK_ONLY`, `MAVLINK_ONLY_THIN_PROBE` (`0` RVC by hex width + `c.*`, `0` M-ext, `0` FPU, `0` double-float, `_end <= 0x0023E800`, `.bin == objcopy`). |
+| ELF Invariant Suite | `python3 src/test/unit/aries_elf_invariants_unittest.py -v` | `10/10` OK | **`10/10` OK** | Re-run after final `BENCH` stage and verifier update. |
+| Artifact, Bench, Proxy & Verifier Python Suites | `python3 -m unittest` (`phase10_artifact`, `build_verify_script`, `phase8_bench`, `com_proxy`) + `py_compile` | `44/44` OK | **`44/44` OK** (`7.274 s`) + `py_compile` clean | `test_scheduled_stack_check_has_a_body_in_every_firmware_profile` now PASS on both `mavlink_only` and `mavlink_only_thin_probe`. |
+| Manifest Integrity | `cd tempfiles/phase_10 && sha256sum -c SHA256SUMS` | `8/8` OK | **`8/8` OK** | Re-verified post-final edit. |
+
+#### Updated Staged Deliverable Matrix (`tempfiles/phase_10/`)
+
+| Profile | `.bin` (Bytes) | `.elf` (Bytes) | SRAM (`text+data+bss`) | Headroom (`<= 247,808 B`) | `_end` | `taskStackCheck` | `.bin` SHA-256 (`SHA256SUMS`) | `.elf` SHA-256 (`SHA256SUMS`) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- | :--- |
+| `bench` | `167,932` | `329,820` | `195,978` (`167,266 + 664 + 28,048`) | `51,830` | `0x00231d90` | `160 B` (`002076cc`) | `c8c3277de97ebb124a811bd8c5ee9bdf6c463caebee10f52211f855b9508b3fc` | `1c753f0d0e65111e649ffe8d5943dbca3464931449673c2ee93f0c452ed51e3f` |
+| `bench_thin_probe` | `169,084` | `331,160` | `197,162` (`168,418 + 664 + 28,080`) | `50,646` | `0x00232230` | `160 B` (`002078f4`) | `951f7aeda393910e75efe6dba7ff39fe4ffcd4e86f9916a15f64083112da6065` | `1f75bbc6af1469175b38c90497687c2430cc46511d388a7e242dcc32ceb8b85b` |
+| `mavlink_only` | `114,228` | `235,900` | `143,466` (`113,438 + 788 + 29,240`) | `104,342` | `0x00225070` | `128 B` (`00206db4`) | `b6c4c8a94de22b8b04ef82b74d809fac423e8deb61326601561e53921b38c334` | `38b4b2da0c320b938dd515642741963fff8e4bf1b09704cf11f26aa0bea149e1` |
+| `mavlink_only_thin_probe` | `115,164` | `237,024` | `144,442` (`114,374 + 788 + 29,280`) | `103,366` | `0x00225440` | `128 B` (`00206fd0`) | `66020f5718b3bdee3fe625b61147d54d6966bbb4b2ee39979992d8becd411974` | `e6bc8be9e0f64738e318c8201d4ec1d32d7260fa2658e6cee595f33a7fb624f8` |
+| `LEAN_MSP` *(baseline)* | `121,184` | — | `148,846` (`120,526 + 656 + 27,664`) | `98,962` | `0x00226570` | non-empty | *(verified pre-staging via `build_verify.sh`)* | — |
+
+### 5. 10-Point Silicon Invariant Audit Summary
+
+All 5 compiled builds (`LEAN_MSP`, `BENCH`, `BENCH_THIN_PROBE`, `MAVLINK_ONLY`, `MAVLINK_ONLY_THIN_PROBE`) satisfy all 10 silicon checks: non-`master` branch, entry `0x00202000`, SRAM total `<= 247,808` B, `_end <= 0x0023E800`, 64-byte trap vector alignment (`0x00202140`), PG registry bounds (`1,120` B / `1,148` B), `rvc = 0` (`0` compressed hex widths and `0` `c.*`), `mext = 0`, `fpu = 0`, `df = []` (zero `__*df*` symbols), and `.bin == objcopy -O binary`.
+
+### 6. Retrospective & Decision Scoring Rubric (0 to 10)
+
+| Decision / Fix | Score | Technical Justification |
+| :--- | :---: | :--- |
+| **`NAV-1` Polled SPI failure flag + CS release** | **9/10** | Uses existing `busDevice_t` without changing DMA ISR paths; immediately aborts queued segments, de-asserts CS, and leaves previous gyro/acc values untouched on timeout. Physical Header J1 attached-gyro bench confirmation remains pending. |
+| **`NAV-2` / `NAV-3` Live executor rescue sync** | **9/10** | Eliminates stale shadow boolean desync with `flight_plan_nav`, falls back to descent on GPS fix loss without re-triggering the saved mission, and cleans unconsumed staged plans without breaking unrelated failsafe test stubs. |
+| **`NAV-4` / `NAV-5` Motor protocol & permutation guard** | **9/10** | Enforces PWM-only contract at both protocol validation and ARIES hardware init before IO reservation, while validating `motorOutputReordering` without breaking zero-initialized legacy structs. Physical 4-channel oscilloscope/motor-order test pending. |
+| **`RUN-1` Runtime PID rate ceiling** | **9/10** | Removes `useContinuousUpdate` bypass cleanly at both PG validation and gyro init so 100 MHz RV32IM loop headroom stays protected across saved CLI overrides. |
+| **`RUN-2` / `RUN-3` Verifier width & `.bin` checks** | **10/10** | Eliminates both reproduced false passes (`[0-9a-fA-F]{4}` aliased compressed instructions and stale `.bin` / missing `.bin`) while keeping `aries_linker_unittest` regex expectations intact. |
+| **`RUN-4` LTO `taskStackCheck` & low-margin arming** | **9/10** | Preserves real stack scanning in `MAVLINK_ONLY` (`128` B) and `BENCH` (`160` B), prevents out-of-bounds reads, and gates arming on `< 256` B margin. Physical deep-loop peak high-water observation pending. |
+| **`RUN-5` Warm-reset cycle epoch rebase** | **9/10** | Rebases firmware `micros()`/`millis()` from `0` across soft reset while keeping `getCycleCounter64()` monotonic for low-level cycle timing; verified via 25 host timebase tests. |
+
+- **What went wrong earlier:** (1) `taskStackCheck` lacked `volatile` sinks so LTO eliminated the scan in `MAVLINK_ONLY`, (2) `build_verify.sh` checked literal `c.` mnemonics rather than 16-bit opcode widths and checked `-s` `.bin` existence without `objcopy` byte comparison or `0x0023E800` match, and (3) initially tightening `build_verify.sh` removed literal `c.` from comments, breaking `aries_linker_unittest`.
+- **What could have been done better:** Physical hardware runs on connected ICM-42688P (`WHO_AM_I != 0`), 4-ESC output reordering, warm reset `micros()` rollover, and live stack high-water telemetry are still host/ELF-verified rather than bench-captured inside the VM.
+- **What worked brilliantly:** Host-first failing test reproduction caught both the real defects and subtle struct-zero/test-stub edge cases immediately, leaving zero skips and clean 4-pair deliverables well within the SRAM budget.
