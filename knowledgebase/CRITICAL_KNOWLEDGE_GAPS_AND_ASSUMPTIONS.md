@@ -32,7 +32,7 @@ graph TD
 
     subgraph FLASH_PERSIST ["5. Non-Volatile Parameter Persistence"]
         G5["SPI3 Flash Persistence vs CONFIG_IN_RAM"]
-        G5_DESC["No-XIP reality; 0x20000000 causes mcause=7; true persistent storage requires SPI3 (0x10200100)"]
+        G5_DESC["No-XIP reality; 0x20000000 causes mcause=7; true persistent storage requires SPI3 (0x10200200)"]
     end
 
     subgraph BOOT_FLASH ["6. Board Flashing & Boot Jumpers"]
@@ -293,6 +293,13 @@ The following architectural guardrails and silicon quirks were confirmed through
   3. **Frequency Tab Static Note ([`phase6.log#L32638`](../tempfiles/phase6.log#L32638)):** Configurator displayed `"Note: Make sure your FC is able to operate at these speeds! Check CPU and cycletime stability Changing this may require PID re-tuning- TIP: Disable Accelerometer and other sensors to gain more performance"` — newly observed by user; `MSP_STATUS` / `MSP_STATUS_EX` showed normal `9–10%` CPU load and `DEFAULT_PID_PROCESS_DENOM 8` keeps ARIES clamped at `1.0 kHz`.
   4. **Thin-Probe `uartIdle` vs Software TX Ring (`ARIES_PROBE_DEBUG=1` Only):** [`aries_probe.c#L144`](../src/platform/ARIES/aries_probe.c#L144) checks `UART_LSR & 0x60U` without checking software TX ring emptiness, causing `29x` `[BAD CRC MSP1]` / `39x` `[STRAY 0x02]` during 5 s `[HBHEX]` bursts (`MSP_BOXNAMES` / `MSP_STATUS_EX`), while `BENCH` CLI `\x02get esc_sensor_uart` latched `maxLoopUs=49115`. Absent in clean release builds (`ARIES_PROBE_DEBUG=0`).
 
+### Erratum 24: Phase 10 Configurator `BENCH` / `MAVLINK_ONLY` Bench Reality, `NOGYRO BOOTGRACE` & `SPI3` Readiness Ambiguity — **ACTIVE GATE (`2026-12-06`)**
+* **Observed in [`opt_phase_10_spi3_flight_logger_and_signoff.md`](../logs/dev/opt_phase_10_spi3_flight_logger_and_signoff.md), [`p10 betaflight.log`](../tempfiles/p10%20betaflight.log) & [`p10 mavlink.log`](../tempfiles/p10%20mavlink.log):**
+  1. **Single-Protocol `UART0` Staged Builds Required ([`phase10.log`](../tempfiles/phase10.log)):** `ARIES_FLIGHT_MODE=MAVLINK_ONLY` intentionally compiles out `USE_MSP` and `USE_CLI` to own `UART0` (`115200` baud). Staging ambiguous `betaflight_ARIESV3.bin` / `betaflight_ARIESV3_thin_probe.bin` names caused Configurator to probe a `MAVLINK_ONLY` board with zero MSP replies. Explicit 4-pair staging (`bench`, `bench_thin_probe`, `mavlink_only`, `mavlink_only_thin_probe` + `SHA256SUMS`, enforced by [`aries_phase10_artifact_unittest.py`](../src/test/unit/aries_phase10_artifact_unittest.py)) immediately resolved Configurator (`Dec 6 2026 16:41:36` `BENCH`: `0` `[BAD CRC]`, `68` `MSP_SET_MOTOR`, `.noinit` save+reboot verified).
+  2. **Legacy `MSP_DATAFLASH_SUMMARY` vs MAVLink `LOG_*`:** With `#undef USE_FLASHFS`, Betaflight Configurator receives `13` zero bytes for `MSP_DATAFLASH_SUMMARY`; Phase 10 `SPI3` (`0x10200200` `AT25SF161`) logs are listed/downloaded strictly via MAVLink `LOG_REQUEST_LIST`/`LOG_DATA` in `MAVLINK_ONLY` (`scripts/phase8_mavlink_test.py --log-only`).
+  3. **`NOGYRO BOOTGRACE` & Unseparated `SPI3` Readiness:** Bare-board `COM9` tests booted with `Arming disabled: NOGYRO BOOTGRACE` (`MSP_STATUS` sensor mask `0`, `base_mode=64`), preventing `tryArm()` from opening an `ARLG` session. Because [`mavlink_log.c#L192`](../src/main/telemetry/mavlink_log.c#L192) returns `LOG_ENTRY {num_logs=0}` identically for both "storage unavailable" and "empty formatted partition", physical `SPI3` flash write/persistence remains unverified until an attached gyro passes boot detection and permits arming.
+* **Guardrail Rule:** Never overwrite or hand off ambiguous `betaflight_ARIESV3*.bin` aliases when `BENCH` and `MAVLINK_ONLY` share `UART0`; keep explicit profile names + `SHA256SUMS`, run Configurator checks on `betaflight_ARIESV3_bench.bin`, and confirm gyro detection (`sensor mask != 0`) before expecting non-empty `LOG_ENTRY` catalogs.
+
 ---
 
 ## 4. Mandatory Agent Operational Rules Summary
@@ -300,5 +307,5 @@ The following architectural guardrails and silicon quirks were confirmed through
 1. **Before writing code touching these areas:** Check this document first.
 2. **If an item is marked [PENDING TEAM CONFIRMATION]:** Ask the user for clarification rather than assuming default STM32/ESP32 behavior.
 3. **If a team member provides physical hardware details or audits:** Immediately invoke `knowledge-update` to document findings and track technical debt!
-4. **Compilation & Sandbox Split:** Run host C++ tests (`make -C src/test ...`) sandboxed (`BypassSandbox: false`). Run RISC-V cross-compiles (`make TARGET=ARIESV3 ...`), `aries_elf_invariants_unittest.py -v`, `./src/test/unit/aries/build_verify.sh`, and `riscv32-esp-elf-*` inspections with **`BypassSandbox: true`** (toolchain lives outside the sandbox mount), and copy `obj/betaflight_2026.12.0-alpha_ARIESV3.bin` to `obj/main/betaflight_ARIESV3.bin` and `tempfiles/betaflight_ARIESV3.bin`.
+4. **Compilation & Sandbox Split:** Run host C++ tests (`make -C src/test ...`) sandboxed (`BypassSandbox: false`). Run RISC-V cross-compiles (`make TARGET=ARIESV3 ...`), `aries_elf_invariants_unittest.py -v`, `./src/test/unit/aries/build_verify.sh`, and `riscv32-esp-elf-*` inspections with **`BypassSandbox: true`** (toolchain lives outside the sandbox mount), copy `obj/betaflight_2026.12.0-alpha_ARIESV3.bin` to `obj/main/betaflight_ARIESV3.bin`, and stage explicit profile/probe pairs (`bench`, `bench_thin_probe`, `mavlink_only`, `mavlink_only_thin_probe` + `SHA256SUMS`) under `tempfiles/phase_<n>/`.
 5. **Proxy Connection Check:** When inspecting `com*_proxy_*.txt` captures, verify `[CLIENT CONNECTED]` and `Board: ARV3` are present — `Board: , version: 0` + `UID: 0x0` with zero proxy TX/RX indicates Configurator connected to its built-in `Virtual` simulator instead of `Manual` (`ws://127.0.0.1:5761` / `tcp://127.0.0.1:5761`).
