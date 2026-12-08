@@ -570,6 +570,7 @@ static void mspProcessPacket(mspPort_t *mspPort, mspProcessCommandFnPtr mspProce
 
     while (serialRxBytesWaiting(mspPort->port)) {
         const uint8_t c = serialRead(mspPort->port);
+        mspPort->packetActivityMs = millis();
 
         mspSerialProcessReceivedPacketData(mspPort, c);
 
@@ -623,6 +624,14 @@ void mspSerialProcess(mspEvaluateNonMspData_e evaluateNonMspData, mspProcessComm
             continue;
         }
 
+        const timeMs_t nowMs = millis();
+        if (mspPort->portState == PORT_MSP_PACKET && mspPort->packetState != MSP_IDLE &&
+            cmp32(nowMs, mspPort->packetActivityMs) >= MSP_FRAME_IDLE_TIMEOUT_MS) {
+            // Abandon timed-out partial MSP frames before consuming newly arriving bytes
+            mspPort->packetState = MSP_IDLE;
+            mspPort->portState = PORT_IDLE;
+        }
+
         // whilst port is idle, poll incoming until portState changes or no more bytes
         while (mspPort->portState == PORT_IDLE && serialRxBytesWaiting(mspPort->port)) {
             mspPort->lastActivityMs = millis();
@@ -634,6 +643,7 @@ void mspSerialProcess(mspEvaluateNonMspData_e evaluateNonMspData, mspProcessComm
                 mspPort->pendingRequest = MSP_PENDING_NONE;
                 mspPort->portState = PORT_MSP_PACKET;
                 mspPort->packetState = MSP_HEADER_START;
+                mspPort->packetActivityMs = mspPort->lastActivityMs;
             } else if ((evaluateNonMspData == MSP_EVALUATE_NON_MSP_DATA)
                        && !mspPortIsPeripheral(mspPort->port->identifier)) {
                 // evaluate the non-MSP data

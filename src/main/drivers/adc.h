@@ -76,6 +76,7 @@ typedef enum {
 struct adcConfig_s;
 void adcInit(const struct adcConfig_s *config);
 uint16_t adcGetValue(adcSource_e source);
+bool adcIsChannelValid(adcSource_e source);
 
 #ifdef USE_ADC_INTERNAL
 bool adcInternalIsBusy(void);

@@ -323,6 +323,12 @@ uint16_t adcGetValue(adcSource_e source)
     UNUSED(source);
     return 0;
 }
+
+bool adcIsChannelValid(adcSource_e source)
+{
+    UNUSED(source);
+    return false;
+}
 #endif
 
 void expressLrsTimerEnableIRQs(const struct timerHardware_s *timer)

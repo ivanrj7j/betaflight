@@ -174,6 +174,10 @@ static uint8_t * sensor_data = sensor_data_buffer;
 
 STATIC_UNIT_TESTED int64_t t_lin = 0;
 
+static bool bmp388ConversionStarted = false;
+static bool bmp388ReadStarted = false;
+static bool bmp388LastCycleFailed = false;
+
 static bool bmp388StartUT(baroDev_t *baro);
 static bool bmp388GetUT(baroDev_t *baro);
 static bool bmp388ReadUT(baroDev_t *baro);
@@ -241,12 +245,19 @@ static bool bmp388BeginForcedMeasurement(const extDevice_t *dev)
 {
     // enable pressure measurement, temperature measurement, set power mode and start sampling
     uint8_t mode = BMP388_MODE_FORCED << 4 | 1 << 1 | 1 << 0;
-    return busWriteRegisterStart(dev, BMP388_PWR_CTRL_REG, mode);
+    bmp388ConversionStarted = busWriteRegisterStart(dev, BMP388_PWR_CTRL_REG, mode);
+    if (!bmp388ConversionStarted) {
+        bmp388LastCycleFailed = true;
+    }
+    return bmp388ConversionStarted;
 }
 
 bool bmp388Detect(const bmp388Config_t *config, baroDev_t *baro)
 {
     delay(20);
+    bmp388ConversionStarted = false;
+    bmp388ReadStarted = false;
+    bmp388LastCycleFailed = false;
 
     IO_t baroIntIO = IOGetByTag(config->eocTag);
     if (baroIntIO) {
@@ -356,22 +367,44 @@ static bool bmp388StartUP(baroDev_t *baro)
 
 static bool bmp388ReadUP(baroDev_t *baro)
 {
-    if (busBusy(&baro->dev, NULL)) {
+    bool error = false;
+    if (busBusy(&baro->dev, &error)) {
         return false;
     }
 
+    const bool conversionWasStarted = bmp388ConversionStarted;
+    bmp388ConversionStarted = false;
+    if (!conversionWasStarted || error) {
+        bmp388ReadStarted = false;
+        bmp388LastCycleFailed = true;
+        return true;
+    }
+
     // read data from sensor
-    return busReadRegisterBufferStart(&baro->dev, BMP388_DATA_0_REG, sensor_data_buffer, BMP388_DATA_FRAME_SIZE + (sensor_data - sensor_data_buffer));
+    bmp388ReadStarted = busReadRegisterBufferStart(&baro->dev, BMP388_DATA_0_REG, sensor_data_buffer, BMP388_DATA_FRAME_SIZE + (sensor_data - sensor_data_buffer));
+    if (!bmp388ReadStarted) {
+        bmp388LastCycleFailed = true;
+    }
+    return bmp388ReadStarted;
 }
 
 static bool bmp388GetUP(baroDev_t *baro)
 {
-    if (busBusy(&baro->dev, NULL)) {
+    bool error = false;
+    if (busBusy(&baro->dev, &error)) {
         return false;
+    }
+
+    const bool readWasStarted = bmp388ReadStarted;
+    bmp388ReadStarted = false;
+    if (!readWasStarted || error) {
+        bmp388LastCycleFailed = true;
+        return true;
     }
 
     bmp388_up = sensor_data[0] << 0 | sensor_data[1] << 8 | sensor_data[2] << 16;
     bmp388_ut = sensor_data[3] << 0 | sensor_data[4] << 8 | sensor_data[5] << 16;
+    bmp388LastCycleFailed = false;
     return true;
 }
 
@@ -445,6 +478,13 @@ static uint64_t bmp388CompensatePressure(uint32_t uncomp_pressure)
 
 STATIC_UNIT_TESTED void bmp388Calculate(int32_t *pressure, int32_t *temperature)
 {
+    if (bmp388LastCycleFailed) {
+        if (pressure) {
+            *pressure = 0;
+        }
+        return;
+    }
+
     // calculate
     int64_t t;
     int64_t p;

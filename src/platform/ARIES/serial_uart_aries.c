@@ -207,6 +207,12 @@ static void thejas32_uart_set_baudrate_ex(uint8_t ch, uint32_t baudRate, portOpt
         THEJAS32_MEMORY_FENCE();
     }
 
+    // Mask only this UART's IRQ and disable UART_IE before exposing DLAB divisor-latch aliases
+    thejas32_interrupt_disable(thejas32_uart_irq_num(ch));
+    THEJAS32_UART(ch).UART_LCR &= (uint8_t)~0x80U;
+    THEJAS32_UART(ch).UART_IE = 0x00U;
+    THEJAS32_MEMORY_FENCE();
+
     // Step 1: Set DLAB (Divisor Latch Access Bit) = 1 (Bit 7 of UART_LCR) while maintaining framing
     THEJAS32_UART(ch).UART_LCR = 0x80 | lcr;
     THEJAS32_MEMORY_FENCE();
@@ -379,7 +385,7 @@ FAST_IRQ_HANDLER void uartIrqHandler(uartPort_t *s)
     }
 
     int8_t ch = uartGetIndex(s->USARTx);
-    if (ch < 0) {
+    if (ch < 0 || (THEJAS32_UART(ch).UART_LCR & 0x80U)) {
         return;
     }
 

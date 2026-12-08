@@ -1366,3 +1366,52 @@ TEST_F(AriesPwmMotorTest, Test_MotorInit_SparseInvalidMotorTag_PacksContiguously
     // A sparse slot hole leaves a dead 0-cycle entry inside 0..aries_motor_count-1, stranding PA4
     // un-updated during flight and leaving PA4 latched HIGH across emergency motor shutdown.
 }
+
+TEST_F(AriesPwmMotorTest, AuditDrv4_DuplicateResolvedPinsLeaveAllResourcesUnchanged)
+{
+    for (const ioTag_t secondPin : {ioTag_t{0}, ioTag_t{DEFIO_TAG_E__PA2}}) {
+        SCOPED_TRACE(static_cast<unsigned>(secondPin));
+        thejas32_host_reset_all();
+        IOInitGlobal();
+        motorDevConfig_t config{};
+        config.motorProtocol = MOTOR_PROTOCOL_PWM;
+        config.motorPwmRate = 400;
+        config.ioTags[0] = DEFIO_TAG_E__PA2;
+        config.ioTags[1] = secondPin;
+        const auto initialDirection = thejas32_host_gpio_dir[0];
+        const auto initialIrqs = THEJAS32_INTR_CTRL.INTR_EN;
+        motorDevice_t device{};
+
+        EXPECT_FALSE(motorPwmDevInit(&device, &config, 1000));
+
+        EXPECT_FALSE(device.initialized);
+        EXPECT_EQ(device.count, 0);
+        EXPECT_EQ(IOGetOwner(IOGetByTag(DEFIO_TAG_E__PA2)), OWNER_FREE);
+        EXPECT_EQ(IOGetOwner(IOGetByTag(DEFIO_TAG_E__PA3)), OWNER_FREE);
+        EXPECT_EQ(thejas32_host_gpio_dir[0], initialDirection);
+        EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, initialIrqs);
+    }
+}
+
+TEST_F(AriesPwmMotorTest, AuditDrv4_AlreadyOwnedPadRejectsTheWholeMotorConfiguration)
+{
+    thejas32_host_reset_all();
+    IOInitGlobal();
+    const IO_t occupied = IOGetByTag(DEFIO_TAG_E__PA4);
+    ASSERT_NE(occupied, nullptr);
+    IOInit(occupied, OWNER_LED, RESOURCE_INDEX(0));
+    IOConfigGPIO(occupied, IOCFG_OUT_PP);
+    IOHi(occupied);
+    const auto initialDirection = thejas32_host_gpio_dir[0];
+    motorDevConfig_t config{};
+    config.motorProtocol = MOTOR_PROTOCOL_PWM;
+    motorDevice_t device{};
+
+    EXPECT_FALSE(motorPwmDevInit(&device, &config, 1000));
+
+    EXPECT_FALSE(device.initialized);
+    EXPECT_EQ(IOGetOwner(occupied), OWNER_LED);
+    EXPECT_TRUE(IORead(occupied));
+    EXPECT_EQ(IOGetOwner(IOGetByTag(DEFIO_TAG_E__PA1)), OWNER_FREE);
+    EXPECT_EQ(thejas32_host_gpio_dir[0], initialDirection);
+}

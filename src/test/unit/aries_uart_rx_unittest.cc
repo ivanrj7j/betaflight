@@ -1328,3 +1328,54 @@ TEST_F(AriesUartRxTest, Test_UART1_PollRx_SingleLsrReadNoiseTrackingWithoutDoubl
 }
 
 } // namespace
+
+TEST_F(AriesUartRxTest, AuditDrv5_LiveUartMasksOnlyItsIrqWhileDivisorAliasesAreVisible)
+{
+    thejas32_host_reset_all();
+    IOInitGlobal();
+    serialPinConfig_t pins{};
+    pins.ioTagTx[0] = DEFIO_TAG_E__PA30;
+    pins.ioTagRx[0] = DEFIO_TAG_E__PA31;
+    uartPinConfigure(&pins);
+    auto *port = uartOpen(SERIAL_PORT_UART0, nullptr, nullptr, 115200, MODE_RXTX, SERIAL_NOT_INVERTED);
+    ASSERT_NE(port, nullptr);
+    constexpr uint32_t uartIrq = 1U << THEJAS32_IRQ_UART0;
+    constexpr uint32_t timerIrq = 1U << THEJAS32_IRQ_TIMER1;
+    thejas32_interrupt_enable(THEJAS32_IRQ_TIMER1);
+    ASSERT_EQ(THEJAS32_INTR_CTRL.INTR_EN & (uartIrq | timerIrq), uartIrq | timerIrq);
+
+    // Pending input makes the alias window observable to a live RX ISR.
+    THEJAS32_UART(0).UART_LSR = 0x61;
+    THEJAS32_UART(0).UART_DR = 0x41;
+    THEJAS32_UART(0).UART_IIR_FCR = 0x04;
+    static unsigned aliasFences;
+    static unsigned exposedFences;
+    static unsigned maskedTimerFences;
+    static uint32_t lastDivisor;
+    aliasFences = exposedFences = maskedTimerFences = lastDivisor = 0;
+    thejas32_host_fence_observer = [] {
+        if (THEJAS32_UART(0).UART_LCR & 0x80U) {
+            ++aliasFences;
+            exposedFences += (THEJAS32_INTR_CTRL.INTR_EN & uartIrq) != 0;
+            maskedTimerFences += (THEJAS32_INTR_CTRL.INTR_EN & timerIrq) == 0;
+            lastDivisor = (THEJAS32_UART(0).UART_IE << 8) | THEJAS32_UART(0).UART_DR;
+        }
+    };
+
+    port->vTable->serialSetBaudRate(port, 230400);
+    EXPECT_GE(aliasFences, 2U);
+    EXPECT_EQ(lastDivisor, 27U);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN & (uartIrq | timerIrq), uartIrq | timerIrq);
+    EXPECT_EQ(THEJAS32_UART(0).UART_IE, 1U);
+
+    port->vTable->setMode(port, MODE_TX);
+    thejas32_host_fence_observer = nullptr;
+    EXPECT_GE(aliasFences, 4U);
+    EXPECT_EQ(exposedFences, 0U);
+    EXPECT_EQ(THEJAS32_UART(0).UART_LCR & 0x80U, 0U);
+    EXPECT_EQ(THEJAS32_UART(0).UART_IE, 0U);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN & (uartIrq | timerIrq), timerIrq);
+    // H19 may briefly mask all sources while updating the controller register.
+    // The timer must still be enabled at the observed divisor fences themselves.
+    EXPECT_EQ(maskedTimerFences, 0U);
+}

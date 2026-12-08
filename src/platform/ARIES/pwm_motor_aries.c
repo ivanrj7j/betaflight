@@ -381,6 +381,52 @@ bool motorPwmDevInit(motorDevice_t *device, const motorDevConfig_t *motorDevConf
         }
     }
 
+    // Default pin mapping: Motor 1-3 on PA1-PA3 (Header J2), Motor 4 on PA4 (Header J1)
+    const ioTag_t default_motor_tags[ARIES_MAX_MOTORS] = {
+        DEFIO_TAG(MOTOR1_PIN),
+        DEFIO_TAG(MOTOR2_PIN),
+        DEFIO_TAG(MOTOR3_PIN),
+        DEFIO_TAG(MOTOR4_PIN)
+    };
+
+    typedef struct {
+        IO_t io;
+        uint8_t resourceIndex;
+    } aries_motor_preflight_t;
+    aries_motor_preflight_t preflight[ARIES_MAX_MOTORS];
+    uint8_t preflightCount = 0U;
+
+    // Validate full resolved pin set before claiming any IO ownership or touching Timer 1
+    for (uint8_t i = 0; i < ARIES_MAX_MOTORS; i++) {
+        const uint8_t reordered = resolvedOrder[i];
+        const ioTag_t tag = (motorDevConfig && motorDevConfig->ioTags[reordered]) ? motorDevConfig->ioTags[reordered] : default_motor_tags[reordered];
+        if (!tag) {
+            continue;
+        }
+
+        IO_t io = IOGetByTag(tag);
+        if (!io) {
+            continue;
+        }
+
+        for (uint8_t j = 0; j < preflightCount; j++) {
+            if (preflight[j].io == io) {
+                return false;
+            }
+        }
+        if (!IOIsFreeOrPreinit(io) && IOGetOwner(io) != OWNER_MOTOR) {
+            return false;
+        }
+
+        preflight[preflightCount].io = io;
+        preflight[preflightCount].resourceIndex = RESOURCE_INDEX(reordered);
+        preflightCount++;
+    }
+
+    if (preflightCount == 0U) {
+        return false;
+    }
+
     memset(aries_motors, 0, sizeof(aries_motors));
     memset(aries_sorted_deadlines, 0, sizeof(aries_sorted_deadlines));
     aries_motor_count = 0;
@@ -390,23 +436,10 @@ bool motorPwmDevInit(motorDevice_t *device, const motorDevConfig_t *motorDevConf
     const uint16_t rate_hz = (motorDevConfig && motorDevConfig->motorPwmRate > 0U) ? motorDevConfig->motorPwmRate : 400U;
     aries_frame_period_us = 1000000UL / rate_hz;
 
-    // Default pin mapping: Motor 1-3 on PA1-PA3 (Header J2), Motor 4 on PA4 (Header J1)
-    const ioTag_t default_motor_tags[ARIES_MAX_MOTORS] = {
-        DEFIO_TAG(MOTOR1_PIN),
-        DEFIO_TAG(MOTOR2_PIN),
-        DEFIO_TAG(MOTOR3_PIN),
-        DEFIO_TAG(MOTOR4_PIN)
-    };
+    for (uint8_t i = 0; i < preflightCount; i++) {
+        IO_t io = preflight[i].io;
 
-    for (uint8_t i = 0; i < ARIES_MAX_MOTORS; i++) {
-        const uint8_t reordered = resolvedOrder[i];
-        ioTag_t tag = (motorDevConfig && motorDevConfig->ioTags[reordered]) ? motorDevConfig->ioTags[reordered] : default_motor_tags[reordered];
-        if (!tag) continue;
-
-        IO_t io = IOGetByTag(tag);
-        if (!io) continue;
-
-        IOInit(io, OWNER_MOTOR, RESOURCE_INDEX(reordered));
+        IOInit(io, OWNER_MOTOR, preflight[i].resourceIndex);
         IOConfigGPIO(io, IOCFG_OUT_PP);
         IOLo(io); // Idle initial state (0V)
 
@@ -416,10 +449,6 @@ bool motorPwmDevInit(motorDevice_t *device, const motorDevConfig_t *motorDevConf
         aries_motors[slot].pulse_cycles = 1000UL * CYCLES_PER_US; // Default 1000 us idle
         aries_motors[slot].enabled = true;
         aries_motor_count++;
-    }
-
-    if (aries_motor_count == 0) {
-        return false;
     }
 
     // Initialize Timer 1 registers

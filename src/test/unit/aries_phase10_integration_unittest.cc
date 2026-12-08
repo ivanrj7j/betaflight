@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <cstring>
 #include <deque>
+#include <string>
 #include <vector>
 
 #include "gtest/gtest.h"
@@ -72,6 +73,7 @@ namespace {
 constexpr uint32_t kPartStart = 0x080000U;
 constexpr uint32_t kPartEnd   = 0x090000U; // 64 KiB test slice in upper 2 MiB space
 constexpr uint32_t kFlashSize = 0x200000U;
+extern uint32_t simTimeUs;
 
 struct HostNorModel {
     std::vector<uint8_t> mem;
@@ -82,6 +84,7 @@ struct HostNorModel {
     bool refuseWel = false;
     unsigned busyPollsLeft = 0U;
     unsigned xferCount = 0U;
+    uint32_t transferTimeUs = 0;
     int cutAfterXfer = -1;
     std::vector<std::vector<uint8_t>> history;
 
@@ -94,6 +97,7 @@ struct HostNorModel {
         refuseWel = false;
         busyPollsLeft = 0U;
         xferCount = 0U;
+        transferTimeUs = 0U;
         cutAfterXfer = -1;
         history.clear();
     }
@@ -108,6 +112,7 @@ struct HostNorModel {
             return false;
         }
         self->xferCount++;
+        simTimeUs += self->transferTimeUs;
         self->history.emplace_back(tx, tx + len);
         if (rx != nullptr) {
             std::fill(rx, rx + len, 0xFFU);
@@ -299,6 +304,7 @@ protected:
         std::memset(&telemetryConfig_System, 0, sizeof(telemetryConfig_System));
 
         armingFlags = 0U;
+        ariesLoggerSetArmed(false);
         flightModeFlags = 0U;
         stateFlags = 0U;
         simTimeUs = 100000U;
@@ -333,8 +339,7 @@ protected:
         nor.resetFlash();
     }
 
-    void resetAndProbe(uint32_t partStart = kPartStart, uint32_t partEnd = kPartEnd,
-                       uint32_t timeoutUs = 500000U, uint16_t txPerService = 16U)
+    void queueProbe(uint32_t partStart, uint32_t partEnd, uint32_t timeoutUs, uint16_t txPerService)
     {
         const ariesLoggerConfig_t cfg = {
             .partitionStart = partStart,
@@ -346,7 +351,13 @@ protected:
         ASSERT_EQ(ariesLoggerReset(&cfg, HostNorModel::transfer, &nor), ARIES_LOG_OK);
         const ariesFlashRequest_t req = { ARIES_FLASH_OP_PROBE, 0U, 0U, nullptr, nullptr };
         ASSERT_EQ(ariesLoggerQueueFlash(&req), ARIES_LOG_OK);
-        for (int i = 0; i < 100; i++) {
+    }
+
+    void resetAndProbe(uint32_t partStart = kPartStart, uint32_t partEnd = kPartEnd,
+                       uint32_t timeoutUs = 500000U, uint16_t txPerService = 16U)
+    {
+        ASSERT_NO_FATAL_FAILURE(queueProbe(partStart, partEnd, timeoutUs, txPerService));
+        for (int i = 0; i < 300; i++) {
             simTimeUs += 1000U;
             const ariesLogResult_e res = ariesLoggerService(simTimeUs);
             if (res == ARIES_LOG_OK) {
@@ -421,6 +432,203 @@ protected:
         flushLogger();
     }
 };
+
+TEST_F(Phase10IntegrationTest, AuditDrv8_PopulatedProbeYieldsWithinAFlightLoopPeriod)
+{
+    ASSERT_NO_FATAL_FAILURE(resetAndProbe());
+    ASSERT_NO_FATAL_FAILURE(recordFixedLog(720, 5));
+    ASSERT_EQ(ariesLoggerLogCount(), 1U);
+    ASSERT_NO_FATAL_FAILURE(queueProbe(kPartStart, kPartEnd, 500000, 16));
+    nor.transferTimeUs = 240;
+    simTimeUs = UINT32_MAX - 300;
+    const auto start = simTimeUs;
+
+    ariesLoggerTaskStep(simTimeUs);
+
+    EXPECT_LE(simTimeUs - start, 1000U);
+    EXPECT_TRUE(ariesLoggerIsBusy());
+    ASSERT_NO_FATAL_FAILURE(flushLogger());
+    EXPECT_TRUE(ariesLoggerIsStorageReady());
+    EXPECT_EQ(ariesLoggerLogCount(), 1U);
+}
+
+TEST_F(Phase10IntegrationTest, AuditTel1_ArmingDuringProbeRetriesOnceAndRecords)
+{
+    ASSERT_NO_FATAL_FAILURE(queueProbe(kPartStart, kPartEnd, 500000, 1));
+    ENABLE_ARMING_FLAG(ARMED);
+    ariesLoggerSetArmed(true);
+    EXPECT_NE(ariesLoggerStartLog(), ARIES_LOG_OK);
+    ASSERT_FALSE(ariesLoggerIsStorageReady());
+
+    for (unsigned i = 0; i < 300; ++i) {
+        simTimeUs += 10000;
+        ariesLoggerTaskStep(simTimeUs);
+    }
+
+    ASSERT_TRUE(ariesLoggerIsStorageReady());
+    EXPECT_TRUE(ariesLoggerIsRecording());
+    ariesLoggerStopLog();
+    DISABLE_ARMING_FLAG(ARMED);
+    ariesLoggerSetArmed(false);
+    flushLogger();
+    ariesLogInfo_t log{};
+    EXPECT_EQ(ariesLoggerLogCount(), 1U);
+    EXPECT_EQ(ariesLoggerLogAt(0, &log), ARIES_LOG_OK);
+    EXPECT_GT(log.length, 0U);
+}
+
+TEST_F(Phase10IntegrationTest, AuditTel1_ProbeCompletionAfterDisarmCreatesNoSession)
+{
+    ASSERT_NO_FATAL_FAILURE(queueProbe(kPartStart, kPartEnd, 500000, 1));
+    ENABLE_ARMING_FLAG(ARMED);
+    ariesLoggerSetArmed(true);
+    EXPECT_NE(ariesLoggerStartLog(), ARIES_LOG_OK);
+    ariesLoggerTaskStep(simTimeUs);
+    ASSERT_FALSE(ariesLoggerIsStorageReady());
+    ariesLoggerStopLog();
+    DISABLE_ARMING_FLAG(ARMED);
+    ariesLoggerSetArmed(false);
+
+    for (unsigned i = 0; i < 300; ++i) {
+        simTimeUs += 10000;
+        ariesLoggerTaskStep(simTimeUs);
+    }
+
+    EXPECT_TRUE(ariesLoggerIsStorageReady());
+    EXPECT_FALSE(ariesLoggerIsRecording());
+    EXPECT_EQ(ariesLoggerLogCount(), 0U);
+    EXPECT_TRUE(std::none_of(nor.history.begin(), nor.history.end(),
+        [](const auto &command) { return command[0] == 0x02 || command[0] == 0x20; }));
+}
+
+TEST_F(Phase10IntegrationTest, AuditTel1_RearmWhilePreviousCommitIsPendingRecordsAnIndependentLog)
+{
+    ASSERT_NO_FATAL_FAILURE(resetAndProbe(kPartStart, kPartEnd, 500000, 1));
+    const std::array<uint8_t, 4> firstData{0x11, 0x22, 0x33, 0x44};
+    ASSERT_EQ(ariesLoggerStartLog(), ARIES_LOG_OK);
+    ASSERT_EQ(ariesLoggerAppend(firstData.data(), firstData.size()), ARIES_LOG_OK);
+    ASSERT_EQ(ariesLoggerStopLog(), ARIES_LOG_OK);
+    ASSERT_TRUE(ariesLoggerIsBusy());
+
+    ENABLE_ARMING_FLAG(ARMED);
+    ariesLoggerSetArmed(true);
+    EXPECT_NE(ariesLoggerStartLog(), ARIES_LOG_OK);
+    for (unsigned i = 0; i < 40; ++i) {
+        simTimeUs += 10000;
+        ariesLoggerTaskStep(simTimeUs);
+    }
+
+    EXPECT_TRUE(ariesLoggerIsRecording());
+    ariesLoggerStopLog();
+    DISABLE_ARMING_FLAG(ARMED);
+    ariesLoggerSetArmed(false);
+    flushLogger();
+    ariesLogInfo_t first{}, second{};
+    ASSERT_EQ(ariesLoggerLogAt(0, &first), ARIES_LOG_OK);
+    EXPECT_EQ(first.length, firstData.size());
+    EXPECT_EQ(ariesLoggerLogAt(1, &second), ARIES_LOG_OK);
+    EXPECT_GT(second.id, first.id);
+    EXPECT_GT(second.length, 0U);
+    EXPECT_EQ(ariesLoggerLogCount(), 2U);
+}
+
+TEST_F(Phase10IntegrationTest, AuditTel1_FailedMediaProbeHasStatusDistinctFromAnEmptyCatalog)
+{
+    nor.manufacturer = 0;
+    ASSERT_NO_FATAL_FAILURE(queueProbe(kPartStart, kPartEnd, 500000, 16));
+    flushLogger();
+    ASSERT_FALSE(ariesLoggerIsStorageReady());
+    openMavlinkPort();
+    mavlink_message_t request{};
+    mavlink_msg_log_request_list_pack(kGcsSys, kGcsComp, &request, 1, MAV_COMP_ID_AUTOPILOT1, 0, UINT16_MAX);
+    pushMavMsg(request);
+
+    const auto outputs = pumpMavlinkTicks(20);
+
+    const auto hasStorageWarning = [](const mavlink_message_t &message) {
+        if (message.msgid != MAVLINK_MSG_ID_STATUSTEXT) {
+            return false;
+        }
+        mavlink_statustext_t status{};
+        mavlink_msg_statustext_decode(&message, &status);
+        const std::string text(status.text, strnlen(status.text, sizeof(status.text)));
+        return status.severity <= MAV_SEVERITY_WARNING &&
+            (text.find("storage") != std::string::npos || text.find("Log") != std::string::npos);
+    };
+    EXPECT_EQ(std::count_if(outputs.begin(), outputs.end(), hasStorageWarning), 1);
+
+    nor.manufacturer = 0x1f;
+    ASSERT_NO_FATAL_FAILURE(resetAndProbe());
+    pushMavMsg(request);
+    const auto healthy = pumpMavlinkTicks(20);
+    EXPECT_EQ(std::count_if(healthy.begin(), healthy.end(), hasStorageWarning), 0);
+    const auto entry = std::find_if(healthy.begin(), healthy.end(), [](const auto &message) {
+        return message.msgid == MAVLINK_MSG_ID_LOG_ENTRY;
+    });
+    ASSERT_NE(entry, healthy.end());
+    mavlink_log_entry_t decoded{};
+    mavlink_msg_log_entry_decode(&*entry, &decoded);
+    EXPECT_EQ(decoded.num_logs, 0U);
+}
+
+TEST_F(Phase10IntegrationTest, AuditTel8_LargeSequentialDownloadIsLinearAndSeeksStayExact)
+{
+    ASSERT_NO_FATAL_FAILURE(resetAndProbe());
+    ASSERT_NO_FATAL_FAILURE(recordFixedLog(68, 4));
+    std::vector<uint8_t> payload(9000);
+    for (size_t offset = 0; offset < payload.size(); ++offset) {
+        payload[offset] = static_cast<uint8_t>((offset ^ (offset >> 5)) & 0xffU);
+    }
+    ASSERT_EQ(ariesLoggerStartLog(), ARIES_LOG_OK);
+    for (size_t offset = 0; offset < payload.size(); offset += 720) {
+        const auto length = std::min<size_t>(720, payload.size() - offset);
+        ASSERT_EQ(ariesLoggerAppend(payload.data() + offset, length), ARIES_LOG_OK);
+        flushLogger();
+    }
+    ASSERT_EQ(ariesLoggerStopLog(), ARIES_LOG_OK);
+    flushLogger();
+    ariesLogInfo_t log{};
+    ASSERT_EQ(ariesLoggerLogAt(1, &log), ARIES_LOG_OK);
+    ASSERT_EQ(log.length, payload.size());
+    openMavlinkPort();
+
+    auto download = [&](uint32_t start, uint32_t count, unsigned ticks, bool eofExpected) {
+        mavlink_message_t request{};
+        mavlink_msg_log_request_data_pack(kGcsSys, kGcsComp, &request, 1, MAV_COMP_ID_AUTOPILOT1,
+            log.id, start, count);
+        pushMavMsg(request);
+        const auto frames = pumpMavlinkTicks(ticks, 10, 96, 256);
+        std::vector<uint8_t> result;
+        unsigned eofCount = 0;
+        for (const auto &frame : frames) {
+            if (frame.msgid == MAVLINK_MSG_ID_LOG_DATA) {
+                mavlink_log_data_t data{};
+                mavlink_msg_log_data_decode(&frame, &data);
+                ASSERT_EQ(data.id, log.id);
+                ASSERT_EQ(data.ofs, start + result.size());
+                ASSERT_LE(data.count, sizeof(data.data));
+                ASSERT_LE(result.size() + data.count, count);
+                if (data.count == 0) {
+                    ++eofCount;
+                }
+                result.insert(result.end(), data.data, data.data + data.count);
+            }
+        }
+        EXPECT_EQ(eofCount, eofExpected ? 1U : 0U);
+        ASSERT_EQ(result.size(), count);
+        EXPECT_TRUE(std::equal(result.begin(), result.end(), payload.begin() + start));
+    };
+
+    const auto initialTransfers = nor.xferCount;
+    ASSERT_NO_FATAL_FAILURE(download(0, payload.size(), 1800, true));
+    EXPECT_LE(nor.xferCount - initialTransfers, 4U * (payload.size() / 90));
+    const auto beforeShortDownload = nor.xferCount;
+    ASSERT_NO_FATAL_FAILURE(download(0, 900, 150, false));
+    EXPECT_LE(nor.xferCount - beforeShortDownload, 4U * (900U / 90U));
+    ASSERT_NO_FATAL_FAILURE(download(712, 191, 80, false));
+    ASSERT_NO_FATAL_FAILURE(download(13, 91, 80, false));
+    ASSERT_NO_FATAL_FAILURE(download(7349, 195, 100, false));
+}
 
 // ============================================================================
 // 1. Physical SPI3 MMIO Driver & SPI0 Bus Error Isolation

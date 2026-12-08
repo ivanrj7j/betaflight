@@ -40,6 +40,26 @@ typedef struct {
     volatile bool armed;
 } thinProbe_t;
 
+#if defined(ARIES_I2C_DIAG_PROBE) && (ARIES_I2C_DIAG_PROBE > 0) && defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0)
+typedef struct {
+    uint32_t okTxns;
+    uint32_t stepRdy;
+    uint32_t stepHung;
+    uint32_t txnRdy;
+    uint32_t txnHung;
+    uint32_t nack;
+    uint32_t rxFfe;
+    uint32_t maxPollGapUs;
+    uint32_t maxPhaseDtUs;
+    uint32_t maxTxnDtUs;
+    uint8_t lastPhase;
+    uint8_t lastSr0;
+    uint8_t lastSr1;
+} ariesI2c2Diag_t;
+
+extern ariesI2c2Diag_t gAriesI2c2Diag;
+#endif
+
 #if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST) || (defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && defined(ARIES_THIN_PROBE_HOST_TEST))
 
 void ariesProbeInit(void);

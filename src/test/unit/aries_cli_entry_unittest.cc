@@ -145,7 +145,8 @@ extern "C" {
     mspConfig_t mspConfig_System;
     const uint32_t baudRates[BAUD_COUNT] = { 0 };
 
-    static mspResult_e dummyCommandHandler(mspDescriptor_t, mspPacket_t *, mspPacket_t *, mspPostProcessFnPtr *) {
+    static mspResult_e dummyCommandHandler(mspDescriptor_t, mspPacket_t *request, mspPacket_t *reply, mspPostProcessFnPtr *) {
+        reply->cmd = request->cmd;
         return MSP_RESULT_ACK;
     }
     static void dummyReplyHandler(mspPacket_t *) {}
@@ -158,6 +159,32 @@ namespace {
 
 // Minimal valid MSP v1 command frame: '$', 'M', '<', size=0, cmd=1, crc=1
 static const uint8_t VALID_V1_FRAME[] = { '$', 'M', '<', 0x00, 0x01, 0x01 };
+
+static std::vector<uint8_t> makeMspFrame(mspVersion_e version, uint8_t payloadSize)
+{
+    std::vector<uint8_t> frame{'$', version == MSP_V2_NATIVE ? uint8_t{'X'} : uint8_t{'M'}, '<'};
+    if (version != MSP_V2_NATIVE) {
+        const unsigned overhead = version == MSP_V2_OVER_V1 ? 6U : 0U;
+        frame.push_back(static_cast<uint8_t>(payloadSize + overhead));
+        frame.push_back(version == MSP_V2_OVER_V1 ? MSP_V2_FRAME_ID : MSP_API_VERSION);
+    }
+    const size_t v2Offset = frame.size();
+    if (version != MSP_V1) {
+        frame.insert(frame.end(), {0, MSP_API_VERSION, 0, payloadSize, 0});
+    }
+    frame.insert(frame.end(), payloadSize, '$');
+    if (version != MSP_V1) {
+        frame.push_back(crc8_dvb_s2_update(0, frame.data() + v2Offset, frame.size() - v2Offset));
+    }
+    if (version != MSP_V2_NATIVE) {
+        uint8_t checksum = 0;
+        for (size_t i = 3; i < frame.size(); ++i) {
+            checksum ^= frame[i];
+        }
+        frame.push_back(checksum);
+    }
+    return frame;
+}
 
 class AriesCliEntryTest : public ::testing::Test {
 protected:
@@ -208,6 +235,51 @@ protected:
         fakeMillis += ms;
     }
 };
+
+TEST_F(AriesCliEntryTest, AuditTel6_AbandonedFramesExpireAcrossClockWrap)
+{
+    for (const auto version : {MSP_V1, MSP_V2_OVER_V1, MSP_V2_NATIVE}) {
+        SCOPED_TRACE(static_cast<int>(version));
+        SetUp();
+        fakeMillis = UINT32_MAX - 100;
+        const auto abandoned = makeMspFrame(version, 32);
+        feed(abandoned.data(), abandoned.size() / 2);
+        process();
+        ASSERT_TRUE(capturedTxBytes.empty());
+
+        advanceMs(1000);
+        auto handshake = makeMspFrame(version, 0);
+        feed(handshake.data(), handshake.size());
+        process();
+
+        handshake[2] = '>';
+        EXPECT_EQ(capturedTxBytes, handshake);
+        EXPECT_EQ(cliEnterCount, 0U);
+        EXPECT_EQ(rebootCount, 0U);
+    }
+}
+
+TEST_F(AriesCliEntryTest, AuditTel6_HealthySplitFramesRetainDollarPayloadAndChecksum)
+{
+    for (const auto version : {MSP_V1, MSP_V2_OVER_V1, MSP_V2_NATIVE}) {
+        SCOPED_TRACE(static_cast<int>(version));
+        SetUp();
+        const auto split = makeMspFrame(version, 8);
+        const auto offset = split.size() - 4;
+        feed(split.data(), offset);
+        process();
+        ASSERT_TRUE(capturedTxBytes.empty());
+
+        advanceMs(15);
+        feed(split.data() + offset, split.size() - offset);
+        process();
+
+        auto reply = makeMspFrame(version, 0);
+        reply[2] = '>';
+        EXPECT_EQ(capturedTxBytes, reply);
+        EXPECT_EQ(cliEnterCount, 0U);
+    }
+}
 
 // =============================================================================
 // TEST 1: Immediate CLI Activation via Carriage Return ('\r' / Enter Key)

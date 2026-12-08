@@ -34,13 +34,19 @@ typedef enum {
     ARIES_ADC_STATE_WAIT_DATA_READ,
 } ariesAdcState_e;
 
+#define ARIES_ADC_STALE_TIMEOUT_US 250000U
+
 static uint16_t adcValues[ADC_EXTERNAL_COUNT];
 static bool adcChannelEnabled[ADC_EXTERNAL_COUNT];
+static bool adcChannelValid[ADC_EXTERNAL_COUNT];
+static timeUs_t adcLastValidUs[ADC_EXTERNAL_COUNT];
 static ariesAdcState_e adcState = ARIES_ADC_STATE_IDLE;
 static uint8_t adcCurChannel = 0;
 static timeUs_t adcConvStartUs = 0;
 static timeUs_t adcBackoffUntilUs = 0;
+static bool adcBackoffActive = false;
 static timeUs_t adcLastPollUs = 0;
+static bool adcLastPollValid = false;
 static uint8_t adcRxBuf[2];
 static bool adcInitialized = false;
 
@@ -107,6 +113,8 @@ void adcInit(const adcConfig_t *config)
 {
     memset(adcValues, 0, sizeof(adcValues));
     memset(adcChannelEnabled, 0, sizeof(adcChannelEnabled));
+    memset(adcChannelValid, 0, sizeof(adcChannelValid));
+    memset(adcLastValidUs, 0, sizeof(adcLastValidUs));
 
     if (config) {
         adcChannelEnabled[ADC_BATTERY]   = config->vbat.enabled;
@@ -126,7 +134,9 @@ void adcInit(const adcConfig_t *config)
     adcState = ARIES_ADC_STATE_IDLE;
     adcConvStartUs = 0;
     adcBackoffUntilUs = 0;
+    adcBackoffActive = false;
     adcLastPollUs = 0;
+    adcLastPollValid = false;
     adcInitialized = true;
 }
 
@@ -136,6 +146,24 @@ uint16_t adcGetValue(adcSource_e source)
         return 0U;
     }
     return adcValues[source];
+}
+
+bool adcIsChannelValid(adcSource_e source)
+{
+    if (source < 0 || (int)source >= ADC_EXTERNAL_COUNT) {
+        return false;
+    }
+    return adcChannelValid[source];
+}
+
+static void ariesAdcRefreshStaleness(timeUs_t currentTimeUs)
+{
+    for (uint8_t ch = 0U; ch < ADC_EXTERNAL_COUNT; ch++) {
+        if (adcChannelValid[ch] &&
+            cmpTimeUs(currentTimeUs, adcLastValidUs[ch]) >= (int32_t)ARIES_ADC_STALE_TIMEOUT_US) {
+            adcChannelValid[ch] = false;
+        }
+    }
 }
 
 #if !defined(USE_ADC_INTERNAL) && !defined(UNIT_TEST)
@@ -152,18 +180,11 @@ void ariesAdcUpdate(timeUs_t currentTimeUs)
         return;
     }
 
-    if (adcLastPollUs != 0U && cmpTimeUs(currentTimeUs, adcLastPollUs) < 1500) {
-        return;
-    }
-    adcLastPollUs = currentTimeUs;
-
-    if (adcBackoffUntilUs != 0U && cmpTimeUs(currentTimeUs, adcBackoffUntilUs) < 0) {
-        return;
-    }
-    adcBackoffUntilUs = 0U;
+    ariesAdcRefreshStaleness(currentTimeUs);
 
     bool i2cErr = false;
 
+    // Service active I2C2 transfers on every taskMain() tick before admission throttling
     if (adcState == ARIES_ADC_STATE_WAIT_CFG_WRITE) {
         if (i2cBusy(I2CDEV_2, &i2cErr)) {
             return;
@@ -171,10 +192,37 @@ void ariesAdcUpdate(timeUs_t currentTimeUs)
         if (i2cErr) {
             adcState = ARIES_ADC_STATE_IDLE;
             adcBackoffUntilUs = currentTimeUs + ADS1015_ERROR_BACKOFF_US;
+            adcBackoffActive = true;
             return;
         }
         adcState = ARIES_ADC_STATE_WAIT_CONV;
+    } else if (adcState == ARIES_ADC_STATE_WAIT_DATA_READ) {
+        if (i2cBusy(I2CDEV_2, &i2cErr)) {
+            return;
+        }
+        if (i2cErr) {
+            adcState = ARIES_ADC_STATE_IDLE;
+            adcBackoffUntilUs = currentTimeUs + ADS1015_ERROR_BACKOFF_US;
+            adcBackoffActive = true;
+            return;
+        }
+        adcValues[adcCurChannel] = ads1015RawToBetaflight12Bit(adcRxBuf);
+        adcLastValidUs[adcCurChannel] = currentTimeUs;
+        adcChannelValid[adcCurChannel] = true;
+        ariesAdcSelectNextChannel();
+        adcState = ARIES_ADC_STATE_IDLE;
     }
+
+    if (adcLastPollValid && cmpTimeUs(currentTimeUs, adcLastPollUs) < 1500) {
+        return;
+    }
+    adcLastPollUs = currentTimeUs;
+    adcLastPollValid = true;
+
+    if (adcBackoffActive && cmpTimeUs(currentTimeUs, adcBackoffUntilUs) < 0) {
+        return;
+    }
+    adcBackoffActive = false;
 
     if (adcState == ARIES_ADC_STATE_WAIT_CONV) {
         if (cmpTimeUs(currentTimeUs, adcConvStartUs) < (int32_t)ADS1015_CONV_WAIT_US) {
@@ -184,20 +232,6 @@ void ariesAdcUpdate(timeUs_t currentTimeUs)
             adcState = ARIES_ADC_STATE_WAIT_DATA_READ;
         }
         return;
-    }
-
-    if (adcState == ARIES_ADC_STATE_WAIT_DATA_READ) {
-        if (i2cBusy(I2CDEV_2, &i2cErr)) {
-            return;
-        }
-        if (i2cErr) {
-            adcState = ARIES_ADC_STATE_IDLE;
-            adcBackoffUntilUs = currentTimeUs + ADS1015_ERROR_BACKOFF_US;
-            return;
-        }
-        adcValues[adcCurChannel] = ads1015RawToBetaflight12Bit(adcRxBuf);
-        ariesAdcSelectNextChannel();
-        adcState = ARIES_ADC_STATE_IDLE;
     }
 
     if (adcState == ARIES_ADC_STATE_IDLE) {

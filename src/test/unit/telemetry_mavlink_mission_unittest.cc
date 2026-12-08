@@ -305,6 +305,68 @@ TEST_F(MavlinkMissionTest, UploadRejectedWhileAutopilotActive)
     EXPECT_EQ(countOfType(MAVLINK_MSG_ID_MISSION_REQUEST_INT), 0);
 }
 
+TEST_F(MavlinkMissionTest, AuditTel4_TerminalRtlCannotSilentlyCommitAPartialPlan)
+{
+    auto *plan = flightPlanConfigMutable();
+    plan->waypointCount = 1;
+    plan->waypoints[0].latitude = 900;
+    const auto saved = *plan;
+
+    sendCount(2);
+    sendItem(0, MAV_CMD_NAV_WAYPOINT, 2, 0.0f, 100, 200, 12.0f);
+    ASSERT_NO_FATAL_FAILURE(expectRequestedItem(1));
+    sendItem(1, MAV_CMD_NAV_RETURN_TO_LAUNCH, 2);
+
+    expectMissionAck(MAV_MISSION_UNSUPPORTED);
+    EXPECT_EQ(s_saveCalls, 0);
+    EXPECT_EQ(memcmp(plan, &saved, sizeof(saved)), 0);
+}
+
+TEST_F(MavlinkMissionTest, AuditTel4_RtlOnlyCannotClearTheSavedPlan)
+{
+    auto *plan = flightPlanConfigMutable();
+    plan->waypointCount = 1;
+    plan->waypoints[0].latitude = 900;
+
+    sendCount(1);
+    sendItem(0, MAV_CMD_NAV_RETURN_TO_LAUNCH, 1);
+
+    expectMissionAck(MAV_MISSION_UNSUPPORTED);
+    EXPECT_EQ(s_saveCalls, 0);
+    EXPECT_EQ(plan->waypointCount, 1);
+    EXPECT_EQ(plan->waypoints[0].latitude, 900);
+}
+
+TEST_F(MavlinkMissionTest, AuditTel5_FinalItemAfterModeEntryPreservesTheActivePlan)
+{
+    auto *plan = flightPlanConfigMutable();
+    plan->waypointCount = 1;
+    plan->waypoints[0].latitude = 900;
+    const auto saved = *plan;
+    sendCount(2);
+    sendItem(0, MAV_CMD_NAV_WAYPOINT, 2, 0.0f, 100, 200, 12.0f);
+    ASSERT_NO_FATAL_FAILURE(expectRequestedItem(1));
+    ASSERT_EQ(s_saveCalls, 0);
+
+    flightModeFlags = AUTOPILOT_MODE;
+    s_navActive = true;
+    sendItem(1, MAV_CMD_NAV_WAYPOINT, 2, 0.0f, 300, 400, 20.0f);
+
+    expectMissionAck(MAV_MISSION_DENIED);
+    EXPECT_EQ(s_saveCalls, 0);
+    EXPECT_EQ(memcmp(plan, &saved, sizeof(saved)), 0);
+    EXPECT_EQ(s_setCurrentArg, -1);
+
+    flightModeFlags = 0;
+    s_navActive = false;
+    sendCount(1);
+    sendItem(0, MAV_CMD_NAV_WAYPOINT, 1, 0.0f, 700, 800, 15.0f);
+    expectMissionAck(MAV_MISSION_ACCEPTED);
+    EXPECT_EQ(s_saveCalls, 1);
+    ASSERT_EQ(plan->waypointCount, 1);
+    EXPECT_EQ(plan->waypoints[0].latitude, 700);
+}
+
 static waypoint_t makeWaypoint(int32_t lat, int32_t lon, int32_t altCm, uint8_t type,
                                uint8_t pattern = WAYPOINT_PATTERN_NONE, uint16_t durationDs = 0)
 {

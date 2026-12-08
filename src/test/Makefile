@@ -147,6 +147,8 @@ aries_uart_rx_unittest_SRC := \
 aries_uart_rx_unittest_DEFINES := \
 		$(ARIES_UNIT_DEFINES)
 
+aries_uart_rx_unittest_C_FLAGS := -include $(TEST_DIR)/aries_host_mmio_observer.h
+
 aries_uart_rx_unittest_INCLUDE_DIRS := \
 		$(ARIES_UNIT_INCLUDE_DIRS)
 
@@ -274,7 +276,7 @@ aries_spi_hw_unittest_SRC := \
 aries_spi_hw_unittest_DEFINES := \
 		$(ARIES_UNIT_DEFINES)
 
-aries_spi_hw_unittest_C_FLAGS := -ffunction-sections -fdata-sections
+aries_spi_hw_unittest_C_FLAGS := -ffunction-sections -fdata-sections -include $(TEST_DIR)/aries_host_mmio_observer.h
 aries_spi_hw_unittest_LDFLAGS := -Wl,--gc-sections
 
 aries_spi_hw_unittest_INCLUDE_DIRS := \
@@ -674,6 +676,8 @@ aries_silicon_runtime_edge_unittest_INCLUDE_DIRS := \
 
 aries_thin_probe_unittest_SRC := \
 		$(ARIES_UNIT_COMMON_SRC) \
+		$(USER_DIR)/common/printf.c \
+		$(USER_DIR)/common/typeconversion.c \
 		$(ARIES_DIR)/io_aries.c \
 		$(ARIES_DIR)/system.c \
 		$(ARIES_DIR)/stub_drivers.c \
@@ -687,7 +691,8 @@ aries_thin_probe_unittest_SRC := \
 aries_thin_probe_unittest_DEFINES := \
 		$(ARIES_UNIT_DEFINES) \
 		ARIES_PROBE_DEBUG=1 \
-		ARIES_THIN_PROBE_HOST_TEST=1
+		ARIES_THIN_PROBE_HOST_TEST=1 \
+		ARIES_I2C_DIAG_PROBE=1
 
 aries_thin_probe_unittest_INCLUDE_DIRS := \
 		$(ARIES_UNIT_INCLUDE_DIRS)
@@ -2074,6 +2079,9 @@ include $(MAKE_SCRIPT_DIR)/build_verbosity.mk
 
 ## test        : Build and run the non target specific Unit Tests (default goal)
 test: check-pg-ids $(TESTS:%=test_%)
+
+$(OBJECT_DIR)/aries_uart_rx_unittest/aries/serial_uart_aries.c.o \
+$(OBJECT_DIR)/aries_spi_hw_unittest/aries/bus_spi_aries.c.o: $(TEST_DIR)/aries_host_mmio_observer.h
 
 ## test-all : Build and run all Unit Tests
 test-all: $(TESTS_ALL:%=test_%)

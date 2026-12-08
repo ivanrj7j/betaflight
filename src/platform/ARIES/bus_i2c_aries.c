@@ -74,6 +74,8 @@ typedef enum {
     ARIES_I2C_RD_WAIT_STPS,
 } ariesI2cPhase_e;
 
+#define ARIES_I2C_OUTCOME_HISTORY 16U
+
 typedef struct {
     ariesI2cPhase_e phase;
     timeUs_t phaseStartUs;
@@ -81,9 +83,32 @@ typedef struct {
     uint8_t chunkLen;
     uint8_t txScratch[THEJAS32_I2C_FIFO_SIZE];
     bool initialized;
+    uint32_t nextSeq;
+    uint32_t activeSeq;
+    uint32_t lastSubmittedSeq;
+    uint32_t outcomeSeq[ARIES_I2C_OUTCOME_HISTORY];
+    bool outcomeErr[ARIES_I2C_OUTCOME_HISTORY];
 } ariesI2cCtx_t;
 
 static ariesI2cCtx_t ariesI2cCtx[I2CDEV_COUNT];
+
+#if defined(ARIES_I2C_DIAG_PROBE) && (ARIES_I2C_DIAG_PROBE > 0) && defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
+static timeUs_t ariesI2c2LastPollUs = 0U;
+
+static bool ariesI2cDiagPhaseReady(ariesI2cPhase_e phase, uint8_t sr0)
+{
+    switch (phase) {
+    case ARIES_I2C_WR_WAIT_READY:    return (sr0 & THEJAS32_I2C_SR0_TxFFE) != 0U;
+    case ARIES_I2C_WR_WAIT_STAS:     return (sr0 & THEJAS32_I2C_SR0_STAS) != 0U;
+    case ARIES_I2C_WR_WAIT_TXC:      return (sr0 & THEJAS32_I2C_SR0_TxC) != 0U;
+    case ARIES_I2C_WR_WAIT_STPS:     return (sr0 & THEJAS32_I2C_SR0_STPS) != 0U;
+    case ARIES_I2C_RD_WAIT_ADDR_TXC: return (sr0 & THEJAS32_I2C_SR0_TxC) != 0U;
+    case ARIES_I2C_RD_WAIT_RXC:      return (sr0 & THEJAS32_I2C_SR0_RxC) != 0U;
+    case ARIES_I2C_RD_WAIT_STPS:     return (sr0 & THEJAS32_I2C_SR0_STPS) != 0U;
+    default:                         return false;
+    }
+}
+#endif
 
 static inline bool ariesI2cIsValidDevice(i2cDevice_e device)
 {
@@ -105,22 +130,49 @@ static inline void ariesI2cRecordError(uint8_t ch)
     }
 }
 
+static void ariesI2cFinish(uint8_t ch, i2cState_t *state, ariesI2cCtx_t *ctx, bool error)
+{
+    if (ctx->activeSeq != 0U) {
+        const uint32_t slot = ctx->activeSeq % ARIES_I2C_OUTCOME_HISTORY;
+        ctx->outcomeSeq[slot] = ctx->activeSeq;
+        ctx->outcomeErr[slot] = error;
+        ctx->activeSeq = 0U;
+    }
+    state->error = error;
+    state->busy = false;
+    ctx->phase = ARIES_I2C_IDLE;
+    if (error) {
+        ariesI2cRecordError(ch);
+    }
+#if defined(ARIES_I2C_DIAG_PROBE) && (ARIES_I2C_DIAG_PROBE > 0) && defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
+    if (ch == 2U) {
+        const int32_t txnDt = cmpTimeUs(micros(), state->transactionStartUs);
+        if (txnDt > 0 && (uint32_t)txnDt > gAriesI2c2Diag.maxTxnDtUs) {
+            gAriesI2c2Diag.maxTxnDtUs = (uint32_t)txnDt;
+        }
+        if (!error) {
+            gAriesI2c2Diag.okTxns++;
+        }
+        ariesI2c2LastPollUs = 0U;
+    }
+#endif
+}
+
 static void ariesI2cAbort(uint8_t ch, i2cState_t *state, ariesI2cCtx_t *ctx)
 {
     thejas32_i2c_t *hw = &THEJAS32_I2C(ch);
     thejas32_i2c_write_reg(ch, offsetof(thejas32_i2c_t, TXCLR), &hw->TXCLR, 0xFFU);
     thejas32_i2c_write_reg(ch, offsetof(thejas32_i2c_t, CR), &hw->CR, THEJAS32_I2C_CR_STOP);
-    state->error = true;
-    state->busy = false;
-    ctx->phase = ARIES_I2C_IDLE;
-    ariesI2cRecordError(ch);
+    ariesI2cFinish(ch, state, ctx, true);
 }
 
 static bool ariesI2cStartBurst(uint8_t ch, i2cState_t *state, ariesI2cCtx_t *ctx)
 {
     thejas32_i2c_t *hw = &THEJAS32_I2C(ch);
     const timeUs_t nowUs = micros();
-    thejas32_i2c_write_reg(ch, offsetof(thejas32_i2c_t, TXCLR), &hw->TXCLR, 0xFFU);
+    if ((hw->SR0 & THEJAS32_I2C_SR0_TxFFE) == 0U) {
+        thejas32_i2c_write_reg(ch, offsetof(thejas32_i2c_t, TXCLR), &hw->TXCLR, 0xFFU);
+    }
     ctx->phase = ARIES_I2C_WR_WAIT_READY;
     ctx->phaseStartUs = nowUs;
     if (state->reading) {
@@ -139,7 +191,7 @@ static bool ariesI2cStepWritePhase(uint8_t ch, i2cState_t *state, ariesI2cCtx_t 
 
     switch (ctx->phase) {
     case ARIES_I2C_WR_WAIT_READY:
-        if ((sr0 & (THEJAS32_I2C_SR0_TxFFE | THEJAS32_I2C_SR0_TxC)) == (THEJAS32_I2C_SR0_TxFFE | THEJAS32_I2C_SR0_TxC)) {
+        if (sr0 & THEJAS32_I2C_SR0_TxFFE) {
             thejas32_i2c_write_reg(ch, offsetof(thejas32_i2c_t, CR), &hw->CR, THEJAS32_I2C_CR_START);
             ctx->phase = ARIES_I2C_WR_WAIT_STAS;
             ctx->phaseStartUs = nowUs;
@@ -165,6 +217,14 @@ static bool ariesI2cStepWritePhase(uint8_t ch, i2cState_t *state, ariesI2cCtx_t 
     case ARIES_I2C_WR_WAIT_TXC:
         if (sr0 & THEJAS32_I2C_SR0_TxC) {
             if (hw->SR1 & THEJAS32_I2C_SR1_NACK) {
+#if defined(ARIES_I2C_DIAG_PROBE) && (ARIES_I2C_DIAG_PROBE > 0) && defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
+                if (ch == 2U) {
+                    gAriesI2c2Diag.nack++;
+                    gAriesI2c2Diag.lastPhase = (uint8_t)ctx->phase;
+                    gAriesI2c2Diag.lastSr0 = sr0;
+                    gAriesI2c2Diag.lastSr1 = hw->SR1;
+                }
+#endif
                 ariesI2cAbort(ch, state, ctx);
                 return false;
             }
@@ -178,9 +238,7 @@ static bool ariesI2cStepWritePhase(uint8_t ch, i2cState_t *state, ariesI2cCtx_t 
     case ARIES_I2C_WR_WAIT_STPS:
         if (sr0 & THEJAS32_I2C_SR0_STPS) {
             if (state->writing) {
-                state->busy = false;
-                state->error = false;
-                ctx->phase = ARIES_I2C_IDLE;
+                ariesI2cFinish(ch, state, ctx, false);
                 return false;
             }
             // BMP388, ADS1015, and VEGA IP core cleanly transition from STOP into read START
@@ -209,6 +267,14 @@ static bool ariesI2cStepReadPhase(uint8_t ch, i2cState_t *state, ariesI2cCtx_t *
     case ARIES_I2C_RD_WAIT_ADDR_TXC:
         if (sr0 & THEJAS32_I2C_SR0_TxC) {
             if (hw->SR1 & THEJAS32_I2C_SR1_NACK) {
+#if defined(ARIES_I2C_DIAG_PROBE) && (ARIES_I2C_DIAG_PROBE > 0) && defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
+                if (ch == 2U) {
+                    gAriesI2c2Diag.nack++;
+                    gAriesI2c2Diag.lastPhase = (uint8_t)ctx->phase;
+                    gAriesI2c2Diag.lastSr0 = sr0;
+                    gAriesI2c2Diag.lastSr1 = hw->SR1;
+                }
+#endif
                 ariesI2cAbort(ch, state, ctx);
                 return false;
             }
@@ -220,12 +286,28 @@ static bool ariesI2cStepReadPhase(uint8_t ch, i2cState_t *state, ariesI2cCtx_t *
 
     case ARIES_I2C_RD_WAIT_RXC:
         if (hw->SR1 & THEJAS32_I2C_SR1_NACK) {
+#if defined(ARIES_I2C_DIAG_PROBE) && (ARIES_I2C_DIAG_PROBE > 0) && defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
+            if (ch == 2U) {
+                gAriesI2c2Diag.nack++;
+                gAriesI2c2Diag.lastPhase = (uint8_t)ctx->phase;
+                gAriesI2c2Diag.lastSr0 = sr0;
+                gAriesI2c2Diag.lastSr1 = hw->SR1;
+            }
+#endif
             ariesI2cAbort(ch, state, ctx);
             return false;
         }
         if (sr0 & THEJAS32_I2C_SR0_RxC) {
             for (uint8_t i = 0; i < ctx->chunkLen; i++) {
                 if (hw->SR0 & THEJAS32_I2C_SR0_RxFFE) {
+#if defined(ARIES_I2C_DIAG_PROBE) && (ARIES_I2C_DIAG_PROBE > 0) && defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
+                    if (ch == 2U) {
+                        gAriesI2c2Diag.rxFfe++;
+                        gAriesI2c2Diag.lastPhase = (uint8_t)ctx->phase;
+                        gAriesI2c2Diag.lastSr0 = hw->SR0;
+                        gAriesI2c2Diag.lastSr1 = hw->SR1;
+                    }
+#endif
                     ariesI2cAbort(ch, state, ctx);
                     return false;
                 }
@@ -244,9 +326,7 @@ static bool ariesI2cStepReadPhase(uint8_t ch, i2cState_t *state, ariesI2cCtx_t *
             if (ctx->offset < state->bytes) {
                 return ariesI2cStartBurst(ch, state, ctx);
             }
-            state->busy = false;
-            state->error = false;
-            ctx->phase = ARIES_I2C_IDLE;
+            ariesI2cFinish(ch, state, ctx, false);
             return false;
         }
         break;
@@ -272,21 +352,70 @@ bool ariesI2cPoll(i2cDevice_e device)
     }
 
     const uint8_t ch = ariesI2cBusChannel(device);
+#if defined(ARIES_I2C_DIAG_PROBE) && (ARIES_I2C_DIAG_PROBE > 0) && defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
+    if (ch == 2U) {
+        const timeUs_t tEntry = micros();
+        if (ariesI2c2LastPollUs != 0U) {
+            const int32_t gapUs = cmpTimeUs(tEntry, ariesI2c2LastPollUs);
+            if (gapUs > 0 && (uint32_t)gapUs > gAriesI2c2Diag.maxPollGapUs) {
+                gAriesI2c2Diag.maxPollGapUs = (uint32_t)gapUs;
+            }
+        }
+        ariesI2c2LastPollUs = tEntry;
+    }
+#endif
     for (int stepGuard = 0; stepGuard < 16 && state->busy; stepGuard++) {
         const timeUs_t nowUs = micros();
-        const bool progressed = (ctx->phase <= ARIES_I2C_WR_WAIT_STPS)
-            ? ariesI2cStepWritePhase(ch, state, ctx, nowUs)
-            : ariesI2cStepReadPhase(ch, state, ctx, nowUs);
+        const int32_t stepDt = cmpTimeUs(nowUs, ctx->phaseStartUs);
+        const int32_t txnDt = cmpTimeUs(nowUs, state->transactionStartUs);
+#if defined(ARIES_I2C_DIAG_PROBE) && (ARIES_I2C_DIAG_PROBE > 0) && defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
+        if (ch == 2U) {
+            if (stepDt > 0 && (uint32_t)stepDt > gAriesI2c2Diag.maxPhaseDtUs) {
+                gAriesI2c2Diag.maxPhaseDtUs = (uint32_t)stepDt;
+            }
+            if (txnDt > 0 && (uint32_t)txnDt > gAriesI2c2Diag.maxTxnDtUs) {
+                gAriesI2c2Diag.maxTxnDtUs = (uint32_t)txnDt;
+            }
+        }
+#endif
+        const bool txnTimedOut = (txnDt >= (int32_t)I2C_TIMEOUT_US);
+        bool progressed = false;
+        if (!txnTimedOut) {
+            progressed = (ctx->phase <= ARIES_I2C_WR_WAIT_STPS)
+                ? ariesI2cStepWritePhase(ch, state, ctx, nowUs)
+                : ariesI2cStepReadPhase(ch, state, ctx, nowUs);
+            if (!state->busy) {
+                break;
+            }
+        }
 
-        if (!state->busy) {
+        const bool stepTimedOut = (!txnTimedOut && !progressed && stepDt >= (int32_t)THEJAS32_I2C_STEP_TIMEOUT_US);
+        if (txnTimedOut || stepTimedOut) {
+#if defined(ARIES_I2C_DIAG_PROBE) && (ARIES_I2C_DIAG_PROBE > 0) && defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
+            if (ch == 2U) {
+                thejas32_i2c_t *hw = &THEJAS32_I2C(ch);
+                const uint8_t sr0 = hw->SR0;
+                const uint8_t sr1 = hw->SR1;
+                gAriesI2c2Diag.lastPhase = (uint8_t)ctx->phase;
+                gAriesI2c2Diag.lastSr0 = sr0;
+                gAriesI2c2Diag.lastSr1 = sr1;
+                if (sr1 & THEJAS32_I2C_SR1_NACK) {
+                    gAriesI2c2Diag.nack++;
+                } else {
+                    const bool rdy = ariesI2cDiagPhaseReady(ctx->phase, sr0);
+                    if (txnTimedOut) {
+                        if (rdy) gAriesI2c2Diag.txnRdy++; else gAriesI2c2Diag.txnHung++;
+                    } else {
+                        if (rdy) gAriesI2c2Diag.stepRdy++; else gAriesI2c2Diag.stepHung++;
+                    }
+                }
+            }
+#endif
+            ariesI2cAbort(ch, state, ctx);
             break;
         }
 
         if (!progressed) {
-            if (cmpTimeUs(nowUs, ctx->phaseStartUs) >= (int32_t)THEJAS32_I2C_STEP_TIMEOUT_US ||
-                cmpTimeUs(nowUs, state->transactionStartUs) >= (int32_t)I2C_TIMEOUT_US) {
-                ariesI2cAbort(ch, state, ctx);
-            }
             break;
         }
     }
@@ -387,7 +516,22 @@ void i2cInit(i2cDevice_e device)
 
     memset(&dev->state, 0, sizeof(dev->state));
     memset(&ariesI2cCtx[device], 0, sizeof(ariesI2cCtx[device]));
+    ariesI2cCtx[device].nextSeq = 1U;
     ariesI2cCtx[device].initialized = true;
+}
+
+static uint32_t ariesI2cAllocateSeq(ariesI2cCtx_t *ctx)
+{
+    uint32_t seq = ctx->nextSeq++;
+    if (seq == 0U) {
+        seq = ctx->nextSeq++;
+    }
+    const uint32_t slot = seq % ARIES_I2C_OUTCOME_HISTORY;
+    ctx->outcomeSeq[slot] = 0U;
+    ctx->outcomeErr[slot] = false;
+    ctx->activeSeq = seq;
+    ctx->lastSubmittedSeq = seq;
+    return seq;
 }
 
 bool i2cWriteBuffer(i2cDevice_e device, uint8_t addr_, uint8_t reg_, uint8_t len_, uint8_t *data)
@@ -418,6 +562,7 @@ bool i2cWriteBuffer(i2cDevice_e device, uint8_t addr_, uint8_t reg_, uint8_t len
     state->write_p = ctx->txScratch;
     state->read_p = NULL;
     ctx->offset = 0U;
+    (void)ariesI2cAllocateSeq(ctx);
 
     const uint8_t ch = ariesI2cBusChannel(device);
     ariesI2cStartBurst(ch, state, ctx);
@@ -454,6 +599,7 @@ bool i2cReadBuffer(i2cDevice_e device, uint8_t addr_, uint8_t reg, uint8_t len, 
     state->read_p = buf;
     state->write_p = buf;
     ctx->offset = 0U;
+    (void)ariesI2cAllocateSeq(ctx);
 
     const uint8_t ch = ariesI2cBusChannel(device);
     ariesI2cStartBurst(ch, state, ctx);
@@ -481,6 +627,39 @@ bool i2cBusy(i2cDevice_e device, bool *error)
         *error = state->error;
     }
     return state->busy;
+}
+
+uint32_t ariesI2cGetLastSeq(i2cDevice_e device)
+{
+    if (!ariesI2cIsValidDevice(device)) {
+        return 0U;
+    }
+    return ariesI2cCtx[device].lastSubmittedSeq;
+}
+
+bool ariesI2cQuerySeq(i2cDevice_e device, uint32_t seq, bool *error)
+{
+    if (!ariesI2cIsValidDevice(device) || seq == 0U) {
+        if (error) {
+            *error = false;
+        }
+        return false;
+    }
+
+    ariesI2cPoll(device);
+    const ariesI2cCtx_t *ctx = &ariesI2cCtx[device];
+    if (ctx->activeSeq == seq && i2cDevice[device].state.busy) {
+        if (error) {
+            *error = false;
+        }
+        return true;
+    }
+
+    const uint32_t slot = seq % ARIES_I2C_OUTCOME_HISTORY;
+    if (error) {
+        *error = (ctx->outcomeSeq[slot] == seq) ? ctx->outcomeErr[slot] : true;
+    }
+    return false;
 }
 
 uint16_t i2cGetErrorCounter(void)

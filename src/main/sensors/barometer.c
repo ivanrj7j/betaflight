@@ -463,7 +463,10 @@ uint32_t baroUpdate(timeUs_t currentTimeUs)
         default:
         case BARO_STATE_TEMPERATURE_START:
             cycleStartUs = currentTimeUs;
-            baro.dev.start_ut(&baro.dev);
+            if (!baro.dev.start_ut(&baro.dev)) {
+                schedulerIgnoreTaskExecTime();
+                break;
+            }
             state = BARO_STATE_TEMPERATURE_READ;
             sleepTime = baro.dev.ut_delay;
             break;
@@ -487,7 +490,10 @@ uint32_t baroUpdate(timeUs_t currentTimeUs)
             break;
 
         case BARO_STATE_PRESSURE_START:
-            baro.dev.start_up(&baro.dev);
+            if (!baro.dev.start_up(&baro.dev)) {
+                schedulerIgnoreTaskExecTime();
+                break;
+            }
             state = BARO_STATE_PRESSURE_READ;
             sleepTime = baro.dev.up_delay;
             break;
@@ -508,11 +514,15 @@ uint32_t baroUpdate(timeUs_t currentTimeUs)
                 break;
             }
 
-            // update baro data
-            baro.dev.calculate(&baro.pressure, &baro.temperature);
+            // update baro data into local temporaries so invalid cycles never clobber valid readings
+            int32_t pressure = 0;
+            int32_t temperature = baro.temperature;
+            baro.dev.calculate(&pressure, &temperature);
 
-            // If baro.pressure is invalid then skip altitude counting / call of calibration cycle
-            if (baro.pressure > 0) {
+            // If pressure is invalid then skip altitude counting / calibration and keep last valid sample
+            if (pressure > 0) {
+                baro.pressure = pressure;
+                baro.temperature = temperature;
                 const float altitude = pressureToAltitude(baro.pressure);
                 if (baroIsCalibrated()) {
                     // zero baro altitude

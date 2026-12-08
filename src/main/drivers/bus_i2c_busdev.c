@@ -29,6 +29,9 @@
 #include "drivers/bus.h"
 #include "drivers/bus_i2c.h"
 #include "drivers/bus_i2c_busdev.h"
+#if defined(ARIES)
+#include "platform/i2c_aries.h"
+#endif
 
 static uint8_t i2cRegisteredDeviceCount = 0;
 
@@ -53,9 +56,21 @@ bool i2cBusWriteRegisterStart(const extDevice_t *dev, uint8_t reg, uint8_t data)
         return false;
     }
 
+    extDevice_t *mutableDev = (extDevice_t *)dev;
+    mutableDev->busType_u.i2c.asyncPending = false;
+    mutableDev->busType_u.i2c.asyncFailed = false;
+    mutableDev->busType_u.i2c.asyncSeq = 0U;
+
     byte = data;
 
-    return i2cWriteBuffer(dev->bus->busType_u.i2c.device, dev->busType_u.i2c.address, reg, sizeof(byte), &byte);
+    if (!i2cWriteBuffer(dev->bus->busType_u.i2c.device, dev->busType_u.i2c.address, reg, sizeof(byte), &byte)) {
+        return false;
+    }
+#if defined(ARIES)
+    mutableDev->busType_u.i2c.asyncSeq = ariesI2cGetLastSeq(dev->bus->busType_u.i2c.device);
+    mutableDev->busType_u.i2c.asyncPending = (mutableDev->busType_u.i2c.asyncSeq != 0U);
+#endif
+    return true;
 }
 
 bool i2cBusReadRegisterBuffer(const extDevice_t *dev, uint8_t reg, uint8_t *data, uint8_t length)
@@ -80,7 +95,20 @@ bool i2cBusReadRegisterBufferStart(const extDevice_t *dev, uint8_t reg, uint8_t 
     if (!dev->bus) {
         return false;
     }
-    return i2cReadBuffer(dev->bus->busType_u.i2c.device, dev->busType_u.i2c.address, reg, length, data);
+
+    extDevice_t *mutableDev = (extDevice_t *)dev;
+    mutableDev->busType_u.i2c.asyncPending = false;
+    mutableDev->busType_u.i2c.asyncFailed = false;
+    mutableDev->busType_u.i2c.asyncSeq = 0U;
+
+    if (!i2cReadBuffer(dev->bus->busType_u.i2c.device, dev->busType_u.i2c.address, reg, length, data)) {
+        return false;
+    }
+#if defined(ARIES)
+    mutableDev->busType_u.i2c.asyncSeq = ariesI2cGetLastSeq(dev->bus->busType_u.i2c.device);
+    mutableDev->busType_u.i2c.asyncPending = (mutableDev->busType_u.i2c.asyncSeq != 0U);
+#endif
+    return true;
 }
 
 bool i2cBusBusy(const extDevice_t *dev, bool *error)
@@ -91,7 +119,25 @@ bool i2cBusBusy(const extDevice_t *dev, bool *error)
         }
         return true;
     }
-    return i2cBusy(dev->bus->busType_u.i2c.device, error);
+
+    const i2cDevice_e busDev = dev->bus->busType_u.i2c.device;
+#if defined(ARIES)
+    extDevice_t *mutableDev = (extDevice_t *)dev;
+    if (error != NULL && mutableDev->busType_u.i2c.asyncSeq != 0U) {
+        bool ownerBusy = false;
+        if (mutableDev->busType_u.i2c.asyncPending) {
+            bool seqErr = false;
+            ownerBusy = ariesI2cQuerySeq(busDev, mutableDev->busType_u.i2c.asyncSeq, &seqErr);
+            if (!ownerBusy) {
+                mutableDev->busType_u.i2c.asyncPending = false;
+                mutableDev->busType_u.i2c.asyncFailed = seqErr;
+            }
+        }
+        *error = mutableDev->busType_u.i2c.asyncFailed;
+        return i2cBusy(busDev, NULL) || ownerBusy;
+    }
+#endif
+    return i2cBusy(busDev, error);
 }
 
 bool i2cBusSetInstance(extDevice_t *dev, uint32_t device)

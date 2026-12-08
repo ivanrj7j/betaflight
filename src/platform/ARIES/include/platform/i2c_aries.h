@@ -43,6 +43,8 @@ extern "C" {
 #define THEJAS32_I2C_STEP_TIMEOUT_US    2500U
 
 bool ariesI2cPoll(i2cDevice_e device);
+uint32_t ariesI2cGetLastSeq(i2cDevice_e device);
+bool ariesI2cQuerySeq(i2cDevice_e device, uint32_t seq, bool *error);
 
 #ifdef __cplusplus
 }

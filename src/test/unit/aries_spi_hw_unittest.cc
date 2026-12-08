@@ -935,6 +935,71 @@ TEST_F(AriesSpiHwTest, RealGyroSpiReadRejectsTimedOutDataAndRecoversOnCompleteTr
     }
 }
 
+TEST_F(AriesSpiHwTest, AuditDrv3_CheckedRegisterHelpersReportFailureAndRecover)
+{
+    thejas32_host_reset_all();
+    IOInitGlobal();
+    spiPinConfig_t pins[SPIDEV_COUNT] = {};
+    pins[0].ioTagSck = DEFIO_TAG_E__PA5;
+    pins[0].ioTagMiso = DEFIO_TAG_E__PA6;
+    pins[0].ioTagMosi = DEFIO_TAG_E__PA7;
+    spiPinConfigure(pins);
+    spiInitDevice(SPIDEV_1);
+
+    busDevice_t bus{};
+    bus.busType = BUS_TYPE_SPI;
+    bus.busType_u.spi.instance = (spiResource_t *)THEJAS32_SPI_0_1_BASE;
+    extDevice_t dev{};
+    dev.bus = &bus;
+    dev.busType_u.spi.csnPin = IOGetByTag(DEFIO_TAG_E__PA8);
+    ASSERT_NE(dev.busType_u.spi.csnPin, nullptr);
+    IOConfigGPIO(dev.busType_u.spi.csnPin, IOCFG_OUT_PP);
+    IOHi(dev.busType_u.spi.csnPin);
+    uint8_t tx = 0x75;
+    uint8_t rx[2] = {0xa5, 0x5a};
+    auto expectReleasedBus = [&] {
+        EXPECT_TRUE(bus.transferFailed);
+        EXPECT_FALSE(spiIsBusy(&dev));
+        EXPECT_TRUE(IORead(dev.busType_u.spi.csnPin));
+    };
+
+    // Missing RX completion must reach callers of all three checked helpers.
+    THEJAS32_SPI(0).Status = THEJAS32_SPI_STAT_TX_EMPTY;
+    EXPECT_FALSE(spiReadRegMskBufRB(&dev, tx, rx, 1));
+    expectReleasedBus();
+    EXPECT_FALSE(spiWriteRegRB(&dev, 0x10, 0x42));
+    expectReleasedBus();
+    EXPECT_FALSE(spiReadWriteBufRB(&dev, &tx, rx, 1));
+    expectReleasedBus();
+    EXPECT_EQ(rx[0], 0xa5);
+    EXPECT_EQ(rx[1], 0x5a);
+
+    // Succeed on the register byte and first data byte, then stall the payload.
+    static unsigned payloadWrites;
+    payloadWrites = 0;
+    THEJAS32_SPI(0).Status = THEJAS32_SPI_STAT_TX_EMPTY | THEJAS32_SPI_STAT_RX_COMPLETE;
+    THEJAS32_SPI(0).RxData = 0x47;
+    thejas32_host_fence_observer = [] {
+        if (thejas32_host_gpio_data[0][8] == 0 && THEJAS32_SPI(0).TxData == 0xff &&
+            ++payloadWrites == 2) {
+            THEJAS32_SPI(0).Status &= ~THEJAS32_SPI_STAT_RX_COMPLETE;
+        }
+    };
+    EXPECT_FALSE(spiReadRegMskBufRB(&dev, tx, rx, sizeof(rx)));
+    thejas32_host_fence_observer = nullptr;
+    EXPECT_GE(payloadWrites, 2U);
+    expectReleasedBus();
+    EXPECT_EQ(rx[1], 0x5a);
+
+    THEJAS32_SPI(0).Status |= THEJAS32_SPI_STAT_RX_COMPLETE;
+    THEJAS32_SPI(0).RxData = 0x47;
+    EXPECT_TRUE(spiReadRegMskBufRB(&dev, tx, rx, 1));
+    EXPECT_FALSE(bus.transferFailed);
+    EXPECT_FALSE(spiIsBusy(&dev));
+    EXPECT_EQ(rx[0], 0x47);
+    EXPECT_EQ(rx[1], 0x5a);
+}
+
 // =============================================================================
 // GROUP E1..E3 (Pre-Phase 20): Real bus_spi_aries.c SPI Mode 3 Default & Toggle
 // =============================================================================

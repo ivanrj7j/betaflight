@@ -12,6 +12,7 @@
 #if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST) || (defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && defined(ARIES_THIN_PROBE_HOST_TEST))
 
 #include "build/debug.h"
+#include "common/printf.h"
 #include "drivers/io.h"
 #include "drivers/serial_uart.h"
 #include "drivers/serial_uart_impl.h"
@@ -27,22 +28,9 @@ extern uint32_t _estack[];
 
 static thinProbe_t gThinProbe;
 
-static void probePutDec(uint32_t val)
-{
-    char buf[10];
-    uint8_t idx = 0U;
-    if (val == 0U) {
-        thejas32_early_uart_putc('0');
-        return;
-    }
-    while ((val > 0U) && (idx < sizeof(buf))) {
-        buf[idx++] = (char)('0' + (val % 10U));
-        val /= 10U;
-    }
-    while (idx > 0U) {
-        thejas32_early_uart_putc(buf[--idx]);
-    }
-}
+#if defined(ARIES_I2C_DIAG_PROBE) && (ARIES_I2C_DIAG_PROBE > 0)
+ariesI2c2Diag_t gAriesI2c2Diag;
+#endif
 
 static inline int16_t clampS16(uint32_t val)
 {
@@ -107,19 +95,49 @@ void ariesProbeRecordBusErr(ariesProbeBusErr_e bus)
     }
 }
 
-static inline bool ariesProbeUart0Idle(void)
+static bool ariesProbeQueueHeartbeat(uint32_t nowMs, bool memOk)
 {
+#if defined(USE_UART) && defined(USE_UART0)
+    serialPort_t *port = &uartDevice[UARTDEV_0].port.port;
     if ((THEJAS32_UART(0).UART_LSR & 0x60U) != 0x60U) {
         return false;
     }
-#if defined(USE_UART) && defined(USE_UART0)
-    // Never splice [HBHEX] into an in-flight MSP/CLI reply still queued in the UART0 TX ring.
-    const serialPort_t *uart0 = &uartDevice[UARTDEV_0].port.port;
-    if ((uart0->txBuffer != NULL) && (uart0->txBufferTail != uart0->txBufferHead)) {
+    // Wait for a configured, idle port so a probe record cannot split a reply.
+    if (!port->vTable || !port->txBuffer || !(port->mode & MODE_TX) || port->txBufferTail != port->txBufferHead) {
         return false;
     }
+
+    // Fixed formats need at most 67 bytes for HBHEX and 141 for I2C2D, plus NUL.
+#if defined(ARIES_I2C_DIAG_PROBE) && (ARIES_I2C_DIAG_PROBE > 0)
+    char message[209];
+#else
+    char message[68];
 #endif
-    return true;
+    int length = tfp_sprintf(message, "[HBHEX %u,%u,%08X,%u,%u,%u,%u,%u,%u]\r\n",
+        (unsigned)nowMs, (unsigned)gThinProbe.maxLoopUs, (unsigned)gThinProbe.minSpSeen,
+        (unsigned)gThinProbe.u1ErrCnt, (unsigned)gThinProbe.u2ErrCnt, (unsigned)gThinProbe.i2c0ErrCnt,
+        (unsigned)gThinProbe.i2c2ErrCnt, (unsigned)gThinProbe.spi3ErrCnt, (unsigned)memOk);
+#if defined(ARIES_I2C_DIAG_PROBE) && (ARIES_I2C_DIAG_PROBE > 0)
+    const ariesI2c2Diag_t *diag = &gAriesI2c2Diag;
+    length += tfp_sprintf(message + length, "[I2C2D %u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%08X,%08X]\r\n",
+        (unsigned)diag->okTxns, (unsigned)diag->stepRdy, (unsigned)diag->stepHung,
+        (unsigned)diag->txnRdy, (unsigned)diag->txnHung, (unsigned)diag->nack, (unsigned)diag->rxFfe,
+        (unsigned)diag->maxPollGapUs, (unsigned)diag->maxPhaseDtUs, (unsigned)diag->maxTxnDtUs,
+        (unsigned)diag->lastPhase, (unsigned)diag->lastSr0, (unsigned)diag->lastSr1);
+#endif
+    if (port->vTable->serialTotalTxFree(port) < (uint32_t)length) {
+        return false;
+    }
+
+    // uartPollTx() drains the queue without waiting for UART wire time in this task.
+    const uint32_t head = port->txBufferHead;
+    port->vTable->writeBuf(port, message, length);
+    return port->txBufferHead != head;
+#else
+    UNUSED(nowMs);
+    UNUSED(memOk);
+    return false;
+#endif
 }
 
 void ariesProbeTickMain(uint32_t currentTimeUs)
@@ -157,27 +175,8 @@ void ariesProbeTickMain(uint32_t currentTimeUs)
     debug[6] = clampS16(gThinProbe.spi3ErrCnt);
     debug[7] = memOk ? 1 : 0;
 
-    // Emit compact hex heartbeat every 5 s strictly when UART0 SW ring & HW TX/shift reg are idle
-    const bool uartIdle = ariesProbeUart0Idle();
-    if (uartIdle && ((uint32_t)(nowMs - gThinProbe.lastHbMs) >= 5000U)) {
+    if ((uint32_t)(nowMs - gThinProbe.lastHbMs) >= 5000U && ariesProbeQueueHeartbeat(nowMs, memOk)) {
         gThinProbe.lastHbMs = nowMs;
-        thejas32_early_uart_puts("[HBHEX ");
-        probePutDec(nowMs);
-        thejas32_early_uart_putc(',');
-        probePutDec(gThinProbe.maxLoopUs);
-        thejas32_early_uart_putc(',');
-        thejas32_early_uart_print_hex(gThinProbe.minSpSeen);
-        thejas32_early_uart_putc(',');
-        probePutDec(gThinProbe.u1ErrCnt);
-        thejas32_early_uart_putc(',');
-        probePutDec(gThinProbe.u2ErrCnt);
-        thejas32_early_uart_putc(',');
-        probePutDec(gThinProbe.i2c0ErrCnt);
-        thejas32_early_uart_putc(',');
-        probePutDec(gThinProbe.i2c2ErrCnt);
-        thejas32_early_uart_putc(',');
-        probePutDec(gThinProbe.spi3ErrCnt);
-        thejas32_early_uart_puts(memOk ? ",1]\r\n" : ",0]\r\n");
     }
 }
 

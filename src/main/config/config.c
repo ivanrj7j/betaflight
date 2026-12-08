@@ -21,6 +21,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
+#include <strings.h>
 #include <math.h>
 
 #include "platform.h"
@@ -822,13 +823,25 @@ bool readEEPROM(void)
     suspendRxSignal();
 
     // Sanity check, read flash
-    bool success = loadEEPROM();
+    const bool loadSuccess = loadEEPROM();
+    const bool imageValid = isEEPROMVersionValid() && isEEPROMStructureValid();
 
     featureInit();
 
     validateAndFixConfig();
 
     activateConfig();
+
+    bool success = loadSuccess && imageValid;
+    if (!loadSuccess && imageValid &&
+        strncasecmp(systemConfig()->boardIdentifier, TARGET_BOARD_IDENTIFIER, sizeof(TARGET_BOARD_IDENTIFIER)) == 0) {
+        // Structurally valid same-board image with missing or older PG(s): keep compatible groups and rewrite layout
+        eepromWriteInProgress = true;
+        writeConfigToEEPROM();
+        eepromWriteInProgress = false;
+        configIsDirty = false;
+        success = true;
+    }
 
     resumeRxSignal();
 

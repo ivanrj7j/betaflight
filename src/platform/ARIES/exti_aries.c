@@ -138,6 +138,17 @@ void EXTIConfig(IO_t io, extiCallbackRec_t *cb, int irqPriority, ioConfig_t conf
 
     extiChannels[pin].handler = cb;
     extiChannels[pin].enabled = false; // Strictly disabled until EXTIEnable()
+    if (pin < 16) {
+        exti_bank0_active_mask &= ~(1U << pin);
+        if (exti_bank0_active_mask == 0U) {
+            thejas32_interrupt_disable(THEJAS32_IRQ_GPIO0);
+        }
+    } else {
+        exti_bank1_active_mask &= ~(1U << (pin - 16U));
+        if (exti_bank1_active_mask == 0U) {
+            thejas32_interrupt_disable(THEJAS32_IRQ_GPIO1);
+        }
+    }
 
     thejas32_atomic_exit(prev_mstatus);
 }
@@ -165,6 +176,11 @@ void EXTIEnable(IO_t io)
         exti_bank0_active_mask |= (1U << pin);
         thejas32_interrupt_enable(THEJAS32_IRQ_GPIO0);
     } else {
+        // Bank 1 EXTI has no per-pin HW pending status reg either; limit to 1 active pin like Bank 0
+        if ((exti_bank1_active_mask & ~(1U << (pin - 16))) != 0U) {
+            thejas32_atomic_exit(prev_mstatus);
+            return;
+        }
         extiChannels[pin].enabled = true;
         exti_bank1_active_mask |= (1U << (pin - 16));
         thejas32_interrupt_enable(THEJAS32_IRQ_GPIO1);

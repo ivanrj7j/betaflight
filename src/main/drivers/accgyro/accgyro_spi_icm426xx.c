@@ -236,15 +236,29 @@ static void icm426xxEnableExternalClock(const extDevice_t *dev)
     if (initExternalClock(dev)) {
         // Switch to Bank 1 and set bits 2:1 in INTF_CONFIG5 (0x7B) to enable CLKIN on PIN9
         setUserBank(dev, ICM426XX_BANK_SELECT1);
-        uint8_t intf_config5 = spiReadRegMsk(dev, ICM426XX_INTF_CONFIG5);
-        intf_config5 = (intf_config5 & ~ICM426XX_INTF_CONFIG5_PIN9_FUNCTION_MASK) | ICM426XX_INTF_CONFIG5_PIN9_FUNCTION_CLKIN;  // Clear & set bits 2:1 to 0b10 for CLKIN
-        spiWriteReg(dev, ICM426XX_INTF_CONFIG5, intf_config5);
+        uint8_t intf_config5 = 0;
+#if defined(ARIES)
+        if (spiReadRegMskBufRB(dev, ICM426XX_INTF_CONFIG5, &intf_config5, 1)) {
+#else
+        intf_config5 = spiReadRegMsk(dev, ICM426XX_INTF_CONFIG5);
+        {
+#endif
+            intf_config5 = (intf_config5 & ~ICM426XX_INTF_CONFIG5_PIN9_FUNCTION_MASK) | ICM426XX_INTF_CONFIG5_PIN9_FUNCTION_CLKIN;  // Clear & set bits 2:1 to 0b10 for CLKIN
+            spiWriteReg(dev, ICM426XX_INTF_CONFIG5, intf_config5);
+        }
 
         // Switch to Bank 0 and set bit 2 in RTC_MODE (0x4D) to enable external CLK signal
         setUserBank(dev, ICM426XX_BANK_SELECT0);
-        uint8_t rtc_mode = spiReadRegMsk(dev, ICM426XX_INTF_CONFIG1);
-        rtc_mode |= ICM426XX_INTF_CONFIG1_CLKIN; // Enable external CLK signal
-        spiWriteReg(dev, ICM426XX_INTF_CONFIG1, rtc_mode);
+        uint8_t rtc_mode = 0;
+#if defined(ARIES)
+        if (spiReadRegMskBufRB(dev, ICM426XX_INTF_CONFIG1, &rtc_mode, 1)) {
+#else
+        rtc_mode = spiReadRegMsk(dev, ICM426XX_INTF_CONFIG1);
+        {
+#endif
+            rtc_mode |= ICM426XX_INTF_CONFIG1_CLKIN; // Enable external CLK signal
+            spiWriteReg(dev, ICM426XX_INTF_CONFIG1, rtc_mode);
+        }
     }
 }
 #endif
@@ -268,7 +282,14 @@ uint8_t icm426xxSpiDetect(const extDevice_t *dev)
     uint8_t attemptsRemaining = 20;
     do {
         delay(1);
-        const uint8_t whoAmI = spiReadRegMsk(dev, MPU_RA_WHO_AM_I);
+        uint8_t whoAmI = 0xFF;
+#if defined(ARIES)
+        if (!spiReadRegMskBufRB(dev, MPU_RA_WHO_AM_I, &whoAmI, 1)) {
+            whoAmI = 0xFF;
+        }
+#else
+        whoAmI = spiReadRegMsk(dev, MPU_RA_WHO_AM_I);
+#endif
         switch (whoAmI) {
         case ICM42605_WHO_AM_I_CONST:
             icmDetected = ICM_42605_SPI;
@@ -406,18 +427,32 @@ void icm426xxGyroInit(gyroDev_t *gyro)
 
     spiWriteReg(dev, ICM426XX_RA_INT_SOURCE0, ICM426XX_UI_DRDY_INT1_EN_ENABLED);
 
-    uint8_t intConfig1Value = spiReadRegMsk(dev, ICM426XX_RA_INT_CONFIG1);
-    // Datasheet says: "User should change setting to 0 from default setting of 1, for proper INT1 and INT2 pin operation"
-    intConfig1Value &= ~(1 << ICM426XX_INT_ASYNC_RESET_BIT);
-    intConfig1Value |= (ICM426XX_INT_TPULSE_DURATION_8 | ICM426XX_INT_TDEASSERT_DISABLED);
+    uint8_t intConfig1Value = 0;
+#if defined(ARIES)
+    if (spiReadRegMskBufRB(dev, ICM426XX_RA_INT_CONFIG1, &intConfig1Value, 1)) {
+#else
+    intConfig1Value = spiReadRegMsk(dev, ICM426XX_RA_INT_CONFIG1);
+    {
+#endif
+        // Datasheet says: "User should change setting to 0 from default setting of 1, for proper INT1 and INT2 pin operation"
+        intConfig1Value &= ~(1 << ICM426XX_INT_ASYNC_RESET_BIT);
+        intConfig1Value |= (ICM426XX_INT_TPULSE_DURATION_8 | ICM426XX_INT_TDEASSERT_DISABLED);
 
-    spiWriteReg(dev, ICM426XX_RA_INT_CONFIG1, intConfig1Value);
+        spiWriteReg(dev, ICM426XX_RA_INT_CONFIG1, intConfig1Value);
+    }
 
     // Disable AFSR to prevent stalls in gyro output
-    uint8_t intfConfig1Value = spiReadRegMsk(dev, ICM426XX_INTF_CONFIG1);
-    intfConfig1Value &= ~ICM426XX_INTF_CONFIG1_AFSR_MASK;
-    intfConfig1Value |= ICM426XX_INTF_CONFIG1_AFSR_DISABLE;
-    spiWriteReg(dev, ICM426XX_INTF_CONFIG1, intfConfig1Value);
+    uint8_t intfConfig1Value = 0;
+#if defined(ARIES)
+    if (spiReadRegMskBufRB(dev, ICM426XX_INTF_CONFIG1, &intfConfig1Value, 1)) {
+#else
+    intfConfig1Value = spiReadRegMsk(dev, ICM426XX_INTF_CONFIG1);
+    {
+#endif
+        intfConfig1Value &= ~ICM426XX_INTF_CONFIG1_AFSR_MASK;
+        intfConfig1Value |= ICM426XX_INTF_CONFIG1_AFSR_DISABLE;
+        spiWriteReg(dev, ICM426XX_INTF_CONFIG1, intfConfig1Value);
+    }
 
     // Turn on gyro and acc on again so ODR and FSR can be configured
     turnGyroAccOn(dev);

@@ -175,6 +175,16 @@ void voltageMeterADCRefresh(void)
         const voltageSensorADCConfig_t *config = voltageSensorADCConfig(i);
 
         uint8_t channel = voltageMeterAdcChannelMap[i];
+#if defined(ARIES)
+        if (!adcIsChannelValid(channel)) {
+            // Keep last filtered display value steady across temporary ADC stalls, but drop unfiltered validity
+            state->voltageUnfiltered = 0;
+#if defined(USE_BATTERY_VOLTAGE_SAG_COMPENSATION)
+            state->voltageSagFiltered = 0;
+#endif
+            continue;
+        }
+#endif
         uint16_t rawSample = adcGetValue(channel);
         uint16_t filteredDisplaySample = pt1FilterApply(&state->displayFilter, rawSample);
 

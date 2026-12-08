@@ -190,13 +190,13 @@ bool spiReadWriteBufRB(const extDevice_t *dev, uint8_t *txData, uint8_t *rxData,
 
     spiReadWriteBuf(dev, txData, rxData, length);
 
-    return true;
+    return (dev && dev->bus) ? !dev->bus->transferFailed : false;
 }
 
 // Wait for bus to become free, then read/write a single byte
 uint8_t spiReadWrite(const extDevice_t *dev, uint8_t data)
 {
-    uint8_t retval;
+    uint8_t retval = 0xFF;
 
     // This routine blocks so no need to use static data
     busSegment_t segments[] = {
@@ -208,13 +208,17 @@ uint8_t spiReadWrite(const extDevice_t *dev, uint8_t data)
 
     spiWait(dev);
 
+    if (dev && dev->bus && dev->bus->transferFailed) {
+        return 0xFF;
+    }
+
     return retval;
 }
 
 // Wait for bus to become free, then read/write a single byte from a register
 uint8_t spiReadWriteReg(const extDevice_t *dev, uint8_t reg, uint8_t data)
 {
-    uint8_t retval;
+    uint8_t retval = 0xFF;
 
     // This routine blocks so no need to use static data
     busSegment_t segments[] = {
@@ -226,6 +230,10 @@ uint8_t spiReadWriteReg(const extDevice_t *dev, uint8_t reg, uint8_t data)
     spiSequence(dev, &segments[0]);
 
     spiWait(dev);
+
+    if (dev && dev->bus && dev->bus->transferFailed) {
+        return 0xFF;
+    }
 
     return retval;
 }
@@ -269,7 +277,7 @@ bool spiWriteRegRB(const extDevice_t *dev, uint8_t reg, uint8_t data)
 
     spiWriteReg(dev, reg, data);
 
-    return true;
+    return (dev && dev->bus) ? !dev->bus->transferFailed : false;
 }
 
 // Read a block of data from a register
@@ -297,7 +305,7 @@ bool spiReadRegBufRB(const extDevice_t *dev, uint8_t reg, uint8_t *data, uint8_t
 
     spiReadRegBuf(dev, reg, data, length);
 
-    return true;
+    return (dev && dev->bus) ? !dev->bus->transferFailed : false;
 }
 
 // Read a block of data where the register is ORed with 0x80, returning false if the bus is busy
@@ -324,7 +332,7 @@ void spiWriteRegBuf(const extDevice_t *dev, uint8_t reg, uint8_t *data, uint32_t
 // Wait for bus to become free, then read a byte from a register
 uint8_t spiReadReg(const extDevice_t *dev, uint8_t reg)
 {
-    uint8_t data;
+    uint8_t data = 0xFF;
     // This routine blocks so no need to use static data
     busSegment_t segments[] = {
             {.u.buffers = {&reg, NULL}, sizeof(reg), false, NULL},
@@ -335,6 +343,10 @@ uint8_t spiReadReg(const extDevice_t *dev, uint8_t reg)
     spiSequence(dev, &segments[0]);
 
     spiWait(dev);
+
+    if (dev && dev->bus && dev->bus->transferFailed) {
+        return 0xFF;
+    }
 
     return data;
 }

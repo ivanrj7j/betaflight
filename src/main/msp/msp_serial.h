@@ -140,6 +140,7 @@ struct serialPort_s;
 typedef struct mspPort_s {
     struct serialPort_s *port; // null when port unused.
     timeMs_t lastActivityMs;
+    timeMs_t packetActivityMs;
     mspPendingSystemRequest_e pendingRequest;
     mspPortState_e portState;
     mspPacketState_e packetState;
@@ -157,6 +158,7 @@ typedef struct mspPort_s {
 } mspPort_t;
 
 #define MSP_ACTIVITY_DEFAULT_TIMEOUT_MS 5000
+#define MSP_FRAME_IDLE_TIMEOUT_MS 200
 
 #ifdef USE_MSP
 void mspSerialInit(void);

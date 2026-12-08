@@ -52,6 +52,16 @@ void tp_uart_clear(void)
     thejas32_host_early_uart_log[0] = '\0';
 }
 
+std::string tp_queued_uart_data(const serialPort_t &port)
+{
+    std::string result;
+    for (unsigned offset = port.txBufferTail; offset != port.txBufferHead;
+         offset = (offset + 1U) % port.txBufferSize) {
+        result += static_cast<char>(port.txBuffer[offset]);
+    }
+    return result;
+}
+
 bool tp_read_repo_text(const char *relPath, std::string *out)
 {
     static const char *const prefixes[] = { "../../", "../", "./", "../../../" };
@@ -79,6 +89,15 @@ bool tp_read_repo_text(const char *relPath, std::string *out)
 
 class AriesThinProbeTest : public ::testing::Test {
 protected:
+    serialPort_t *openUart0()
+    {
+        serialPinConfig_t pins{};
+        pins.ioTagTx[0] = DEFIO_TAG_E__PA30;
+        pins.ioTagRx[0] = DEFIO_TAG_E__PA31;
+        uartPinConfigure(&pins);
+        return uartOpen(SERIAL_PORT_UART0, nullptr, nullptr, 115200, MODE_RXTX, SERIAL_NOT_INVERTED);
+    }
+
     void SetUp() override
     {
         thejas32_host_reset_all();
@@ -86,6 +105,7 @@ protected:
         IOConfigGPIO(IOGetByTag(DEFIO_TAG(PA22)), IOCFG_OUT_PP);
         memset(_sstack, 0, sizeof(_sstack));
         memset(debug, 0, sizeof(debug));
+        gAriesI2c2Diag = {};
         tp_uart_clear();
     }
 
@@ -254,6 +274,8 @@ TEST_F(AriesThinProbeTest, Test_04_BusErrorCountersSaturateAndPopulateMspDebugAr
 TEST_F(AriesThinProbeTest, Test_05_HbHexEmission_IdleGuardedEvery5s_And_DetectsCanaryFail)
 {
     thejas32_host_mcycle_set(0ULL);
+    auto *port = openUart0();
+    ASSERT_NE(port, nullptr);
     ariesProbeInit();
     ariesProbeRecordBusErr(PROBE_ERR_UART2);
     ariesProbeRecordBusErr(PROBE_ERR_I2C2);
@@ -262,38 +284,40 @@ TEST_F(AriesThinProbeTest, Test_05_HbHexEmission_IdleGuardedEvery5s_And_DetectsC
     thejas32_host_mcycle_advance(550000000ULL); // +5500 ms
     THEJAS32_UART(0).UART_LSR = 0x20U;
     ariesProbeTickMain(5500000U);
-    EXPECT_EQ(tp_uart_log().find("[HBHEX"), std::string::npos);
+    EXPECT_TRUE(tp_queued_uart_data(*port).empty());
+    EXPECT_TRUE(tp_uart_log().empty());
 
     // 2. Idle UART (LSR = 0x60): emits exact [HBHEX] line once
     THEJAS32_UART(0).UART_LSR = 0x60U;
     ariesProbeTickMain(5501000U);
-    std::string uartLog = tp_uart_log();
+    std::string uartLog = tp_queued_uart_data(*port);
     size_t pos = uartLog.find("[HBHEX ");
     ASSERT_NE(pos, std::string::npos);
     EXPECT_NE(uartLog.find(",1]\r\n", pos), std::string::npos);
+    EXPECT_TRUE(tp_uart_log().empty());
 
     // 3. No duplicate emission at +100 ms; emits ok=0 after canary smash + 5s
-    tp_uart_clear();
+    while (!port->vTable->isSerialTransmitBufferEmpty(port)) {
+        const auto originalTail = port->txBufferTail;
+        uartPollTx();
+        ASSERT_NE(port->txBufferTail, originalTail);
+    }
     thejas32_host_mcycle_advance(10000000ULL);
     ariesProbeTickMain(5601000U);
-    EXPECT_TRUE(tp_uart_log().empty());
+    EXPECT_TRUE(tp_queued_uart_data(*port).empty());
 
     _sstack[0] = 0xDEADBEEFU;
     thejas32_host_mcycle_advance(500000000ULL);
     ariesProbeTickMain(10601000U);
     EXPECT_EQ(debug[7], 0);
-    EXPECT_NE(tp_uart_log().find(",0]\r\n"), std::string::npos);
+    EXPECT_NE(tp_queued_uart_data(*port).find(",0]\r\n"), std::string::npos);
 }
 
 TEST_F(AriesThinProbeTest, Phase7_HeartbeatDue_DefersUntilUart0SoftwareRingDrains)
 {
     // Arrange the gap reproduced in phase7.log. The UART has shifted out its
     // last byte, but the software ring still holds the suffix of an MSP reply.
-    serialPinConfig_t pins{};
-    pins.ioTagTx[0] = DEFIO_TAG_E__PA30;
-    pins.ioTagRx[0] = DEFIO_TAG_E__PA31;
-    uartPinConfigure(&pins);
-    serialPort_t *port = uartOpen(SERIAL_PORT_UART0, nullptr, nullptr, 115200, MODE_RXTX, SERIAL_NOT_INVERTED);
+    serialPort_t *port = openUart0();
     ASSERT_NE(port, nullptr);
     ariesProbeInit();
     THEJAS32_UART(0).UART_LSR = 0x00;
@@ -308,13 +332,69 @@ TEST_F(AriesThinProbeTest, Phase7_HeartbeatDue_DefersUntilUart0SoftwareRingDrain
     ariesProbeTickMain(5500000U);
     EXPECT_TRUE(tp_uart_log().empty());
     EXPECT_FALSE(port->vTable->isSerialTransmitBufferEmpty(port));
+    EXPECT_EQ(tp_queued_uart_data(*port), "YtARM");
 
     tp_uart_clear();
     uartPollTx();
     ASSERT_TRUE(port->vTable->isSerialTransmitBufferEmpty(port));
     thejas32_host_mcycle_set(550100000ULL);
     ariesProbeTickMain(5501000U);
-    EXPECT_NE(tp_uart_log().find("[HBHEX 5501,"), std::string::npos);
+    EXPECT_NE(tp_queued_uart_data(*port).find("[HBHEX 5501,"), std::string::npos);
+    EXPECT_TRUE(tp_uart_log().empty());
+}
+
+TEST_F(AriesThinProbeTest, I2c2ProbeQueuesBothRecordsTogetherWithoutWritingTheUart)
+{
+    auto *port = openUart0();
+    ASSERT_NE(port, nullptr);
+    ariesProbeInit();
+    const auto ringCapacity = port->txBufferSize;
+    THEJAS32_UART(0).UART_LSR = 0x60U;
+    THEJAS32_UART(0).UART_DR = 0x5aU;
+    thejas32_host_mcycle_set(550000000ULL);
+
+    // Insufficient room for the pair must not enqueue a prefix or consume the due tick.
+    port->txBufferSize = 48;
+    ariesProbeTickMain(5500000U);
+    EXPECT_TRUE(tp_queued_uart_data(*port).empty());
+    EXPECT_TRUE(tp_uart_log().empty());
+    EXPECT_EQ(THEJAS32_UART(0).UART_DR, 0x5aU);
+    EXPECT_EQ(ariesProbeGetState()->lastHbMs, 0U);
+
+    // Retry from near the end of the real ring to exercise a wrapped enqueue.
+    port->txBufferSize = ringCapacity;
+    port->txBufferTail = port->txBufferHead = ringCapacity - 12U;
+    ariesProbeTickMain(5500000U);
+    const auto queued = tp_queued_uart_data(*port);
+    const auto hbEnd = queued.find("\r\n");
+    EXPECT_EQ(queued.find("[HBHEX 5500,"), 0U);
+    ASSERT_NE(hbEnd, std::string::npos);
+    EXPECT_EQ(queued.substr(hbEnd + 2), "[I2C2D 0,0,0,0,0,0,0,0,0,0,0,00000000,00000000]\r\n");
+    EXPECT_TRUE(tp_uart_log().empty());
+    EXPECT_EQ(THEJAS32_UART(0).UART_DR, 0x5aU);
+    EXPECT_EQ(ariesProbeGetState()->lastHbMs, 5500U);
+}
+
+TEST_F(AriesThinProbeTest, I2c2ProbeFormatsMaximumCountersWithoutTruncation)
+{
+    auto *port = openUart0();
+    ASSERT_NE(port, nullptr);
+    ariesProbeInit();
+    gAriesI2c2Diag = {
+        UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX,
+        UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX,
+        UINT8_MAX, UINT8_MAX, UINT8_MAX,
+    };
+    thejas32_host_mcycle_set(550000000ULL);
+
+    ariesProbeTickMain(5500000U);
+    const auto queued = tp_queued_uart_data(*port);
+    const auto hbEnd = queued.find("\r\n");
+    ASSERT_NE(hbEnd, std::string::npos);
+    EXPECT_EQ(queued.substr(hbEnd + 2),
+        "[I2C2D 4294967295,4294967295,4294967295,4294967295,4294967295,"
+        "4294967295,4294967295,4294967295,4294967295,4294967295,255,000000FF,000000FF]\r\n");
+    EXPECT_TRUE(tp_uart_log().empty());
 }
 
 // =============================================================================

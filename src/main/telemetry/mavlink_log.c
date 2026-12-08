@@ -75,6 +75,7 @@ static struct {
     // Delayed cancel/erase queued cleanly around any in-flight flash read
     bool cancelReadPending;
     bool erasePending;
+    bool storageWarningPending;
     bool pendingNewDataReq;
     uint16_t pendingLogId;
     uint32_t pendingOfs;
@@ -189,7 +190,14 @@ static void handleLogRequestList(const mavlink_message_t *msg)
     s_mavLog.partnerComp = msg->compid;
     s_mavLog.lastActivityMs = s_lastUpdateMs;
 
-    const unsigned count = ariesLoggerIsStorageReady() ? ariesLoggerLogCount() : 0U;
+    if (!ariesLoggerIsStorageReady()) {
+        s_mavLog.storageWarningPending = true;
+        s_mavLog.state = MAV_LOG_IDLE;
+        return;
+    }
+
+    s_mavLog.storageWarningPending = false;
+    const unsigned count = ariesLoggerLogCount();
     if (count == 0U) {
         s_mavLog.state = MAV_LOG_LISTING;
         s_mavLog.listTotal = 0U;
@@ -489,6 +497,14 @@ void mavLogUpdate(timeMs_t nowMs)
             }
             s_mavLog.chunkReady = true;
             s_mavLog.lastActivityMs = nowMs;
+        }
+    }
+
+    if (s_mavLog.storageWarningPending) {
+        mavlink_msg_statustext_pack(MAVLINK_SYSTEM_ID, MAVLINK_COMPONENT_ID, &logTxMsg,
+            MAV_SEVERITY_WARNING, "Log storage unavailable", 0, 0);
+        if (mavlinkTrySendMessage(&logTxMsg, false)) {
+            s_mavLog.storageWarningPending = false;
         }
     }
 

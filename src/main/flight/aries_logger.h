@@ -118,6 +118,7 @@ ariesLogResult_e ariesLoggerReadLog(uint32_t id, uint32_t offset, uint8_t *outpu
 ariesLogResult_e ariesLoggerEraseAllLogs(void);
 
 void ariesLoggerSetArmed(bool armed);
+void ariesLoggerRetryPendingStart(void);
 bool ariesLoggerIsStorageReady(void);
 bool ariesLoggerIsStorageFull(void);
 bool ariesLoggerIsRecording(void);

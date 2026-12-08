@@ -442,17 +442,21 @@ bool loadEEPROM(void)
 
     PG_FOREACH(reg) {
         const configRecord_t *rec = findEEPROM(reg, CR_CLASSICATION_SYSTEM);
+        bool groupLoaded = false;
         if (rec) {
             // config from EEPROM is available, use it to initialize PG. pgLoad will handle version mismatch
-            if (!pgLoad(reg, rec->pg, rec->size - offsetof(configRecord_t, pg), rec->version)) {
-                success = false;
-            }
+            groupLoaded = pgLoad(reg, rec->pg, rec->size - offsetof(configRecord_t, pg), rec->version);
         } else {
             pgReset(reg);
-
-            success = false;
         }
-        *reg->fnv_hash = fnv_update(FNV_OFFSET_BASIS, reg->address, pgSize(reg));
+        const uint32_t hash = fnv_update(FNV_OFFSET_BASIS, reg->address, pgSize(reg));
+        if (!groupLoaded) {
+            success = false;
+            // Force dirty layout rewrite even though defaults match fresh RAM bytes
+            *reg->fnv_hash = hash ^ 1U;
+        } else {
+            *reg->fnv_hash = hash;
+        }
     }
 
     return success;

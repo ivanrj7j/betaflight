@@ -15,6 +15,7 @@ static thejas32_i2c_mmio_hook_t thejas32_host_i2c_hook = NULL;
 uint16_t            thejas32_host_gpio_dir[2];
 uint16_t            thejas32_host_gpio_data[2][16];
 uint32_t            thejas32_host_fence_count;
+void (*thejas32_host_fence_observer)(void);
 
 uint32_t thejas32_host_mstatus;
 uint32_t thejas32_host_mie;
@@ -37,6 +38,7 @@ void thejas32_host_reset_all(void)
     memset(thejas32_host_gpio_dir, 0, sizeof(thejas32_host_gpio_dir));
     memset(thejas32_host_gpio_data, 0, sizeof(thejas32_host_gpio_data));
     thejas32_host_fence_count = 0U;
+    thejas32_host_fence_observer = NULL;
     thejas32_host_mstatus = 0U;
     thejas32_host_mie = 0U;
     thejas32_host_mcycle_hi = 0U;

@@ -6,12 +6,14 @@
 #include "gtest/gtest.h"
 
 #include "aries_phase10_logger_test.h"
+#include "flight/aries_logger.h"
 
 namespace {
 
 constexpr uint32_t Spi3Base = 0x10200200U;
 constexpr uint32_t FlashSize = 0x200000U;
 constexpr uint32_t PageSize = 256;
+constexpr uint32_t FrameHeaderSize = 16;
 constexpr uint32_t SectorSize = 4096;
 constexpr uint32_t PartitionStart = 0x080000U;
 // A small fixture leaves protected bytes on both sides inside the same device.
@@ -182,6 +184,7 @@ protected:
 
     void SetUp() override
     {
+        ariesLoggerSetArmed(false);
         api = ariesPhase10LoggerTestApi();
         ASSERT_NE(api, nullptr) << "Bind ariesPhase10LoggerTestApi to the production logger and SPI3 flash modules";
         ASSERT_TRUE(api->reset && api->queueFlash && api->service && api->startLog &&
@@ -749,6 +752,117 @@ TEST_F(Phase10LoggerTest, TornFirstProgramOfNewSessionPreservesEarlierCommittedL
         }
         expectProtected();
     }
+}
+
+TEST_F(Phase10LoggerTest, AuditTel2_AnUncertainProgramCannotBeReusedByTheNextFlight)
+{
+    const std::vector<uint8_t> previous{0x11, 0x52, 0xe3};
+    const std::vector<uint8_t> interrupted(25, 0x00);
+    const std::vector<uint8_t> next(25, 0xff);
+    for (const bool mismatch : {false, true}) {
+        SCOPED_TRACE(mismatch ? "post-program readback mismatch" : "transport fails after writing a prefix");
+        nor.contents = original;
+        nor.powerCycle();
+        ASSERT_NO_FATAL_FAILURE(probe());
+        ASSERT_NO_FATAL_FAILURE(writeLog(previous));
+        phase10LogInfo_t saved{};
+        ASSERT_EQ(api->logAt(0, &saved), PHASE10_OK);
+        const auto committed = nor.contents;
+        const auto firstCommand = nor.commands.size();
+        if (mismatch) {
+            // The next program header starts immediately after the short committed log.
+            nor.corruptReadAddress = PartitionStart + 2U * FrameHeaderSize + previous.size() + 4U;
+        } else {
+            nor.cutProgramAfterBytes = 20;
+        }
+        ASSERT_EQ(api->startLog(), PHASE10_OK);
+        ASSERT_EQ(api->append(interrupted.data(), interrupted.size()), PHASE10_OK);
+        ASSERT_EQ(api->stopLog(), PHASE10_OK);
+        ASSERT_EQ(finish(), PHASE10_IO_ERROR);
+        const auto attemptedProgram = std::find_if(nor.commands.begin() + firstCommand, nor.commands.end(),
+            [](const Command &command) { return command.opcode == ProgramPage; });
+        ASSERT_NE(attemptedProgram, nor.commands.end());
+        const uint32_t dirtyAddress = attemptedProgram->address;
+        const uint32_t dirtyLength = attemptedProgram->size;
+        ASSERT_NE(nor.contents[dirtyAddress], 0xff);
+
+        nor.powerCycle();  // Restore just the transport and chip. Keep logger RAM state.
+        nor.corruptReadAddress = InvalidOffset;
+        const auto restartCommand = nor.commands.size();
+        const auto start = api->startLog();
+        if (start == PHASE10_OK) {
+            ASSERT_EQ(api->append(next.data(), next.size()), PHASE10_OK);
+            ASSERT_EQ(api->stopLog(), PHASE10_OK);
+            EXPECT_EQ(finish(), PHASE10_OK);
+        } else {
+            EXPECT_TRUE(start == PHASE10_BUSY || start == PHASE10_UNAVAILABLE);
+        }
+        for (auto cmd = nor.commands.begin() + restartCommand; cmd != nor.commands.end(); ++cmd) {
+            if (cmd->opcode == ProgramPage) {
+                EXPECT_GE(cmd->address, dirtyAddress + dirtyLength);
+            }
+        }
+        EXPECT_TRUE(std::equal(committed.begin(), committed.begin() + dirtyAddress, nor.contents.begin()));
+
+        ASSERT_NO_FATAL_FAILURE(probe());
+        phase10LogInfo_t recovered{};
+        ASSERT_EQ(api->logAt(0, &recovered), PHASE10_OK);
+        EXPECT_EQ(recovered.id, saved.id);
+        ASSERT_NO_FATAL_FAILURE(expectLogBytes(recovered.id, 0, previous, previous.size()));
+        expectProtected();
+    }
+}
+
+TEST_F(Phase10LoggerTest, AuditTel3_InterruptedEraseNeverAdvertisesAnErasedLog)
+{
+    for (const bool interruptWithArm : {false, true}) {
+        SCOPED_TRACE(interruptWithArm ? "arming" : "lost SPI response");
+        ariesLoggerSetArmed(false);
+        nor.contents = original;
+        nor.powerCycle();
+        ASSERT_NO_FATAL_FAILURE(probe());
+        ASSERT_NO_FATAL_FAILURE(writeLog({0x11, 0x22, 0x33}));
+        phase10LogInfo_t saved{};
+        ASSERT_EQ(api->logAt(0, &saved), PHASE10_OK);
+        const auto eraseCount = nor.count(EraseSector);
+        ASSERT_EQ(ariesLoggerEraseAllLogs(), ARIES_LOG_OK);
+        ASSERT_EQ(tick(), PHASE10_BUSY);
+        ASSERT_EQ(nor.count(EraseSector), eraseCount + 1);
+        ASSERT_EQ(nor.contents[PartitionStart], 0xff);
+
+        ariesLoggerSetArmed(interruptWithArm);
+        if (!interruptWithArm) {
+            nor.failOpcode = ReadStatus;
+        }
+        tick();
+        phase10LogInfo_t info{};
+        EXPECT_NE(api->logAt(0, &info), PHASE10_OK);
+        std::array<uint8_t, 3> bytes{0xa5, 0xa5, 0xa5};
+        uint32_t bytesRead = 0;
+        EXPECT_NE(api->readLog(saved.id, 0, bytes.data(), bytes.size(), &bytesRead), PHASE10_OK);
+        EXPECT_EQ(nor.count(EraseSector), eraseCount + 1);
+        EXPECT_EQ(nor.contents[PartitionStart - 1], original[PartitionStart - 1]);
+        nor.failOpcode = 0;
+    }
+    ariesLoggerSetArmed(false);
+}
+
+TEST_F(Phase10LoggerTest, AuditTel3_RebootAfterPartialEraseDoesNotTreatTheSuffixAsBlank)
+{
+    // Sectors erased so far precede programmed residue from an older session.
+    const auto dirtySuffix = PartitionStart + SectorSize + PageSize + 17;
+    nor.contents[dirtySuffix] = 0x36;
+    ASSERT_EQ(api->reset(&config, FakeNor::transfer, &nor), PHASE10_OK);
+    ASSERT_EQ(queue(PHASE10_PROBE), PHASE10_OK);
+
+    finish();
+
+    EXPECT_FALSE(ariesLoggerIsStorageReady());
+    EXPECT_NE(api->startLog(), PHASE10_OK);
+    EXPECT_EQ(nor.contents[dirtySuffix], 0x36);
+    EXPECT_EQ(nor.count(EraseSector), 0U);
+    EXPECT_EQ(nor.count(ProgramPage), 0U);
+    expectProtected();
 }
 
 } // namespace

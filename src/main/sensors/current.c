@@ -147,6 +147,13 @@ void currentMeterADCInit(void)
 void currentMeterADCRefresh(int32_t lastUpdateAt)
 {
 #ifdef USE_ADC
+#if defined(ARIES)
+    if (!adcIsChannelValid(ADC_CURRENT)) {
+        currentMeterADCState.amperageLatest = 0;
+        currentMeterADCState.amperage = 0;
+        return;
+    }
+#endif
     const uint16_t iBatSample = adcGetValue(ADC_CURRENT);
     currentMeterADCState.amperageLatest = currentMeterADCToCentiamps(iBatSample);
     currentMeterADCState.amperage = currentMeterADCToCentiamps(pt1FilterApply(&adciBatFilter, iBatSample));

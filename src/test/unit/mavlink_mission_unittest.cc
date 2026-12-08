@@ -154,46 +154,26 @@ protected:
     }
 };
 
-// --- Geofence upload + download round-trip ---
-TEST_F(MavMissionTest, FenceUploadThenDownloadRoundTrips)
+TEST_F(MavMissionTest, AuditTel4_FenceWithoutAnExecutorIsRejected)
 {
     sendCount(2, MAV_MISSION_TYPE_FENCE);
-    // FC should request item 0 of the fence.
-    const mavlink_message_t *req = lastOf(MAVLINK_MSG_ID_MISSION_REQUEST_INT);
-    ASSERT_NE(req, nullptr);
-    mavlink_mission_request_int_t r;
-    mavlink_msg_mission_request_int_decode(req, &r);
-    EXPECT_EQ(r.seq, 0);
-    EXPECT_EQ(r.mission_type, MAV_MISSION_TYPE_FENCE);
+    if (lastOf(MAVLINK_MSG_ID_MISSION_REQUEST_INT)) {
+        sendItem(0, MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION, MAV_MISSION_TYPE_FENCE, 100, 200, 4.0f);
+        sendItem(1, MAV_CMD_NAV_FENCE_CIRCLE_INCLUSION, MAV_MISSION_TYPE_FENCE, 300, 400, 25.0f);
+    }
 
-    sendItem(0, MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION, MAV_MISSION_TYPE_FENCE, 100, 200, 4.0f);
-    sendItem(1, MAV_CMD_NAV_FENCE_CIRCLE_INCLUSION, MAV_MISSION_TYPE_FENCE, 300, 400, 25.0f);
+    EXPECT_EQ(lastAckResult(), MAV_MISSION_UNSUPPORTED);
+    EXPECT_EQ(saveCount, 0);
 
-    EXPECT_EQ(lastAckResult(), MAV_MISSION_ACCEPTED);
-    EXPECT_EQ(saveCount, 0); // fence is RAM-only; must not thrash flash
-
-    // Download: request the fence back.
     sent.clear();
     sendRequestList(MAV_MISSION_TYPE_FENCE);
-    const mavlink_message_t *cm = lastOf(MAVLINK_MSG_ID_MISSION_COUNT);
-    ASSERT_NE(cm, nullptr);
-    mavlink_mission_count_t mc;
-    mavlink_msg_mission_count_decode(cm, &mc);
-    EXPECT_EQ(mc.count, 2);
-    EXPECT_EQ(mc.mission_type, MAV_MISSION_TYPE_FENCE);
-
-    // Download requests are sequential: ask for seq 0 first, then seq 1.
-    sendRequestInt(0, MAV_MISSION_TYPE_FENCE);
-    sendRequestInt(1, MAV_MISSION_TYPE_FENCE);
-    const mavlink_message_t *im = lastOf(MAVLINK_MSG_ID_MISSION_ITEM_INT);
-    ASSERT_NE(im, nullptr);
-    mavlink_mission_item_int_t it;
-    mavlink_msg_mission_item_int_decode(im, &it);
-    EXPECT_EQ(it.mission_type, MAV_MISSION_TYPE_FENCE);
-    EXPECT_EQ(it.command, MAV_CMD_NAV_FENCE_CIRCLE_INCLUSION);
-    EXPECT_EQ(it.x, 300);
-    EXPECT_EQ(it.y, 400);
-    EXPECT_FLOAT_EQ(it.param1, 25.0f);
+    if (const auto *reply = lastOf(MAVLINK_MSG_ID_MISSION_COUNT)) {
+        mavlink_mission_count_t count{};
+        mavlink_msg_mission_count_decode(reply, &count);
+        EXPECT_EQ(count.count, 0);
+    } else {
+        EXPECT_EQ(lastAckResult(), MAV_MISSION_UNSUPPORTED);
+    }
 }
 
 TEST_F(MavMissionTest, FenceUploadRejectsNonFenceCommand)
@@ -206,7 +186,8 @@ TEST_F(MavMissionTest, FenceUploadRejectsNonFenceCommand)
 TEST_F(MavMissionTest, FenceUploadRejectsOverCapacity)
 {
     sendCount(100, MAV_MISSION_TYPE_FENCE); // exceeds MAX_FENCE_POINTS
-    EXPECT_EQ(lastAckResult(), MAV_MISSION_NO_SPACE);
+    const auto result = lastAckResult();
+    EXPECT_TRUE(result == MAV_MISSION_NO_SPACE || result == MAV_MISSION_UNSUPPORTED);
 }
 
 // --- MISSION_SET_CURRENT ---

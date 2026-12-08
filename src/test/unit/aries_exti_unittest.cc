@@ -696,7 +696,7 @@ void thejas32_gpio1_isr(void);
 uint32_t handle_trap(uint32_t mcause, uint32_t mepc, uint32_t *sp);
 }
 
-TEST_F(AriesExtiTest, Test_RealExtiAriesC_Bank0SinglePinGuard_And_Bank1MultiPinDispatch)
+TEST_F(AriesExtiTest, AuditDrv6_RealExti_GuardsBothBanksAndAllowsReplacement)
 {
     thejas32_host_reset_all();
     IOInitGlobal();
@@ -738,21 +738,28 @@ TEST_F(AriesExtiTest, Test_RealExtiAriesC_Bank0SinglePinGuard_And_Bank1MultiPinD
     EXPECT_EQ(callback_invocation_log[0], 1);
     EXTIRelease(pa1);
 
-    // Bank 1 permits multiple concurrent active pins with CTZ dispatch order
+    // An IRQ identifies the bank only. Fan-out would fabricate an edge for PA16.
     callback_invocation_log.clear();
     EXTIConfig(pa22, &cb22, 0, IOCFG_IPD, BETAFLIGHT_EXTI_TRIGGER_RISING);
     EXTIConfig(pa16, &cb16, 0, IOCFG_IPD, BETAFLIGHT_EXTI_TRIGGER_RISING);
     EXTIEnable(pa22);
     EXTIEnable(pa16);
+    EXTIEnable(pa0);
     thejas32_gpio1_isr();
-    ASSERT_EQ(callback_invocation_log.size(), 2U);
-    EXPECT_EQ(callback_invocation_log[0], 16);
-    EXPECT_EQ(callback_invocation_log[1], 22);
+    EXPECT_EQ(callback_invocation_log, (std::vector<uint8_t>{22}));
+    thejas32_gpio0_isr();
+    EXPECT_EQ(callback_invocation_log, (std::vector<uint8_t>{22, 0}));
 
-    EXTIDisable(pa16);
-    EXPECT_NE(THEJAS32_INTR_CTRL.INTR_EN & (1UL << THEJAS32_IRQ_GPIO1), 0U);
     EXTIDisable(pa22);
     EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN & (1UL << THEJAS32_IRQ_GPIO1), 0U);
+    EXPECT_NE(THEJAS32_INTR_CTRL.INTR_EN & (1UL << THEJAS32_IRQ_GPIO0), 0U);
+    EXTIEnable(pa16);
+    callback_invocation_log.clear();
+    thejas32_gpio1_isr();
+    EXPECT_EQ(callback_invocation_log, (std::vector<uint8_t>{16}));
+    EXTIDisable(pa16);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN & (1UL << THEJAS32_IRQ_GPIO1), 0U);
+
 }
 
 // =============================================================================

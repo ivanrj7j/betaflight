@@ -130,14 +130,14 @@ void validateAndfixMotorOutputReordering(uint8_t *, const unsigned) {}
 
 extern uint8_t eepromData[EEPROM_SIZE];
 
-// Exact boot EEPROM initialization sequence from fc/init.c:412-420
+// Keep the host boot decision aligned with fc/init.c. The rest of init needs a board.
 static void runInitEepromSequence(void)
 {
-    if (isEEPROMVersionValid() && isEEPROMStructureValid()) {
-        if (!readEEPROM()) {
-            resetEEPROM();
-        }
-    } else {
+    initEEPROM();
+    ensureEEPROMStructureIsValid();
+    const bool readSuccess = readEEPROM();
+    if (!readSuccess || !isEEPROMVersionValid() ||
+        strncasecmp(systemConfig()->boardIdentifier, TARGET_BOARD_IDENTIFIER, sizeof(TARGET_BOARD_IDENTIFIER))) {
         resetEEPROM();
     }
 }
@@ -292,4 +292,87 @@ TEST_F(Phase8MavlinkBootTest, RetainedMspSlotOneConflict_ClearedWithoutInvadingM
     EXPECT_EQ(BAUD_115200, telemetryConfig()->providers[0].baud);
     EXPECT_EQ(PORTSHARING_NOT_SHARED, determinePortSharing(SERIAL_PORT_UART0, FUNCTION_TELEMETRY_MAVLINK));
     EXPECT_STREQ("KEEP_NAME", pilotConfig()->craftName);
+}
+
+TEST_F(Phase8MavlinkBootTest, AuditTel7_MissingOrOlderPgDoesNotResetCompatibleSettings)
+{
+    for (const bool missingRecord : {false, true}) {
+        SCOPED_TRACE(missingRecord ? "absent PG" : "older PG version");
+        ASSERT_TRUE(resetEEPROM());
+        const auto defaultMincheck = rxConfig()->mincheck;
+        strcpy(pilotConfigMutable()->craftName, "MigrationControl");
+        pidProfilesMutable(0)->pid[PID_ROLL].P = 67;
+        rxConfigMutable()->mincheck = 1042;
+        ASSERT_NE(rxConfig()->mincheck, defaultMincheck);
+        writeConfigToEEPROM();
+        ASSERT_TRUE(isEEPROMStructureValid());
+
+        // Edit only the RX PG record in a real, structurally valid retained image.
+        const auto readLe16 = [](const uint8_t *bytes) {
+            return static_cast<size_t>(bytes[0] | (static_cast<unsigned>(bytes[1]) << 8));
+        };
+        size_t target = 0;
+        size_t footer = 2;  // version and magic precede the PG records
+        while (footer + 4 <= sizeof(eepromData) && readLe16(eepromData + footer) != 0) {
+            const auto recordSize = readLe16(eepromData + footer);
+            ASSERT_GE(recordSize, 6U);
+            ASSERT_LE(footer + recordSize + 4, sizeof(eepromData));
+            if (readLe16(eepromData + footer + 2) == PG_RX_CONFIG) {
+                target = footer;
+            }
+            footer += recordSize;
+        }
+        ASSERT_NE(target, 0U);
+        ASSERT_LE(footer + 4, sizeof(eepromData));
+        if (missingRecord) {
+            const auto recordSize = readLe16(eepromData + target);
+            memmove(eepromData + target, eepromData + target + recordSize, footer + 2 - target - recordSize);
+            footer -= recordSize;
+        } else {
+            eepromData[target + 4] ^= 1U;
+        }
+        const uint16_t crc = ~crc16_ccitt_update(0xffffU, eepromData, footer + 2);
+        eepromData[footer + 2] = static_cast<uint8_t>(crc >> 8);
+        eepromData[footer + 3] = static_cast<uint8_t>(crc);
+        ASSERT_TRUE(isEEPROMVersionValid());
+        ASSERT_TRUE(isEEPROMStructureValid());
+        pgResetAll();
+
+        runInitEepromSequence();
+
+        EXPECT_FALSE(s_failureCalled);
+        EXPECT_STREQ(pilotConfig()->craftName, "MigrationControl");
+        EXPECT_EQ(pidProfiles(0)->pid[PID_ROLL].P, 67);
+        EXPECT_EQ(rxConfig()->mincheck, defaultMincheck);
+        EXPECT_TRUE(isEEPROMStructureValid());
+    }
+}
+
+TEST_F(Phase8MavlinkBootTest, AuditTel7_WrongBoardOrBadCrcStillResetsTheImage)
+{
+    for (const bool wrongBoard : {false, true}) {
+        SCOPED_TRACE(wrongBoard ? "wrong board" : "bad CRC");
+        ASSERT_TRUE(resetEEPROM());
+        const uint8_t defaultRollP = pidProfiles(0)->pid[PID_ROLL].P;
+        strcpy(pilotConfigMutable()->craftName, "ForeignOrCorrupt");
+        pidProfilesMutable(0)->pid[PID_ROLL].P = 67;
+        if (wrongBoard) {
+            strcpy(systemConfigMutable()->boardIdentifier, "TEST");
+        }
+        writeConfigToEEPROM();
+        ASSERT_TRUE(isEEPROMStructureValid());
+        if (!wrongBoard) {
+            eepromData[8] ^= 1U;
+            ASSERT_FALSE(isEEPROMStructureValid());
+        }
+        pgResetAll();
+
+        runInitEepromSequence();
+
+        EXPECT_FALSE(s_failureCalled);
+        EXPECT_STREQ(systemConfig()->boardIdentifier, TARGET_BOARD_IDENTIFIER);
+        EXPECT_STRNE(pilotConfig()->craftName, "ForeignOrCorrupt");
+        EXPECT_EQ(pidProfiles(0)->pid[PID_ROLL].P, defaultRollP);
+        EXPECT_TRUE(isEEPROMStructureValid());
+    }
 }

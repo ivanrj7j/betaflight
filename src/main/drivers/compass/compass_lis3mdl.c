@@ -103,18 +103,28 @@
 #define LIS3MDL_FAST_READ           0x80  // Default 0
 #define LIS3MDL_BDU                 0x40  // Default 0
 
+static bool lis3mdlPendingRead = true;
+
 static bool lis3mdlRead(magDev_t * mag, int16_t *magData)
 {
     static uint8_t buf[6];
-    static bool pendingRead = true;
 
     extDevice_t *dev = &mag->dev;
 
-    if (pendingRead) {
+    if (lis3mdlPendingRead) {
         // ST LIS3MDL Datasheet DS9463 Sec 5.1.1: MSb=1 (0x80) enables multi-byte I2C sub-address auto-increment
         if (busReadRegisterBufferStart(dev, LIS3MDL_REG_OUT_X_L | 0x80, buf, sizeof(buf))) {
-            pendingRead = false;
+            lis3mdlPendingRead = false;
         }
+        return false;
+    }
+
+    bool busError = false;
+    if (busBusy(dev, &busError)) {
+        return false;
+    }
+    if (busError) {
+        lis3mdlPendingRead = true;
         return false;
     }
 
@@ -122,7 +132,7 @@ static bool lis3mdlRead(magDev_t * mag, int16_t *magData)
     magData[Y] = (int16_t)(buf[3] << 8 | buf[2]) / 4;
     magData[Z] = (int16_t)(buf[5] << 8 | buf[4]) / 4;
 
-    pendingRead = true;
+    lis3mdlPendingRead = true;
 
     return true;
 }
@@ -130,6 +140,7 @@ static bool lis3mdlRead(magDev_t * mag, int16_t *magData)
 static bool lis3mdlInit(magDev_t *mag)
 {
     extDevice_t *dev = &mag->dev;
+    lis3mdlPendingRead = true;
 
     busDeviceRegister(dev);
 

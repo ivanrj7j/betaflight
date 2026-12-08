@@ -131,6 +131,10 @@ void ariesLoggerTaskResetTiming(void)
 
 void ariesLoggerTaskStep(uint32_t currentTimeUs)
 {
+    if (ARMING_FLAG(ARMED) && !ariesLoggerIsRecording()) {
+        ariesLoggerRetryPendingStart();
+    }
+
     if (ARMING_FLAG(ARMED) && ariesLoggerIsRecording()) {
         const uint32_t samplePeriodUs = ariesLoggerIsBusy() ? 50000U : 20000U;
         if (!s_ariesLoggerLastSampleValid ||
@@ -146,6 +150,9 @@ void ariesLoggerTaskStep(uint32_t currentTimeUs)
     }
 
     (void)ariesLoggerService(currentTimeUs);
+    if (ARMING_FLAG(ARMED) && !ariesLoggerIsRecording()) {
+        ariesLoggerRetryPendingStart();
+    }
 }
 
 #endif // USE_ARIES_SPI3_LOGGER

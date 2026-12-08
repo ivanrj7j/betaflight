@@ -56,10 +56,13 @@ extern "C" {
     #include "pg/pg.h"
     #include "pg/pg_ids.h"
     #include "pg/pilot.h"
+    #include "platform/i2c_aries.h"
     #include "sensors/adcinternal.h"
     #include "sensors/barometer.h"
     #include "sensors/battery.h"
     #include "sensors/compass.h"
+    #include "sensors/current.h"
+    #include "sensors/voltage.h"
     #include "sensors/current.h"
     #include "sensors/sensors.h"
     #include "sensors/voltage.h"
@@ -81,6 +84,7 @@ extern "C" {
     void schedulerIgnoreTaskExecRate(void) {}
     void schedulerSetNextStateTime(timeDelta_t) {}
     void ledSet(int, bool) {}
+    uint16_t getVrefMv(void) { return 3300U; }
     bool isEepromWriteInProgress(void) { return false; }
     void changePidProfileFromCellCount(uint8_t) {}
     bool mixerIsOutputSaturated(int, float) { return false; }
@@ -117,6 +121,7 @@ struct VirtualI2cBusSim {
     bool enabled = false;
     bool hangStas = false;
     bool hangTxc = false;
+    bool holdReadAddressTxc = false;
     bool hangStps = false;
     uint8_t txFifo[16] = {};
     uint8_t txCount = 0;
@@ -136,6 +141,7 @@ struct VirtualI2cBusSim {
         enabled = false;
         hangStas = false;
         hangTxc = false;
+        holdReadAddressTxc = false;
         hangStps = false;
         txCount = 0;
         rxCount = 0;
@@ -210,7 +216,9 @@ static void sim_i2c_mmio_hook(uint8_t busIdx, uint8_t regOffset, uint8_t value, 
 
             if (isRead) {
                 sim.readBurstCount++;
-                if (!sim.hangTxc) {
+                if (sim.holdReadAddressTxc) {
+                    hw.SR0 &= ~THEJAS32_I2C_SR0_TxC;
+                } else if (!sim.hangTxc) {
                     hw.SR0 |= 0x10U; // TxC
                 }
                 if (!slave || slave->nackAddr) {
@@ -487,6 +495,192 @@ TEST_F(AriesPhase6I2cSensorsTest, Test05_NackAndFloatingBusTimeout_BoundedRecove
     EXPECT_GE(i2cGetErrorCounter(), initialErrs + 2U);
 }
 
+TEST_F(AriesPhase6I2cSensorsTest, AuditDrv7_PhaseTimeoutRequiresStopToStillBePending)
+{
+    struct StopObservation {
+        int offsetUs;
+        bool ready;
+    };
+    const StopObservation cases[] = {{-1, false}, {0, false}, {1, false}, {-1, true}, {0, true}, {1, true}};
+    for (const auto &observation : cases) {
+        SCOPED_TRACE(::testing::Message() << "offset " << observation.offsetUs << ", ready " << observation.ready);
+        i2cPinConfigure(i2cConfig(0));
+        i2cInit(I2CDEV_0);
+        auto &bus = g_i2cSim[0];
+        bus.reset();
+        bus.enabled = true;
+        bus.slaveCount = 1;
+        bus.slaves[0].addr7 = 0x76;
+        bus.hangStps = true;
+        thejas32_host_mcycle_set(100ULL * (UINT32_MAX - 999U));
+        const auto initialTime = micros();
+        const auto errors = i2cGetErrorCounter();
+        uint8_t tx = 0x7a;
+        ASSERT_TRUE(i2cWriteBuffer(I2CDEV_0, 0x76, 0x15, 1, &tx));
+        bool error = false;
+        ASSERT_TRUE(i2cBusy(I2CDEV_0, &error));
+
+        thejas32_host_mcycle_advance(100ULL * (THEJAS32_I2C_STEP_TIMEOUT_US + observation.offsetUs));
+        EXPECT_LT(micros(), initialTime);
+        if (observation.ready) {
+            THEJAS32_I2C(0).SR0 |= THEJAS32_I2C_SR0_STPS;
+        } else if (observation.offsetUs < 0) {
+            EXPECT_TRUE(i2cBusy(I2CDEV_0, &error));
+            EXPECT_FALSE(error);
+            EXPECT_EQ(i2cGetErrorCounter(), errors);
+            thejas32_host_mcycle_advance(100U);
+        }
+        EXPECT_FALSE(i2cBusy(I2CDEV_0, &error));
+        EXPECT_EQ(error, !observation.ready);
+        EXPECT_EQ(i2cGetErrorCounter() - errors, observation.ready ? 0 : 1);
+        EXPECT_FALSE(i2cBusy(I2CDEV_0, &error));
+        EXPECT_EQ(i2cGetErrorCounter() - errors, observation.ready ? 0 : 1);
+
+        bus.hangStps = false;
+        EXPECT_TRUE(i2cWrite(I2CDEV_0, 0x76, 0x15, tx));
+        EXPECT_EQ(bus.slaves[0].regs[0x15], tx);
+    }
+}
+
+TEST_F(AriesPhase6I2cSensorsTest, AuditI2c2Probe_ReadyTransmitSurvivesLatePollAndPreservesErrors)
+{
+    // The probe saw TxC already set in both phase 3 and phase 5 with SR1 clear.
+    for (const bool read : {false, true}) {
+        for (const bool nack : {false, true}) {
+            SCOPED_TRACE(::testing::Message() << "read address " << read << ", NACK " << nack);
+            auto &bus = g_i2cSim[2];
+            bus.reset();
+            i2cPinConfigure(i2cConfig(0));
+            i2cInit(I2CDEV_2);
+            bus.enabled = true;
+            bus.slaveCount = 1;
+            bus.slaves[0].addr7 = 0x48;
+            bus.slaves[0].regs[0] = 0x23;
+            bus.slaves[0].regs[1] = 0xd0;
+            bus.hangTxc = !read;
+            bus.holdReadAddressTxc = read;
+            auto &hw = THEJAS32_I2C(2);
+            hw.SR0 = THEJAS32_I2C_SR0_TxFFE | THEJAS32_I2C_SR0_RxFFE;
+            const auto errors = i2cGetErrorCounter();
+            uint8_t input = 0xc3;
+            uint8_t output[2] = {0xaa, 0x55};
+
+            if (read) {
+                ASSERT_TRUE(i2cReadBuffer(I2CDEV_2, 0x48, 0, sizeof(output), output));
+                ASSERT_EQ(bus.readBurstCount, 1U);
+            } else {
+                ASSERT_TRUE(i2cWriteBuffer(I2CDEV_2, 0x48, 1, 1, &input));
+                ASSERT_EQ(bus.writeBurstCount, 1U);
+            }
+            const auto seq = ariesI2cGetLastSeq(I2CDEV_2);
+            ASSERT_NE(seq, 0U);
+            ASSERT_TRUE(i2cDevice[I2CDEV_2].state.busy);
+            ASSERT_EQ(hw.SR0 & THEJAS32_I2C_SR0_TxC, 0U);
+
+            // In the model the hardware responds promptly, but thread-mode polling is delayed.
+            thejas32_host_mcycle_advance(100ULL * 100U);
+            hw.SR0 = read ? 0xbaU : 0x19U;
+            hw.SR1 = nack ? THEJAS32_I2C_SR1_NACK : 0;
+            thejas32_host_mcycle_advance(100ULL * (2757U - 100U));
+            bool error = false;
+            EXPECT_FALSE(ariesI2cQuerySeq(I2CDEV_2, seq, &error));
+            EXPECT_EQ(error, nack);
+            EXPECT_EQ(i2cGetErrorCounter(), errors + (nack ? 1U : 0U));
+            EXPECT_EQ(hw.CR, THEJAS32_I2C_CR_STOP);
+            if (read) {
+                EXPECT_EQ(output[0], nack ? 0xaa : 0x23);
+                EXPECT_EQ(output[1], nack ? 0x55 : 0xd0);
+            }
+
+            bus.hangTxc = bus.holdReadAddressTxc = false;
+            bus.slaves[0].regs[1] = 0xd0;
+            ASSERT_TRUE(i2cRead(I2CDEV_2, 0x48, 0, sizeof(output), output));
+            EXPECT_EQ(output[0], 0x23);
+            EXPECT_EQ(output[1], 0xd0);
+            EXPECT_FALSE(ariesI2cQuerySeq(I2CDEV_2, seq, &error));
+            EXPECT_EQ(error, nack);
+            EXPECT_EQ(i2cGetErrorCounter(), errors + (nack ? 1U : 0U));
+        }
+    }
+}
+
+TEST_F(AriesPhase6I2cSensorsTest, AuditI2c2Probe_AdcServicesLiveTransferOnNextMainTick)
+{
+    i2cPinConfigure(i2cConfig(0));
+    i2cInit(I2CDEV_2);
+    auto &bus = g_i2cSim[2];
+    bus.enabled = true;
+    bus.slaveCount = 1;
+    bus.slaves[0].addr7 = 0x48;
+    bus.hangTxc = true;
+    auto &hw = THEJAS32_I2C(2);
+    hw.SR0 = THEJAS32_I2C_SR0_TxFFE | THEJAS32_I2C_SR0_RxFFE;
+    adcInit(adcConfig());
+    const auto errors = i2cGetErrorCounter();
+    ariesAdcUpdate(micros());
+    ASSERT_TRUE(i2cDevice[I2CDEV_2].state.busy);
+    ASSERT_EQ(bus.writeBurstCount, 1U);
+
+    thejas32_host_mcycle_advance(100ULL * 100U);
+    hw.SR0 = 0x19U;
+    bus.hangTxc = false;
+    bus.slaves[0].regs[0] = 0x23;
+    bus.slaves[0].regs[1] = 0xd0;
+    // The nominal 1 ms system task ran, even though the ADC admission interval is 1.5 ms.
+    thejas32_host_mcycle_advance(100ULL * 900U);
+    ariesAdcUpdate(micros());
+    EXPECT_EQ(hw.CR, THEJAS32_I2C_CR_STOP);
+    EXPECT_EQ(bus.writeBurstCount, bus.readBurstCount + 1U);
+
+    // The next visit is delayed like the probe's 2.757 ms gap from admission.
+    thejas32_host_mcycle_advance(100ULL * 1757U);
+    ariesAdcUpdate(micros());
+    for (unsigned i = 0; i < 4 && !adcIsChannelValid(ADC_BATTERY); ++i) {
+        thejas32_host_mcycle_advance(100ULL * 1000U);
+        ariesAdcUpdate(micros());
+    }
+    EXPECT_EQ(i2cGetErrorCounter(), errors);
+    EXPECT_TRUE(adcIsChannelValid(ADC_BATTERY));
+    EXPECT_NEAR(static_cast<double>(adcGetValue(ADC_BATTERY)), 1422.0, 3.0);
+    EXPECT_EQ(bus.readBurstCount, 1U);
+}
+
+TEST_F(AriesPhase6I2cSensorsTest, AuditDrv7_ProgressCannotExtendTheTransactionDeadline)
+{
+    i2cPinConfigure(i2cConfig(0));
+    i2cInit(I2CDEV_0);
+    auto &bus = g_i2cSim[0];
+    bus.enabled = true;
+    bus.slaveCount = 1;
+    bus.slaves[0].addr7 = 0x76;
+    bus.slaves[0].regs[0x10] = 0x67;
+    bus.hangStas = bus.hangTxc = bus.hangStps = true;
+    THEJAS32_I2C(0).SR0 = THEJAS32_I2C_SR0_TxFFE;
+    uint8_t rx = 0;
+    ASSERT_TRUE(i2cReadBuffer(I2CDEV_0, 0x76, 0x10, 1, &rx));
+    bool error = false;
+    const auto errors = i2cGetErrorCounter();
+
+    // Each phase observes a status before its own timeout, but the total reaches 10 ms.
+    for (const uint8_t status : {THEJAS32_I2C_SR0_STAS, THEJAS32_I2C_SR0_TxC,
+                                  THEJAS32_I2C_SR0_STPS, THEJAS32_I2C_SR0_TxC}) {
+        thejas32_host_mcycle_advance(100ULL * (I2C_TIMEOUT_US / 5));
+        if (status == THEJAS32_I2C_SR0_STPS) {
+            THEJAS32_I2C(0).SR0 &= ~THEJAS32_I2C_SR0_TxC;
+        }
+        THEJAS32_I2C(0).SR0 |= status;
+        ASSERT_TRUE(i2cBusy(I2CDEV_0, &error));
+        ASSERT_FALSE(error);
+    }
+    ASSERT_EQ(rx, 0x67);
+    thejas32_host_mcycle_advance(100ULL * (I2C_TIMEOUT_US / 5));
+    THEJAS32_I2C(0).SR0 |= THEJAS32_I2C_SR0_STPS;
+
+    EXPECT_FALSE(i2cBusy(I2CDEV_0, &error));
+    EXPECT_TRUE(error);
+    EXPECT_EQ(i2cGetErrorCounter(), errors + 1U);
+}
+
 // =============================================================================
 // TEST 06: Split-Tick ADS1015 (U9 @ 0x48 on I2C2), Scaling, Clamping & NACK Backoff
 // =============================================================================
@@ -551,6 +745,96 @@ TEST_F(AriesPhase6I2cSensorsTest, Test06_Ads1015SplitTickAdc_ScalingNegativeClam
     EXPECT_EQ(g_i2cSim[2].writeBurstCount, writesAfterNack);
 }
 
+TEST_F(AriesPhase6I2cSensorsTest, AuditDrv1_StaleAdcNeverAddsPhantomConsumption)
+{
+    for (const bool failRead : {false, true}) {
+        SCOPED_TRACE(failRead ? "read failure" : "configuration failure");
+        i2cPinConfigure(i2cConfig(0));
+        i2cInit(I2CDEV_2);
+        auto &bus = g_i2cSim[2];
+        bus.reset();
+        bus.enabled = true;
+        bus.slaveCount = 1;
+        auto &u9 = bus.slaves[0];
+        u9.addr7 = 0x48;
+        adcInit(adcConfig());
+        currentMeterADCInit();
+        voltageMeterADCInit();
+        timeUs_t now = UINT32_MAX - 25000U;
+        auto step = [&] {
+            now += 2000U;
+            thejas32_host_mcycle_advance(100ULL * 2000U);
+            ariesAdcUpdate(now);
+        };
+
+        step();  // configure battery channel
+        u9.regs[0] = 0x23;
+        u9.regs[1] = 0xd0;
+        step();
+        step();  // publish battery and configure current
+        u9.regs[0] = 0x33;
+        u9.regs[1] = 0xd0;
+        step();
+        step();  // publish current
+        ASSERT_GT(adcGetValue(ADC_BATTERY), 0U);
+        ASSERT_GT(adcGetValue(ADC_CURRENT), 0U);
+        voltageMeterADCRefresh();
+        voltageMeter_t initialVoltage{};
+        voltageMeterADCRead(VOLTAGE_SENSOR_ADC_VBAT, &initialVoltage);
+        ASSERT_GT(initialVoltage.unfiltered, 0);
+        currentMeterADCRefresh(100000);
+        currentMeter_t initial{};
+        currentMeterADCRead(&initial);
+        ASSERT_GT(initial.amperageLatest, 0);
+
+        // Let the read start before injecting a write fault at the next channel.
+        if (!failRead) {
+            step();
+        }
+        u9.nackAddr = true;
+        const auto startErrors = i2cGetErrorCounter();
+        for (unsigned i = 0; i < 1000; ++i) {
+            step();
+        }
+        ASSERT_GT(i2cGetErrorCounter(), startErrors);
+
+        currentMeter_t baseline{};
+        currentMeterADCRead(&baseline);
+        voltageMeter_t staleVoltageBefore{};
+        voltageMeterADCRefresh();
+        voltageMeterADCRead(VOLTAGE_SENSOR_ADC_VBAT, &staleVoltageBefore);
+        for (unsigned i = 0; i < 50; ++i) {
+            for (unsigned j = 0; j < 10; ++j) {
+                step();
+            }
+            voltageMeterADCRefresh();
+            currentMeterADCRefresh(20000);
+        }
+        currentMeter_t stale{};
+        currentMeterADCRead(&stale);
+        EXPECT_EQ(stale.mAhDrawn, baseline.mAhDrawn);
+        voltageMeter_t staleVoltageAfter{};
+        voltageMeterADCRead(VOLTAGE_SENSOR_ADC_VBAT, &staleVoltageAfter);
+        EXPECT_EQ(staleVoltageAfter.displayFiltered, staleVoltageBefore.displayFiltered);
+
+        u9.nackAddr = false;
+        for (unsigned i = 0; i < 100; ++i) {
+            u9.regs[0] = 0x33;
+            u9.regs[1] = 0xd0;
+            step();
+        }
+        currentMeterADCRefresh(100000);
+        voltageMeterADCRefresh();
+        voltageMeter_t recoveredVoltage{};
+        voltageMeterADCRead(VOLTAGE_SENSOR_ADC_VBAT, &recoveredVoltage);
+        EXPECT_GT(recoveredVoltage.unfiltered, initialVoltage.unfiltered);
+        currentMeter_t recovered{};
+        currentMeterADCRead(&recovered);
+        EXPECT_GT(recovered.amperageLatest, 0);
+        EXPECT_LE(recovered.mAhDrawn - stale.mAhDrawn, initial.amperageLatest / 3600 + 1);
+    }
+}
+
 // =============================================================================
 // TEST 07: Real Upstream BMP388 Driver Over ARIES I2C0 (Provisional Selection)
 // =============================================================================
@@ -599,6 +883,42 @@ TEST_F(AriesPhase6I2cSensorsTest, Test07_Bmp388ProvisionalBaro_ProbeCalibStagger
     t += 1000U;
     baroUpdate(t); // PRESSURE_SAMPLE -> computes pressure & temperature cleanly
     EXPECT_GT(baro.pressure, 0);
+
+    // DRV-2. The pressure timestamp must advance only for a completed data read.
+    const auto validTimestamp = baro.lastDataTimeUs;
+    const auto validPressure = baro.pressure;
+    ASSERT_EQ(validTimestamp, t);
+    // After a pressure sample, BMP388 cycles through the three temperature states.
+    for (unsigned i = 0; i < 3; ++i) {
+        baroUpdate(t += 1000U);
+    }
+    baroUpdate(t += 1000U);  // start forced pressure conversion
+    const auto errors = i2cGetErrorCounter();
+    bmp.nackAddr = true;
+    baroUpdate(t += 20000U);
+    baroUpdate(t += 1000U);
+    EXPECT_GT(i2cGetErrorCounter(), errors);
+    EXPECT_EQ(baro.lastDataTimeUs, validTimestamp);
+    EXPECT_EQ(baro.pressure, validPressure);
+    bmp.nackAddr = false;
+    for (unsigned i = 0; i < 6; ++i) {
+        baroUpdate(t += 20000U);
+    }
+    EXPECT_GT(baro.lastDataTimeUs, validTimestamp);
+
+    // A failed forced-conversion write cannot make the existing sensor registers fresh.
+    const auto beforeFailedConversion = baro.lastDataTimeUs;
+    for (unsigned i = 0; i < 3; ++i) {
+        baroUpdate(t += 1000U);
+    }
+    const auto conversionErrors = i2cGetErrorCounter();
+    bmp.nackAddr = true;
+    baroUpdate(t += 1000U);
+    bmp.nackAddr = false;
+    baroUpdate(t += 20000U);
+    baroUpdate(t += 1000U);
+    EXPECT_GT(i2cGetErrorCounter(), conversionErrors);
+    EXPECT_EQ(baro.lastDataTimeUs, beforeFailedConversion);
 }
 
 // =============================================================================
@@ -642,6 +962,28 @@ TEST_F(AriesPhase6I2cSensorsTest, Test08_Lis3mdlProvisionalCompass_PgConfigFixPr
     EXPECT_EQ((int)mag.magADC.x, 100);
     EXPECT_EQ((int)mag.magADC.y, -200);
     EXPECT_EQ((int)mag.magADC.z, 300);
+
+    // DRV-2. Another client can overwrite controller-wide status after a failed read.
+    mag.isNewMagADCFlag = false;
+    magSlv.nackAddr = true;
+    compassUpdate(115000U);
+    g_i2cSim[0].slaveCount = 2;
+    auto &other = g_i2cSim[0].slaves[1];
+    other.addr7 = 0x76;
+    other.regs[0] = 0x50;
+    uint8_t identity = 0;
+    ASSERT_TRUE(i2cRead(I2CDEV_0, other.addr7, 0, 1, &identity));
+    ASSERT_EQ(identity, 0x50);
+    compassUpdate(116000U);
+    EXPECT_FALSE(mag.isNewMagADCFlag);
+    EXPECT_EQ(mag.magADC.x, 100);
+
+    magSlv.nackAddr = false;
+    magSlv.regs[0x28] = 0x94;
+    compassUpdate(130000U);
+    compassUpdate(131000U);
+    EXPECT_TRUE(mag.isNewMagADCFlag);
+    EXPECT_EQ(mag.magADC.x, 101);
 }
 
 // =============================================================================

@@ -100,6 +100,9 @@ typedef struct extDevice_s {
         } spi;
         struct extI2C_s {
             uint8_t address;
+            uint32_t asyncSeq;
+            bool asyncPending;
+            bool asyncFailed;
         } i2c;
         struct extMpuSlave_s {
             uint8_t address;
