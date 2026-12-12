@@ -134,6 +134,7 @@ cat << 'EOF'
             "rebuild-after",
             "temp/debug-probe-restore",
             "optimization/nidar-v2-2-footprint-and-nav",
+            "optimization/m10-gps-betaflight-test",
         )
         for branch in permitted:
             with self.subTest(branch=branch):

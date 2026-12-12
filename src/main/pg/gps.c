@@ -39,7 +39,11 @@ PG_RESET_TEMPLATE(gpsConfig_t, gpsConfig,
     .provider = GPS_UBLOX,
 #endif
     .sbasMode = SBAS_NONE,
+#if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
+    .autoConfig = GPS_AUTOCONFIG_OFF,
+#else
     .autoConfig = GPS_AUTOCONFIG_ON,
+#endif
     .autoBaud = GPS_AUTOBAUD_OFF,
     .gps_ublox_acquire_model = UBLOX_MODEL_STATIONARY,
     .gps_ublox_flight_model = UBLOX_MODEL_AIRBORNE_4G,
@@ -56,7 +60,11 @@ PG_RESET_TEMPLATE(gpsConfig_t, gpsConfig,
 #else
     .gps_uart = SERIAL_PORT_NONE,
 #endif
+#if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
+    .gps_baud = BAUD_230400,
+#else
     .gps_baud = BAUD_57600,
+#endif
 );
 
 #endif // USE_GPS

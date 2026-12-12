@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <sstream>
 #include <vector>
 
 #include "gtest/gtest.h"
@@ -83,6 +84,17 @@ unsigned feed(const Bytes &frame)
         published += gpsNewFrame(byte);
     }
     return published;
+}
+
+Bytes capturedHex(const char *hex)
+{
+    std::istringstream input(hex);
+    Bytes bytes;
+    unsigned value;
+    while (input >> std::hex >> value) {
+        bytes.push_back(static_cast<uint8_t>(value));
+    }
+    return bytes;
 }
 
 class AriesPhase7NavPvtTest : public testing::Test {
@@ -226,6 +238,72 @@ TEST_F(AriesPhase7NavPvtTest, RepeatedMeasurementEpochDoesNotRepublishPositionOr
     EXPECT_EQ(gpsSol.llh.lat, latitude + 1000);
     EXPECT_EQ(gpsSol.velned.velE, 400);
     EXPECT_EQ(gpsSol.navIntervalMs, 100u);
+}
+
+TEST_F(AriesPhase7NavPvtTest, PhysicalM10Packets_DropAndRecoverFixWithoutConfusingChecksumWithValidity)
+{
+    // Arrange: full, unmodified 100-byte UBX NAV-PVT packets from the outdoor
+    // 20:54:38 and indoor 20:31:48 COM9 captures. All three pass UBX checksum;
+    // the middle packet says fixType=3 but clears gnssFixOK.
+    const Bytes outdoorFix = capturedHex(
+        "B5 62 01 07 5C 00 20 F2 34 22 EA 07 0C 0C 0F 18 25 37 1F 00 00 00 10 FC E4 0B 03 01 AA 06 "
+        "65 68 AB 2D 56 9D FE 05 B5 F0 FE FF 78 60 00 00 FD 0B 00 00 AC 1D 00 00 42 FE FF FF F8 FE FF FF "
+        "74 00 00 00 07 02 00 00 CC 03 22 02 69 02 00 00 BD 3E 2F 00 21 01 00 00 5C 40 56 2F 00 00 00 00 "
+        "00 00 00 00 86 A0");
+    const Bytes indoorInvalid = capturedHex(
+        "B5 62 01 07 5C 00 00 09 20 22 EA 07 0C 0C 0F 01 2E 37 9B 00 00 00 98 CA B0 2F 03 00 EA 04 "
+        "23 71 AB 2D AF A4 FE 05 E3 C5 FD FF A5 35 FF FF 12 6A 00 00 D3 44 01 00 A3 01 00 00 53 00 00 00 "
+        "CC 0B 00 00 AB 01 00 00 1C 56 00 02 18 17 00 00 00 F9 41 00 0F 27 00 00 5C 40 56 2F 00 00 00 00 "
+        "00 00 00 00 7A F6");
+    const Bytes outdoorRecovery = capturedHex(
+        "B5 62 01 07 5C 00 28 F9 34 22 EA 07 0C 0C 0F 18 27 37 1F 00 00 00 42 3A F9 FF 03 01 AA 06 "
+        "FB 67 AB 2D 9E 9D FE 05 67 E7 FE FF 29 57 00 00 6E 0B 00 00 81 1A 00 00 00 00 00 00 0E FF FF FF "
+        "49 FD FF FF F2 00 00 00 CC 03 22 02 9E 05 00 00 04 4D 2F 00 21 01 00 00 5C 40 56 2F 00 00 00 00 "
+        "00 00 00 00 A1 DB");
+    ASSERT_EQ(outdoorFix.size(), 100u);
+    ASSERT_EQ(indoorInvalid.size(), 100u);
+    ASSERT_EQ(outdoorRecovery.size(), 100u);
+
+    // Act and assert: a decoded 3D fix is usable only with gnssFixOK set.
+    EXPECT_EQ(feed(outdoorFix), 1u);
+    EXPECT_TRUE(STATE(GPS_FIX));
+    EXPECT_EQ(gpsSol.numSat, 6u);
+    EXPECT_EQ(gpsSol.llh.lat, 100572502);
+    EXPECT_EQ(gpsSol.llh.lon, 766208101);
+    EXPECT_EQ(gpsSol.llh.altCm, 2469);
+    EXPECT_EQ(gpsSol.dop.pdop, 289u);
+
+    EXPECT_EQ(feed(indoorInvalid), 1u);
+    EXPECT_FALSE(STATE(GPS_FIX));
+    EXPECT_EQ(gpsSol.numSat, 4u);
+    EXPECT_EQ(gpsSol.llh.lat, 100574383);
+    EXPECT_EQ(gpsSol.llh.lon, 766210339);
+
+    EXPECT_EQ(feed(outdoorRecovery), 1u);
+    EXPECT_TRUE(STATE(GPS_FIX));
+    EXPECT_EQ(gpsSol.numSat, 6u);
+    EXPECT_EQ(gpsSol.llh.lat, 100572574);
+    EXPECT_EQ(gpsSol.llh.lon, 766207995);
+}
+
+TEST_F(AriesPhase7NavPvtTest, PhysicalM10Valid2D_ReportsCoordinatesWithoutClaiming3DFix)
+{
+    // Arrange: the complete indoor 20:31:46 frame. UBX checksum A3 07 is
+    // valid and gnssFixOK=1, but fixType=2 with only three satellites used.
+    const Bytes indoor2D = capturedHex(
+        "B5 62 01 07 5C 00 30 01 20 22 EA 07 0C 0C 0F 01 2C 37 92 00 00 00 D6 CA B0 2F 02 01 EA 03 "
+        "44 70 AB 2D C0 A4 FE 05 E5 E1 FD FF A7 51 FF FF 83 5E 00 00 CC 28 01 00 CF 04 00 00 D8 00 00 00 "
+        "73 05 00 00 E2 04 00 00 1C 56 00 02 7F 20 00 00 59 9E 41 00 56 03 00 00 5C 40 56 2F 00 00 00 00 "
+        "00 00 00 00 A3 07");
+    ASSERT_EQ(indoor2D.size(), 100u);
+
+    // Act and assert: the position remains useful for diagnosis, while the
+    // Betaflight usable-fix flag correctly requires a valid 3D solution.
+    EXPECT_EQ(feed(indoor2D), 1u);
+    EXPECT_FALSE(STATE(GPS_FIX));
+    EXPECT_EQ(gpsSol.numSat, 3u);
+    EXPECT_EQ(gpsSol.llh.lat, 100574400);
+    EXPECT_EQ(gpsSol.llh.lon, 766210116);
 }
 
 } // namespace

@@ -93,6 +93,10 @@
 #undef USE_VTX_RTC6705_SOFTSPI
 #undef USE_SERVOS
 #undef USE_GPS
+#if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
+#define USE_GPS
+#define USE_GPS_UBLOX
+#endif
 #undef USE_GPS_PLUS_CODES
 #undef USE_GPS_RESCUE
 #undef USE_ALTITUDE_HOLD
@@ -335,6 +339,11 @@
 #define USE_UART2
 #define UART2_TX_PIN            PB4
 #define UART2_RX_PIN            PB5
+#if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
+#define GPS_UART                SERIAL_PORT_USART2
+#undef DEFAULT_FEATURES
+#define DEFAULT_FEATURES        FEATURE_GPS
+#endif
 
 // Motor PWM Actuator Outputs (Timer 1 Non-Blocking Deadline Scheduler)
 #define USE_PWM_OUTPUT

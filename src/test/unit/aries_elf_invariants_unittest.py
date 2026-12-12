@@ -497,9 +497,18 @@ class AriesElfInvariantsTest(unittest.TestCase):
     def test_10_no_temporary_probe_symbols_in_elf_or_map(self):
         """
         Audit 2 Cleanup:
-          Enforce complete removal of temporary debug probe objects/symbols from linked ELF & map.
+          Normal builds exclude temporary probe symbols. The explicitly
+          requested M10 bench probe instead must contain its GPS record.
         """
         _, map_text = parse_map_symbols(MAP_PATH)
+        if os.environ.get("ARIES_EXPECT_M10_PROBE") == "1":
+            self.assertIn("ariesProbeRecordGpsNavFrame", map_text)
+            self.assertIn("ariesProbeTickMain", map_text)
+            with open(BIN_PATH, "rb") as binary_file:
+                self.assertIn(b"[M10 rx=", binary_file.read())
+            for forbidden in ("gProbe", "probeTrap", "labRunTimer1Case"):
+                self.assertNotIn(forbidden, map_text)
+            return
         for forbidden in ("aries_probe", "gProbe", "probeTrap", "labRunTimer1Case"):
             self.assertNotIn(
                 forbidden,

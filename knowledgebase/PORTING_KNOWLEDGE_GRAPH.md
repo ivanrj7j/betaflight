@@ -1,6 +1,6 @@
 # Betaflight Porting Knowledge Graph: ARIES v3.0 (THEJAS32 / VEGA ET1031)
 
-This document synthesizes findings across all 25 hardware inspection logs, **14 retrospective logs from the previous porting attempt**, and **17 deep codebase evaluation nodes** into a unified, component-by-component architectural blueprint for porting Betaflight to the **ARIES v3.0** board powered by the **THEJAS32 SoC (VEGA ET1031 RISC-V RV32IM)**.
+This document synthesizes findings across all 25 hardware inspection logs, **14 retrospective logs from the previous porting attempt plus the M10 bench retrospective**, and **17 deep codebase evaluation nodes** into a unified, component-by-component architectural blueprint for porting Betaflight to the **ARIES v3.0** board powered by the **THEJAS32 SoC (VEGA ET1031 RISC-V RV32IM)**.
 
 > **Current Project Status (`2026-12-06`):** **Phases 01–20 COMPLETE** (`rebuild-after`). Optimization branch **`optimization/nidar-v2-2-footprint-and-nav`** tracks Phases 01–10 ([`optimization/README.md`](optimization/README.md)): **Audit Batch 1 (`RUN-1..5`) & Batch 3 (`NAV-1..8`) Remediated & Re-Verified (`62/62` C++ / `1,197` cases, `54/54` Python, `5` builds `10/10`, `8/8` [`SHA256SUMS`](../tempfiles/phase_10/SHA256SUMS))**; live re-flash of updated deliverables + attached gyro/ESC bench verification remains pending user.
 
@@ -12,6 +12,7 @@ It directly rectifies the historical planning and practical implementation mista
 * [Codebase Evaluations 01–17 Catalog](codebase_evaluations)
 * [Code Audit Catalog](code_audit)
 * [Integration Testing Reports Catalog](integration_testing)
+* [M10 GNSS Bench Testing](#4a-m10-gnss-bench-testing-temporary-sku12040)
 * [Critical Knowledge Gaps & Assumptions Register](CRITICAL_KNOWLEDGE_GAPS_AND_ASSUMPTIONS.md)
 * [NIDAR 2026-27 Rulebook Ver 2.2 Analysis](NIDAR_26_27_RULEBOOK_VER_2_2_ANALYSIS.md)
 * [Optimization & NIDAR Architecture Hub (`knowledgebase/optimization/`)](optimization/README.md)
@@ -214,6 +215,7 @@ graph TD
 * **Hardware IP & Clock Divisor**:
   * Synopsys 16550 UART0 at `0x10000100`, hardwired to Silicon Labs CP2102N USB-UART bridge.
   * Divisor @ 100 MHz APB: $\text{Divisor} = \frac{100,000,000}{16 \times 115200} = 54$ (`0x36`). Line control: 8-N-1 (`0x03`).
+* **Temporary UART2 M10 bench evidence:** [The 2026-12-12 test log](../logs/dev/gnss_testing_m10_2026_12_12.md) used GPS TX to ARIES J5_1 RX2 and UART2 divisor `27` to decode checksum-valid UBX from the tested Holybro SKU12040. This does not change UART0's 115200 monitor setting or establish production `USE_GPS` integration.
 * **Mandatory Dedicated Pin Tags**:
   * Betaflight's serial driver strips `MODE_RX` and `MODE_TX` and drops writes if pin tags are `0` (`NONE`).
   * Placeholder GPIO tags (`UART0_RX_PIN = PA31`, `UART0_TX_PIN = PA30`, `UART1_RX_PIN = PA17`, `UART1_TX_PIN = PA16`) are configured in `target.h` / `serial_uart_aries.c` to satisfy `uartSanitizeMode()`, while physical ET1031 `UART0`/`1`/`2` signals sit on dedicated SoC pins (`108/107`, `45/50`, `106/105`) separate from `GPIO0..31` ([`code_audit/18_TX_RX_I2C_ACCURACY_AUDIT.md`](code_audit/18_TX_RX_I2C_ACCURACY_AUDIT.md)).
@@ -407,7 +409,7 @@ graph LR
         L25["25_ESP32_Linker_RISCV"]
     end
 
-    subgraph RetroLogs ["Retrospective Audit Logs (01 - 14)"]
+    subgraph RetroLogs ["Retrospective Audit Logs (01 - 15)"]
         R01["01_Debug_Session (THRE Storm, Wire Pollution)"]
         R02["02_HAL_Progress (Hurdles H1-H22, No-XIP SRAM)"]
         R04["04_Test_Logs (0-RVC Audit, micros Reciprocal)"]
@@ -417,6 +419,12 @@ graph LR
         R09["09_Compilation_Guide (zicsr Flags)"]
         R10["10_Renode_Changes (Simulation Trap)"]
         R12["12_Run_Simulation (Fallback Falsification)"]
+        R15["15_M10_GNSS_Bench (UART2 Divisor 27, Indoor/Outdoor, LED Assumption)"]
+    end
+
+    subgraph BenchRecords ["Temporary Hardware Bench Records"]
+        B_M10["M10 SKU12040 on UART2: 198/211 Valid 3D Outdoors"]
+        B_M10_PROFILE["M10 Configurator Bench: UART2 UBX to MSP + Readable Probe; Physical Bench Pass"]
     end
 
     subgraph EvalNodes ["Ported Codebase Evaluations (01 - 19)"]
@@ -445,7 +453,7 @@ graph LR
         M1["Module 1: RV32IM Linker & SRAM Layout (0x00202000)"]
         M2["Module 2: Machine Boot & Trap Vector (__enable_irq)"]
         M3["Module 3: Monotonic mcycle/mcycleh Timebase (No udiv)"]
-        M4["Module 4: 16550 UART0 (Sync TX, Dedicated PA30/31 Pins)"]
+        M4["Module 4: 16550 Serial (UART0 USB; UART2 Bench RX)"]
         M5["Module 5: CONFIG_IN_RAM (8KB .bss @ 0x0023B640)"]
         M6["Module 6: PLIC & EXTI Single-ISR CTZ Dispatch"]
         M7["Module 7: Soft PWM via Timer 1 Non-Blocking Queue"]
@@ -534,6 +542,11 @@ graph LR
     E19 --> OP8 & OP10
     A19 --> M3 & M4 & M5 & M9
     A19 --> OP10 & E19
+    R15 --> B_M10
+    B_M10 --> M4
+    B_M10 --> B_M10_PROFILE
+    B_M10_PROFILE --> M4
+    B_M10 -. separate bench context .-> OP7
 ```
 
 ---
@@ -594,6 +607,23 @@ The following matrix synthesizes the line-by-line technical audits conducted on 
 | **[OP10 (Opt Phase 10)](../logs/dev/opt_phase_10_spi3_flight_logger_and_signoff.md)** · [Test Plan](../logs/dev/opt_phase_10_unit_test_plan.md) · [Guide](../logs/dev/opt_phase_10_implementation_guide.md) · [Fix Plan](../logs/dev/opt_phase_10_configurator_fix_plan.md) · [Batches 2 & 4](../logs/dev/opt_phase_10_audit_batches_2_4_remediation.md) · [Wire Script](../scripts/phase8_mavlink_test.py) | [`bus_spi_aries.c`](../src/platform/ARIES/bus_spi_aries.c), [`spi3_flash_aries.c`](../src/platform/ARIES/spi3_flash_aries.c), [`aries_logger.c`](../src/main/flight/aries_logger.c), [`aries_logger_task.c`](../src/main/flight/aries_logger_task.c), [`mavlink_log.c`](../src/main/telemetry/mavlink_log.c), [`mavlink.c`](../src/main/telemetry/mavlink.c), [`tasks.c`](../src/main/fc/tasks.c), [`init.c`](../src/main/fc/init.c), [`core.c`](../src/main/fc/core.c) | 11 Scored (**Updated 4-Pair Deliverables, Batches 1–4 Remediated, Host & Verifier PASS; Live Flash + Gyro/ESC Bench Pending**) | `bus_spi_aries.c` aliased unmapped controllers; `USE_FLASHFS`/`USE_BLACKBOX` forbidden (`target_config`); bare-board `COM9` earlier hit `NOGYRO BOOTGRACE` (`LOG_ENTRY {num_logs:0}`); `#undef USE_GPS`/`USE_FLIGHT_PLAN` remain gated pending `[PENDING CONFIRMATION 1..3]`; Post-Phase-10 Batches 1–4 (`RUN-1..5`, `NAV-1..8`, `DRV-1..8`, `TEL-1..8`) all remediated. | Flash updated [`betaflight_ARIESV3_bench.bin`](../tempfiles/phase_10/betaflight_ARIESV3_bench.bin) / [`betaflight_ARIESV3_mavlink_only.bin`](../tempfiles/phase_10/betaflight_ARIESV3_mavlink_only.bin) (allowing ~20–30 s on first empty-flash cold boot for `256 B` blank-tail scan under `500 us` cap) with attached Header J1 gyro to verify `WHO_AM_I != 0`, motor permutation, warm reset timing, stack watermark, and non-empty `SPI3` `LOG_DOWNLOAD` (`--log-only`), then reclaim temporary `UART0` MAVLink + enable Ph9 nav once `[PENDING CONFIRMATION 1..3]` locks. | **`65/65` C++ (`1,270/1,270` cases)** + **`54/54` Python** (`10/10` `aries_elf_invariants`, `6/6` `Phase10ArtifactTest` incl. non-empty `taskStackCheck` `160/128 B`, `6/6` `AriesBuildVerifyScriptTest`, `24/24` `AriesPhase8BenchTest`, `8/8` `AriesComProxyTest`) + **`8/8` [`SHA256SUMS`](../tempfiles/phase_10/SHA256SUMS)** + **`build_verify.sh` `10/10` across all 5 profiles** (`bench` `199,226 B`/`170,800 B` `6f7fe524...`, `bench_thin_probe` `200,314 B`/`171,864 B`, `mavlink_only` `147,038 B`/`117,432 B` `c037b78c...`, `mavlink_only_thin_probe` `147,902 B`/`118,264 B`, `LEAN_MSP` `152,134 B`/`124,100 B`; `0` RVC by hex-width & `c.*`, `0` M-ext, `0` FPU, `0` double-float). [Signoff](../logs/dev/opt_phase_10_spi3_flight_logger_and_signoff.md#phase-10-audit-batch-2--batch-4-remediation-sign-off) · [Batches 2 & 4](../logs/dev/opt_phase_10_audit_batches_2_4_remediation.md) |
 | **[E18](codebase_evaluations/18_EVAL_ARIES_FLIGHT_AND_RUNTIME_AUDIT.md)** | [Batch 3 flight audit](../logs/dev/phase_10_audit_batch_3_navigation_flight_control_failsafe.md) · [Batch 1 runtime audit](../logs/dev/phase_10_audit_batch_1_memory_runtime_build.md) · [Remediation signoff](../logs/dev/opt_phase_10_spi3_flight_logger_and_signoff.md#phase-10-audit-batch-1--batch-3-remediation-sign-off) | 5 scored (**Remediated: 9–10/10**) | Failed gyro reads reached controller, analog motor protocols/permutation mismatched backend, rescue could lose/retain wrong plan, runtime PID cap could be bypassed, and verifier/LTO stack checks missed aliased/elided cases. | All 13 findings (`RUN-1..5`, `NAV-1..8`) fixed in C, `build_verify.sh`, and test suites while preserving zero-struct motor defaults & failsafe stub interfaces. | **`62/62` C++ (`1,197/1,197` cases)** + **`54/54` Python** + **`5` builds `build_verify.sh` `10/10`** + **`8/8` `SHA256SUMS`** verified; physical attached-gyro/ESC/warm-reset/stack bench checks remain pending user. |
 | **[E19](codebase_evaluations/19_EVAL_ARIES_DRIVERS_TELEMETRY_STORAGE_AUDIT.md)** | [Batch 2 driver audit](../logs/dev/phase_10_audit_batch_2_drivers_sensors_board_integration.md) · [Batch 4 telemetry audit](../logs/dev/phase_10_audit_batch_4_telemetry_configuration_logging.md) · [Implementation guide](../logs/dev/opt_phase_10_audit_batches_2_4_implementation_guide.md) · [Regression baseline](../logs/dev/phase_10_audit_batches_2_4_regression_tests.md) · [Remediation signoff](../logs/dev/opt_phase_10_audit_batches_2_4_remediation.md) | 5 scored (**Remediated & D5 Re-Verified: 9–10/10**) | Stale/failed ADC masked drops, shared I2C clients overwrote errors/pre-TX flags (and initial `DRV-7` pre-step timeout + `adcLastPollUs` throttle caused 344 ready-phase I2C2 aborts in `i2c_betaflight.log`), SPI0 ignored transfer failures, motor/EXTI/UART ops risked partial pin/ISR state, and SPI3 logger lacked deferral/budget/cursor/erase safety, mission truthfulness, MSP idle timeout, and same-board PG migration. | All 16 findings (`DRV-1..8`, `TEL-1..8`) + Step D5 `I2C2`/`ADC` late-poll fix implemented cleanly (`I2C_TIMEOUT_US` first, step attempt before `THEJAS32_I2C_STEP_TIMEOUT_US`, `adcLastPollValid`/`adcBackoffActive` active service before `1,500 us` gate). | **`74/74` C++ runs (`73` unique targets, `1,264/1,264` cases incl. `62/62` focused)** + **`54/54` Python** + **`6` builds `build_verify.sh` `10/10`** + **`8/8` `SHA256SUMS`** verified; post-D5 silicon confirmation, sensor fault, EEPROM migration, and armed SPI3 extraction runs remain pending user. |
+
+---
+
+## 4A. M10 GNSS Bench Testing (Temporary SKU12040)
+
+The [GNSS bench log](../logs/dev/gnss_testing_m10_2026_12_12.md) and [scored retrospective](retrospective_logs/15_RETROSPECTIVE_M10_GNSS_BENCH.md) document a separate user-flashed Arduino IDE check. It is not a production GNSS or competition hardware sign-off.
+
+| Test | Measured evidence | Interpretation and limit |
+| :--- | :--- | :--- |
+| UART setting | [Divisor scan](../tempfiles/com9_20261212_202455_proxy.log): `NAV-PVT` decoded only at divisor `27` among the scanned settings, on two passes | Use divisor `27` for this tested stream; the module's actual configured baud and UART clock were not independently measured |
+| Indoor solution | [Indoor log](../tempfiles/com9_20261212_203144_proxy.log): 394 valid of 895 `NAV-PVT` reports, 0–5 satellites used, zero reported checksum/line errors | Serial receive is sound; GNSS solution is unstable |
+| Outdoor solution | [Outdoor log](../tempfiles/com9_20261212_205438_proxy.log): 198 valid 3D of 211 reports, 4–6 satellites used, one roughly 2–3 s invalid interval, zero reported checksum/line errors | Strong evidence that sky visibility was a main factor indoors; long-term and altitude accuracy remain untested |
+| Fix-light wiring | User reports the power-only check did not work; the outdoor check worked with GPS TX connected to ARIES RX2 | Preserve TX-connected test setup; the reason for the light behavior remains unproven |
+| Configurator startup test | [Receive-only state-machine test](../src/test/unit/aries_m10_gps_startup_unittest.cc): with `autoConfig=OFF` and no replies, current code sent 96 bytes and changed UART2 baud three times over 5 s | The opt-in bench profile needs a fixed-baud receive path; this is a host test finding, not another hardware observation |
+| Opt-in Configurator build | [Phase 10 M10 bench verification](../logs/dev/phase_10_m10_gps_betaflight_bench.md): captured outdoor NAV-PVT reaches the actual GPS task; `MSP_RAW_GPS` and two-second `[M10]` coordinate probe pass host tests; 218094/247808-byte SRAM footprint and zero RVC | [User-flashed COM9/Configurator run](../tempfiles/gnss%20test.log) lasted about nine minutes: live fix/coordinates and increasing navigation count, 1768 decoded GPS MSP replies, 272 good heartbeats, no logged CRC/stall/trap alerts; user reports display success. GNSS command RX and competition selection remain open. |
+
+The `NAV-PVT` parser must use both `fixType` and `flags.gnssFixOK`; the captured `fix=3 INVALID` epochs demonstrate why. I2C compass, GNSS RX input, and the competition GNSS selection remain open in [the knowledge gaps](CRITICAL_KNOWLEDGE_GAPS_AND_ASSUMPTIONS.md).
 
 ---
 

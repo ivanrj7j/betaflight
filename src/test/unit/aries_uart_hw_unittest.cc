@@ -835,9 +835,14 @@ TEST_F(AriesUartHwTest, Phase7_Uart2NavPvtSizedBursts_KeepAllBytesInOrder)
     pinCfg.ioTagRx[2] = DEFIO_TAG_MAKE(1, 5);
     uartPinConfigure(&pinCfg);
 
-    // Benchmark fixture baud. The byte transport test does not select the GNSS startup baud.
-    serialPort_t *port = uartOpen(SERIAL_PORT_USART2, nullptr, nullptr, 57600U, MODE_RXTX, SERIAL_NOT_INVERTED);
+    // The M10 bench capture only decoded UBX at 16550 divisor 27 (nominal 230400).
+    serialPort_t *port = uartOpen(SERIAL_PORT_USART2, nullptr, nullptr, 230400U, MODE_RXTX, SERIAL_NOT_INVERTED);
     ASSERT_NE(port, nullptr);
+    // This host MMIO model leaves the DLL write in UART_DR until the first RX.
+    EXPECT_EQ(THEJAS32_UART(2).UART_DR & 0xFFU, 27U);
+    EXPECT_EQ(THEJAS32_UART(2).UART_IE, 1U);
+    EXPECT_EQ(THEJAS32_UART(2).UART_LCR & 0x80U, 0U);
+    EXPECT_EQ(port->baudRate, 230400U);
     ASSERT_EQ(port->vTable->serialTotalRxWaiting(port), 0U);
 
     // Push three 100-byte NAV-PVT-sized bursts through the real RX interrupt

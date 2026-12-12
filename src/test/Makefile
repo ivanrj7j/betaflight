@@ -93,6 +93,23 @@ aries_target_config_unittest_DEFINES := \
 aries_target_config_unittest_INCLUDE_DIRS := \
 		$(ARIES_UNIT_INCLUDE_DIRS)
 
+# Opt-in Holybro M10 Configurator bench profile. Keep the normal target suite
+# separate so its GPS-disabled contract remains independently checked.
+aries_m10_gps_bench_unittest_SRC := \
+		$(USER_DIR)/build/atomic.c \
+		$(USER_DIR)/pg/pg.c \
+		$(USER_DIR)/pg/gps.c
+
+aries_m10_gps_bench_unittest_DEFINES := \
+		$(ARIES_UNIT_DEFINES) \
+		ARIES_M10_GPS_BENCH=1
+
+aries_m10_gps_bench_unittest_INCLUDE_DIRS := \
+		$(ARIES_UNIT_INCLUDE_DIRS)
+
+aries_m10_gps_bench_unittest_C_FLAGS := -ffunction-sections -fdata-sections
+aries_m10_gps_bench_unittest_LDFLAGS := -Wl,--gc-sections
+
 aries_mcu_excludes_unittest_SRC := \
 		$(USER_DIR)/build/atomic.c
 
@@ -255,6 +272,16 @@ aries_phase7_nav_pvt_unittest_SRC := \
 aries_phase7_nav_pvt_unittest_DEFINES := USE_GPS_UBLOX=
 aries_phase7_nav_pvt_unittest_C_FLAGS := -ffunction-sections -fdata-sections
 aries_phase7_nav_pvt_unittest_LDFLAGS := -Wl,--gc-sections
+
+# Exercise the production UBX startup state machine against a receive-only
+# M10 fixture: autoConfig=off must not require an unverified GPS RX wire.
+aries_m10_gps_startup_unittest_SRC := $(aries_phase7_nav_pvt_unittest_SRC)
+aries_m10_gps_startup_unittest_DEFINES := \
+		$(aries_phase7_nav_pvt_unittest_DEFINES) \
+		ARIES_M10_GPS_BENCH=1
+aries_m10_gps_startup_unittest_C_FLAGS := $(aries_phase7_nav_pvt_unittest_C_FLAGS)
+aries_m10_gps_startup_unittest_LDFLAGS := $(aries_phase7_nav_pvt_unittest_LDFLAGS)
+aries_m10_gps_startup_unittest_INCLUDE_DIRS := $(ARIES_DIR)/include
 
 aries_phase7_ppm_unittest_SRC := $(USER_DIR)/drivers/rx/rx_pwm.c
 aries_phase7_ppm_unittest_DEFINES := USE_RX_PPM= USE_TIMER_AF=
@@ -538,6 +565,14 @@ aries_msp_cli_full_protocol_unittest_LDFLAGS := -Wl,--gc-sections
 aries_msp_cli_full_protocol_unittest_INCLUDE_DIRS := \
 		$(ARIES_UNIT_INCLUDE_DIRS)
 
+aries_m10_gps_msp_unittest_SRC := $(aries_msp_cli_full_protocol_unittest_SRC)
+aries_m10_gps_msp_unittest_DEFINES := \
+		$(aries_msp_cli_full_protocol_unittest_DEFINES) \
+		ARIES_M10_GPS_BENCH=1
+aries_m10_gps_msp_unittest_C_FLAGS := $(aries_msp_cli_full_protocol_unittest_C_FLAGS)
+aries_m10_gps_msp_unittest_LDFLAGS := $(aries_msp_cli_full_protocol_unittest_LDFLAGS)
+aries_m10_gps_msp_unittest_INCLUDE_DIRS := $(aries_msp_cli_full_protocol_unittest_INCLUDE_DIRS)
+
 aries_pg_eeprom_migration_unittest_SRC := \
 		$(ARIES_UNIT_COMMON_SRC) \
 		$(ARIES_DIR)/io_aries.c \
@@ -696,6 +731,14 @@ aries_thin_probe_unittest_DEFINES := \
 
 aries_thin_probe_unittest_INCLUDE_DIRS := \
 		$(ARIES_UNIT_INCLUDE_DIRS)
+
+aries_m10_gps_probe_unittest_SRC := $(aries_thin_probe_unittest_SRC)
+aries_m10_gps_probe_unittest_DEFINES := \
+		$(ARIES_UNIT_DEFINES) \
+		ARIES_PROBE_DEBUG=1 \
+		ARIES_THIN_PROBE_HOST_TEST=1 \
+		ARIES_M10_GPS_BENCH=1
+aries_m10_gps_probe_unittest_INCLUDE_DIRS := $(ARIES_UNIT_INCLUDE_DIRS)
 
 aries_phase3_opt_unittest_SRC := \
 		$(ARIES_UNIT_COMMON_SRC) \

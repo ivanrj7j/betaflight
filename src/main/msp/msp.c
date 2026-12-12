@@ -1641,7 +1641,7 @@ case MSP_NAME:
         break;
 
     case MSP_RAW_GPS:
-        sbufWriteU8(dst, STATE(GPS_FIX));
+        sbufWriteU8(dst, STATE(GPS_FIX) ? 1U : 0U);
         sbufWriteU8(dst, gpsSol.numSat);
         sbufWriteU32(dst, gpsSol.llh.lat);
         sbufWriteU32(dst, gpsSol.llh.lon);

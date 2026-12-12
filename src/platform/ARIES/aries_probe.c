@@ -18,6 +18,10 @@
 #include "drivers/serial_uart_impl.h"
 #include "drivers/time.h"
 #include "platform/bsp_thejas32.h"
+#if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
+#include "fc/runtime_config.h"
+#include "io/gps.h"
+#endif
 
 #ifndef PROBE_STACK_CANARY0
 #define PROBE_STACK_CANARY0 0xA5A5A5A5U
@@ -95,6 +99,26 @@ void ariesProbeRecordBusErr(ariesProbeBusErr_e bus)
     }
 }
 
+#if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
+void ariesProbeRecordGpsRxBytes(uint32_t count)
+{
+    gThinProbe.gpsRxBytes += count;
+}
+
+void ariesProbeRecordGpsNavFrame(void)
+{
+    gThinProbe.gpsNavFrames++;
+}
+
+static void ariesProbeFormatCoordinate(char *out, int32_t degreesE7)
+{
+    // Unsigned subtraction also handles INT32_MIN without signed overflow.
+    const uint32_t magnitude = (degreesE7 < 0) ? (0U - (uint32_t)degreesE7) : (uint32_t)degreesE7;
+    tfp_sprintf(out, "%s%u.%07u", (degreesE7 < 0) ? "-" : "",
+        (unsigned)(magnitude / 10000000U), (unsigned)(magnitude % 10000000U));
+}
+#endif
+
 static bool ariesProbeQueueHeartbeat(uint32_t nowMs, bool memOk)
 {
 #if defined(USE_UART) && defined(USE_UART0)
@@ -107,9 +131,13 @@ static bool ariesProbeQueueHeartbeat(uint32_t nowMs, bool memOk)
         return false;
     }
 
-    // Fixed formats need at most 67 bytes for HBHEX and 141 for I2C2D, plus NUL.
-#if defined(ARIES_I2C_DIAG_PROBE) && (ARIES_I2C_DIAG_PROBE > 0)
+    // The entire record is queued only when UART0 is idle and has space.
+#if defined(ARIES_I2C_DIAG_PROBE) && (ARIES_I2C_DIAG_PROBE > 0) && defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
+    char message[384];
+#elif defined(ARIES_I2C_DIAG_PROBE) && (ARIES_I2C_DIAG_PROBE > 0)
     char message[209];
+#elif defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
+    char message[192];
 #else
     char message[68];
 #endif
@@ -124,6 +152,18 @@ static bool ariesProbeQueueHeartbeat(uint32_t nowMs, bool memOk)
         (unsigned)diag->txnRdy, (unsigned)diag->txnHung, (unsigned)diag->nack, (unsigned)diag->rxFfe,
         (unsigned)diag->maxPollGapUs, (unsigned)diag->maxPhaseDtUs, (unsigned)diag->maxTxnDtUs,
         (unsigned)diag->lastPhase, (unsigned)diag->lastSr0, (unsigned)diag->lastSr1);
+#endif
+#if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
+    char latText[20];
+    char lonText[20];
+    ariesProbeFormatCoordinate(latText, gpsSol.llh.lat);
+    ariesProbeFormatCoordinate(lonText, gpsSol.llh.lon);
+    const uint32_t ageMs = (gThinProbe.gpsNavFrames > 0U) ? (nowMs - gpsData.lastNavMessage) : 0U;
+    length += tfp_sprintf(message + length,
+        "[M10 rx=%u nav=%u fix=%u sats=%u lat=%s lon=%s age_ms=%u]\r\n",
+        (unsigned)gThinProbe.gpsRxBytes, (unsigned)gThinProbe.gpsNavFrames,
+        (unsigned)(STATE(GPS_FIX) != 0), (unsigned)gpsSol.numSat,
+        latText, lonText, (unsigned)ageMs);
 #endif
     if (port->vTable->serialTotalTxFree(port) < (uint32_t)length) {
         return false;
@@ -175,7 +215,12 @@ void ariesProbeTickMain(uint32_t currentTimeUs)
     debug[6] = clampS16(gThinProbe.spi3ErrCnt);
     debug[7] = memOk ? 1 : 0;
 
-    if ((uint32_t)(nowMs - gThinProbe.lastHbMs) >= 5000U && ariesProbeQueueHeartbeat(nowMs, memOk)) {
+#if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
+    const uint32_t reportIntervalMs = 2000U;
+#else
+    const uint32_t reportIntervalMs = 5000U;
+#endif
+    if ((uint32_t)(nowMs - gThinProbe.lastHbMs) >= reportIntervalMs && ariesProbeQueueHeartbeat(nowMs, memOk)) {
         gThinProbe.lastHbMs = nowMs;
     }
 }

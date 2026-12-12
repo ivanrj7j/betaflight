@@ -36,6 +36,10 @@ typedef struct {
     uint16_t i2c0ErrCnt;
     uint16_t i2c2ErrCnt;
     uint16_t spi3ErrCnt;
+#if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
+    uint32_t gpsRxBytes;
+    uint32_t gpsNavFrames;
+#endif
     volatile bool freezeDumped;
     volatile bool armed;
 } thinProbe_t;
@@ -67,6 +71,10 @@ void ariesProbeRecordBusErr(ariesProbeBusErr_e bus);
 void ariesProbeTickMain(uint32_t currentTimeUs);
 void ariesProbeDeadmanEval(uint32_t epc, uint32_t ra, uint32_t sp);
 const thinProbe_t *ariesProbeGetState(void);
+#if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
+void ariesProbeRecordGpsRxBytes(uint32_t count);
+void ariesProbeRecordGpsNavFrame(void);
+#endif
 
 #else
 
@@ -75,6 +83,10 @@ const thinProbe_t *ariesProbeGetState(void);
 #define ariesProbeTickMain(currentTimeUs)    ((void)(currentTimeUs))
 #define ariesProbeDeadmanEval(epc, ra, sp)   ((void)(epc), (void)(ra), (void)(sp))
 #define ariesProbeGetState()                 ((const thinProbe_t *)0)
+#if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
+#define ariesProbeRecordGpsRxBytes(count)   ((void)(count))
+#define ariesProbeRecordGpsNavFrame()       ((void)0)
+#endif
 
 #endif
 
