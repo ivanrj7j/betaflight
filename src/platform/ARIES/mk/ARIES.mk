@@ -211,7 +211,6 @@ MCU_EXCLUDES += \
     drivers/compass/compass_ak9916.c \
     drivers/compass/compass_bmm350.c \
     drivers/compass/compass_hmc5883l.c \
-    drivers/compass/compass_ist8310.c \
     drivers/compass/compass_lis2mdl.c \
     drivers/compass/compass_mmc560x.c \
     drivers/compass/compass_mpu925x_ak8963.c \
@@ -252,6 +251,12 @@ MCU_EXCLUDES += \
     drivers/rangefinder/rangefinder_lidartf.c \
     drivers/rangefinder/rangefinder_nooploop.c \
     drivers/rangefinder/rangefinder_upt1.c
+
+# Keep the IST8310 implementation available only in the temporary SKU12040
+# bench image. The normal target continues to compile the LIS3MDL driver.
+ifneq ($(ARIES_M10_GPS_BENCH),1)
+MCU_EXCLUDES += drivers/compass/compass_ist8310.c
+endif
 
 TARGET_MAP   = $(OBJECT_DIR)/$(FORKNAME)_$(TARGET).map
 

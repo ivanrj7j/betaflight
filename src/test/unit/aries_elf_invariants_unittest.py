@@ -516,6 +516,15 @@ class AriesElfInvariantsTest(unittest.TestCase):
                 f"Audit 2 violation: temporary debug probe artifact '{forbidden}' still linked in ELF map",
             )
 
+    def test_11_m10_mag_profile_links_ist8310_and_omits_lis3mdl(self):
+        # The opt-in SKU12040 test build must contain its actual compass
+        # detector while the reusable LIS3MDL source stays out of this ELF.
+        if os.environ.get("ARIES_EXPECT_M10_MAG") != "1":
+            self.skipTest("M10 IST8310 link audit applies only to its opt-in build")
+        _, map_text = parse_map_symbols(MAP_PATH)
+        self.assertTrue("ist8310Detect" in map_text, "M10 ELF lacks IST8310 detection")
+        self.assertTrue("lis3mdlDetect" not in map_text, "M10 ELF still links LIS3MDL detection")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

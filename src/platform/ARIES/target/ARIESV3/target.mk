@@ -140,6 +140,7 @@ MCU_EXCLUDES += \
 # helper while retaining every other ARIES source exclusion.
 ifeq ($(ARIES_M10_GPS_BENCH),1)
 MCU_EXCLUDES := $(filter-out io/gps.c common/gps_conversion.c,$(MCU_EXCLUDES))
+MCU_EXCLUDES += drivers/compass/compass_lis3mdl.c
 endif
 
 # Phase 5: Flight profile source exclusions (BENCH keeps all; LEAN_MSP drops CLI; MAVLINK_ONLY drops CLI + MSP)

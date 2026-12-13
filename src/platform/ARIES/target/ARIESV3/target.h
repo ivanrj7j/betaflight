@@ -210,7 +210,11 @@
 
 #define USE_MAG
 #define USE_MAG_SINGLE_DRIVER
+#if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
+#define USE_MAG_IST8310
+#else
 #define USE_MAG_LIS3MDL
+#endif
 #define MAG_I2C_INSTANCE        I2CDEV_0
 
 // Core flight features

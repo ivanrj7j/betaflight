@@ -425,6 +425,7 @@ graph LR
     subgraph BenchRecords ["Temporary Hardware Bench Records"]
         B_M10["M10 SKU12040 on UART2: 198/211 Valid 3D Outdoors"]
         B_M10_PROFILE["M10 Configurator Bench: UART2 UBX to MSP + Readable Probe; Physical Bench Pass"]
+        B_M10_MAG["M10 SKU12040 IST8310: ELF and Physical MAG Pass; GPS RX Dropout Open"]
     end
 
     subgraph EvalNodes ["Ported Codebase Evaluations (01 - 19)"]
@@ -546,6 +547,8 @@ graph LR
     B_M10 --> M4
     B_M10 --> B_M10_PROFILE
     B_M10_PROFILE --> M4
+    B_M10_PROFILE --> B_M10_MAG
+    B_M10_MAG --> M4
     B_M10 -. separate bench context .-> OP7
 ```
 
@@ -622,6 +625,7 @@ The [GNSS bench log](../logs/dev/gnss_testing_m10_2026_12_12.md) and [scored ret
 | Fix-light wiring | User reports the power-only check did not work; the outdoor check worked with GPS TX connected to ARIES RX2 | Preserve TX-connected test setup; the reason for the light behavior remains unproven |
 | Configurator startup test | [Receive-only state-machine test](../src/test/unit/aries_m10_gps_startup_unittest.cc): with `autoConfig=OFF` and no replies, current code sent 96 bytes and changed UART2 baud three times over 5 s | The opt-in bench profile needs a fixed-baud receive path; this is a host test finding, not another hardware observation |
 | Opt-in Configurator build | [Phase 10 M10 bench verification](../logs/dev/phase_10_m10_gps_betaflight_bench.md): captured outdoor NAV-PVT reaches the actual GPS task; `MSP_RAW_GPS` and two-second `[M10]` coordinate probe pass host tests; 218094/247808-byte SRAM footprint and zero RVC | [User-flashed COM9/Configurator run](../tempfiles/gnss%20test.log) lasted about nine minutes: live fix/coordinates and increasing navigation count, 1768 decoded GPS MSP replies, 272 good heartbeats, no logged CRC/stall/trap alerts; user reports display success. GNSS command RX and competition selection remain open. |
+| Opt-in IST8310 compass build | [Phase 10 IST8310 verification](../logs/dev/phase_10_m10_ist8310_compass_bench.md): `target.h` selects `USE_MAG_IST8310` for the M10 profile, and `ARIES.mk`/`target.mk` compile the IST8310 object while excluding the LIS3MDL object. Both sources remain available; ordinary builds retain LIS3MDL. ELF map contains `ist8310Detect` and no `lis3mdlDetect`. | Host and ELF audits pass (`218202/247808` SRAM bytes, 0 RVC). [User-flashed COM9 capture](../tempfiles/com9_20261213_111009_proxy.log) confirms physical MAG presence (MSP mask `0x000C`, later `0x0004`) and 771 checksum-valid magnetic XYZ replies with changing values. GPS UART2 receive stalls twice, once with spontaneous recovery; the cause is open. Heading calibration and orientation remain unverified. |
 
 The `NAV-PVT` parser must use both `fixType` and `flags.gnssFixOK`; the captured `fix=3 INVALID` epochs demonstrate why. I2C compass, GNSS RX input, and the competition GNSS selection remain open in [the knowledge gaps](CRITICAL_KNOWLEDGE_GAPS_AND_ASSUMPTIONS.md).
 

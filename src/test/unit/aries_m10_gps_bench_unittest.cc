@@ -13,6 +13,7 @@
 extern "C" {
 #include "../../main/platform.h"
 #include "config/feature.h"
+#include "drivers/bus_i2c.h"
 #include "io/gps.h"
 #include "io/serial.h"
 #include "pg/gps.h"
@@ -108,5 +109,41 @@ TEST(AriesM10GpsBench, FreshFeatureMask_StartsGpsTaskForConfigurator)
     EXPECT_EQ(DEFAULT_FEATURES & FEATURE_TELEMETRY, 0u);
 #else
     FAIL() << "The test profile must explicitly enable GPS by default";
+#endif
+}
+
+TEST(AriesM10GpsBench, Sku12040Compass_SelectsIst8310OnExternalI2c0Only)
+{
+    // Arrange: Holybro SKU12040 is the IST8310 10-pin variant. Its SCL/SDA
+    // pins are separate from the GPS UART pins used in the successful test.
+    // Act: resolve this opt-in target's compass and bus configuration.
+    // Assert: a wrong driver or bus would silently leave Configurator without
+    // compass data even though GPS fixes and coordinates still arrive.
+#ifndef USE_MAG
+    FAIL() << "The M10 test profile must include compass support";
+#endif
+#ifndef USE_MAG_SINGLE_DRIVER
+    FAIL() << "The small ARIES build must select one compass driver";
+#endif
+#ifndef USE_MAG_IST8310
+    FAIL() << "SKU12040 requires the IST8310 driver";
+#endif
+#ifdef USE_MAG_LIS3MDL
+    FAIL() << "Keep the LIS3MDL source, but do not select it in the M10 build";
+#endif
+#ifdef MAG_I2C_INSTANCE
+    EXPECT_EQ(MAG_I2C_INSTANCE, I2CDEV_0);
+#else
+    FAIL() << "The M10 compass must use external I2C0";
+#endif
+#ifdef I2C0_SCL_PIN
+    EXPECT_STREQ(ARIES_M10_STRINGIFY(I2C0_SCL_PIN), "PB6");
+#else
+    FAIL() << "External I2C0 SCL must reach J10_12";
+#endif
+#ifdef I2C0_SDA_PIN
+    EXPECT_STREQ(ARIES_M10_STRINGIFY(I2C0_SDA_PIN), "PB7");
+#else
+    FAIL() << "External I2C0 SDA must reach J10_10";
 #endif
 }
