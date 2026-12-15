@@ -301,9 +301,9 @@ extern "C" {
 
 namespace {
 
-static std::vector<uint8_t> buildMspV1(uint8_t cmd, const std::vector<uint8_t> &payload = {})
+static std::vector<uint8_t> buildMspV1(uint8_t cmd, const std::vector<uint8_t> &payload = {}, char direction = '<')
 {
-    std::vector<uint8_t> f = { '$', 'M', '<', (uint8_t)payload.size(), cmd };
+    std::vector<uint8_t> f = { '$', 'M', static_cast<uint8_t>(direction), (uint8_t)payload.size(), cmd };
     uint8_t cks = (uint8_t)(payload.size() ^ cmd);
     for (uint8_t b : payload) { f.push_back(b); cks ^= b; }
     f.push_back(cks);
@@ -509,6 +509,52 @@ TEST_F(AriesMspCliFullProtocolTest, Test_RealMspSerial_RebootCharObeys100msQuiet
     // After 100 ms guard, MSP_PENDING_BOOTLOADER_ROM calls systemResetToBootloader(BOOTLOADER_REQUEST_ROM)
     EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
     EXPECT_EQ(thejas32_host_mstatus, 0x8U);
+}
+
+TEST_F(AriesMspCliFullProtocolTest, ReceiverReadback_AdvertisesConfiguredProviderAndChannelMap)
+{
+    // TAER maps wire channels to the internal order roll, pitch, yaw, throttle.
+    const std::vector<uint8_t> taerMap = {1, 2, 3, 0, 4, 5, 6, 7};
+    for (size_t i = 0; i < taerMap.size(); ++i) {
+        rxConfigMutable()->rcmap[i] = taerMap[i];
+    }
+    std::vector<uint8_t> reply;
+    pushRxAndPumpUart0(buildMspV1(MSP_RX_MAP), reply);
+    EXPECT_EQ(buildMspV1(MSP_RX_MAP, taerMap, '>'), reply);
+
+    for (uint8_t provider : {SERIALRX_CRSF, SERIALRX_TARGET_CUSTOM}) {
+        SCOPED_TRACE(static_cast<unsigned>(provider));
+        rxConfigMutable()->serialrx_provider = provider;
+        reply.clear();
+        pushRxAndPumpUart0(buildMspV1(MSP_RX_CONFIG), reply);
+        ASSERT_GE(reply.size(), 7U);
+        EXPECT_EQ(provider, reply[5]);
+        const std::vector<uint8_t> configPayload(reply.begin() + 5, reply.end() - 1);
+        EXPECT_EQ(buildMspV1(MSP_RX_CONFIG, configPayload, '>'), reply);
+    }
+}
+
+TEST_F(AriesMspCliFullProtocolTest, ReceiverReadback_UsesActiveChannelCountWithoutPreviousChannels)
+{
+    // Leave nonzero samples in the retired slots to catch stale serialization.
+    const uint16_t samples[] = {1000, 1250, 1500, 1750, 2000, 1100, 1300, 1900,
+                                1550, 1050, 1150, 1450, 1350, 1650, 1850, 1950};
+    const std::vector<uint8_t> wireSamples = {
+        0xe8, 0x03, 0xe2, 0x04, 0xdc, 0x05, 0xd6, 0x06, 0xd0, 0x07, 0x4c, 0x04, 0x14, 0x05, 0x6c, 0x07,
+        0x0e, 0x06, 0x1a, 0x04, 0x7e, 0x04, 0xaa, 0x05, 0x46, 0x05, 0x72, 0x06, 0x3a, 0x07, 0x9e, 0x07,
+    };
+    for (size_t i = 0; i < sizeof(samples) / sizeof(samples[0]); ++i) {
+        rcData[i] = samples[i];
+    }
+
+    for (unsigned count : {16U, 8U, 0U}) {
+        SCOPED_TRACE(count);
+        rxRuntimeState.channelCount = count;
+        std::vector<uint8_t> reply;
+        pushRxAndPumpUart0(buildMspV1(MSP_RC), reply);
+        const std::vector<uint8_t> expectedPayload(wireSamples.begin(), wireSamples.begin() + 2 * count);
+        EXPECT_EQ(buildMspV1(MSP_RC, expectedPayload, '>'), reply);
+    }
 }
 
 } // namespace

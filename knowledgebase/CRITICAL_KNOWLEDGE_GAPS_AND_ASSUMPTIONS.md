@@ -60,13 +60,13 @@ graph TD
 
 ### Gap 2: RC Receiver Protocol & Serial Inversion Realities
 * **Current Knowledge Base Reality:**
-  - `target.h` configures `UART1` on pins `PA16` (TX) and `PA17` (RX) for `USE_SERIALRX_CRSF`.
+  - The [ARIES target](../src/platform/ARIES/target/ARIESV3/target.h#L336) selects `UART1` for CRSF. Physical TX and RX are `J2_13` and `J2_15`, with firmware tags `PB2` and `PB3`, respectively.
   - For a 100 MHz APB clock, standard 420,000 baud generates:
     $$\text{Divisor} = \frac{100{,}000{,}000}{16 \times 420{,}000} \approx 14.88 \implies \text{Divisor } 15 \ (416{,}666.7\text{ baud}, -0.79\%\text{ error})$$
 * **The Gap [CRITICAL SILICON LIMITATION]:**
   - **No Hardware Inverter on 16550 UART:** Unlike STM32F3/F7/H7, the THEJAS32 16550 UART has **no internal hardware signal inverters**.
-  - **SBUS / SmartPort Limitation:** Standard SBUS uses inverted UART logic ($V_{\text{idle}} = \text{LOW}$, $3.3\text{V} = \text{SPACE}$). Connecting an SBUS receiver directly to `PA17` will yield 100% frame errors and corrupted bytes unless an external transistor inverter circuit is added.
-  - **CRSF / ExpressLRS Compatibility:** CRSF/ELRS uses non-inverted UART logic ($V_{\text{idle}} = \text{HIGH}$), making it natively compatible with `PA17`.
+  - **SBUS / SmartPort Limitation:** Standard inverted SBUS requires external inversion before entering `J2_15`. The current ARIES target also needs an SBUS-enabled firmware build for that protocol.
+  - **CRSF / ExpressLRS Compatibility:** The [standalone ER8 bench](../logs/dev/phase_10_er8_uart1_bench.md#10-timestamped-follow-up-capture) verified direct, non-inverted CRSF on `J2_15`. Four captures yielded 17,009 RC frames and 692 link-statistics frames with zero observed CRC errors, record gaps or UART losses. Receiver failsafe, return telemetry, and Configurator behavior with the full Betaflight build remain open.
 * **Guardrail Rule for Agents:**
   > **DO NOT** configure SBUS or SmartPort telemetry without explicitly alerting the user that an external hardware inverter is electrically required. Recommend **ExpressLRS (CRSF)** at 420,000 baud as the native non-inverted protocol for ARIES v3, and verify whether NIDAR Ver 2.2 whitelisted receivers (`TARANG - RC` / [`REC BT-101`](https://recnaile.com/product/bt-101-remote-controller) — `SBUS`/`PPM`/`PWM`) require external inversion on `UART1 RX` (`PB3` / `J2_15` per [`io_def_generated.h#L116-L135`](../src/platform/ARIES/io_def_generated.h#L116-L135)) or should run `PPM` on a free GPIO.
 

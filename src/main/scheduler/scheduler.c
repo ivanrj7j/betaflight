@@ -126,7 +126,11 @@ static uint32_t nextTimingCycles;
 static int32_t gyroCyclesNow;
 #endif
 
+#define SCHEDULER_NO_GYRO_RX_FRAME_CHECK_PERIOD_US 2000
+
 static timeMs_t lastFailsafeCheckMs = 0;
+static timeUs_t lastNoGyroRxCheckUs = 0;
+static bool noGyroRxCheckInitialized = false;
 
 // No need for a linked list for the queue, since items are only inserted at startup
 #ifdef UNIT_TEST
@@ -372,6 +376,10 @@ void schedulerInit(void)
 {
     queueClear();
     queueAdd(getTask(TASK_SYSTEM));
+    gyroEnabled = false;
+    lastFailsafeCheckMs = 0;
+    lastNoGyroRxCheckUs = 0;
+    noGyroRxCheckInitialized = false;
 
     schedLoopStartMinCycles = clockMicrosToCycles(SCHED_START_LOOP_MIN_US);
     schedLoopStartMaxCycles = clockMicrosToCycles(SCHED_START_LOOP_MAX_US);
@@ -500,6 +508,20 @@ static void readSchedulerLocals(task_t *selectedTask, uint8_t selectedTaskDynami
 }
 #endif
 
+static void schedulerServiceRxAndFailsafe(timeUs_t currentTimeUs)
+{
+    rxFrameCheck(currentTimeUs, cmpTimeUs(currentTimeUs, getTask(TASK_RX)->lastExecutedAtUs));
+
+    // Check for failsafe conditions without reliance on the RX task being well behaved
+    const timeMs_t nowMs = millis();
+    if (cmp32(nowMs, lastFailsafeCheckMs) > PERIOD_RXDATA_FAILURE) {
+        // This is very low cost taking less than 4us every 10ms
+        failsafeCheckDataFailurePeriod();
+        failsafeUpdateState();
+        lastFailsafeCheckMs = nowMs;
+    }
+}
+
 FAST_CODE void scheduler(void)
 {
     static uint32_t checkCycles = 0;
@@ -580,15 +602,7 @@ FAST_CODE void scheduler(void)
             // Check for incoming RX data. Don't do this in the checker as that is called repeatedly within
             // a given gyro loop, and ELRS takes a long time to process this and so can only be safely processed
             // before the checkers
-            rxFrameCheck(currentTimeUs, cmpTimeUs(currentTimeUs, getTask(TASK_RX)->lastExecutedAtUs));
-
-            // Check for failsafe conditions without reliance on the RX task being well behaved
-            if (cmp32(millis(), lastFailsafeCheckMs) > PERIOD_RXDATA_FAILURE) {
-                // This is very low cost taking less that 4us every 10ms
-                failsafeCheckDataFailurePeriod();
-                failsafeUpdateState();
-                lastFailsafeCheckMs = millis();
-            }
+            schedulerServiceRxAndFailsafe(currentTimeUs);
 
             // This is the first scheduling opportunity after the realtime tasks have run
             firstSchedulingOpportunity = true;
@@ -719,6 +733,15 @@ FAST_CODE void scheduler(void)
 
     if (!gyroEnabled || (schedLoopRemainingCycles > (int32_t)clockMicrosToCycles(CHECK_GUARD_MARGIN_US))) {
         currentTimeUs = micros();
+
+        if (!gyroEnabled && queueContains(getTask(TASK_RX))) {
+            if (!noGyroRxCheckInitialized ||
+                (cmpTimeUs(currentTimeUs, lastNoGyroRxCheckUs) >= SCHEDULER_NO_GYRO_RX_FRAME_CHECK_PERIOD_US)) {
+                lastNoGyroRxCheckUs = currentTimeUs;
+                noGyroRxCheckInitialized = true;
+                schedulerServiceRxAndFailsafe(currentTimeUs);
+            }
+        }
 
         // Update task dynamic priorities
         for (task_t *task = queueFirst(); task != NULL; task = queueNext()) {

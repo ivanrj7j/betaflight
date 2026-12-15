@@ -59,7 +59,16 @@ extern "C" {
     int16_t debug[1];
     uint8_t debugMode = 0;
 
-    void rxFrameCheck(timeUs_t, timeDelta_t) {}
+    uint32_t testRxFrameCheckCount = 0;
+    timeUs_t testRxFrameCheckLastTimeUs = 0;
+    uint32_t testFailsafeDataPeriodCount = 0;
+    uint32_t testFailsafeUpdateStateCount = 0;
+
+    void rxFrameCheck(timeUs_t currentTimeUs, timeDelta_t)
+    {
+        testRxFrameCheckCount++;
+        testRxFrameCheckLastTimeUs = currentTimeUs;
+    }
 
     // set up micros() to simulate time
     uint32_t simulatedTime = 0;
@@ -76,8 +85,8 @@ extern "C" {
     gyroDev_t gyro;
     gyroDev_t *gyroActiveDev(void) { return &gyro; }
     bool pidLoopReady(void) { return taskPidReady; }
-    void failsafeCheckDataFailurePeriod(void) {}
-    void failsafeUpdateState(void) {}
+    void failsafeCheckDataFailurePeriod(void) { testFailsafeDataPeriodCount++; }
+    void failsafeUpdateState(void) { testFailsafeUpdateStateCount++; }
     void taskGyroSample(timeUs_t) { simulatedTime += TEST_GYRO_SAMPLE_TIME; taskGyroRan = true; }
     void taskFiltering(timeUs_t) { simulatedTime += TEST_FILTERING_TIME; taskFilterRan = true; }
     void taskMainPidLoop(timeUs_t) { simulatedTime += TEST_PID_LOOP_TIME; taskPidRan = true; }
@@ -550,5 +559,48 @@ TEST(SchedulerUnittest, TestGyroTask)
     EXPECT_TRUE(taskPidRan);
     // expect that no other tasks other tasks should have run
     EXPECT_EQ(static_cast<task_t*>(0), unittest_scheduler_selectedTask);
+}
+
+TEST(SchedulerUnittest, TestNoGyroRxFrameAndFailsafeCadence)
+{
+    schedulerInit();
+
+    for (int taskId = 0; taskId < TASK_COUNT; ++taskId) {
+        setTaskEnabled(static_cast<taskId_e>(taskId), false);
+    }
+    setTaskEnabled(TASK_SYSTEM, true);
+    setTaskEnabled(TASK_RX, true);
+
+    simulatedTime = 10000;
+    tasks[TASK_SYSTEM].lastExecutedAtUs = simulatedTime;
+    tasks[TASK_RX].lastExecutedAtUs = simulatedTime;
+
+    testRxFrameCheckCount = 0;
+    testRxFrameCheckLastTimeUs = 0;
+    testFailsafeDataPeriodCount = 0;
+    testFailsafeUpdateStateCount = 0;
+
+    // Step across 25 ms in 100 us main-loop iterations with gyro disabled.
+    // The scheduler must service rxFrameCheck() on a bounded cadence near the
+    // 4 ms RC period (without tight-loop spinning every 100 us) and run
+    // periodic failsafe checks at > PERIOD_RXDATA_FAILURE (10 ms).
+    for (int step = 0; step < 250; ++step) {
+        simulatedTime += 100;
+        scheduler();
+    }
+
+    EXPECT_GE(testRxFrameCheckCount, 6u);
+    EXPECT_LE(testRxFrameCheckCount, 26u);
+    EXPECT_GE(testFailsafeDataPeriodCount, 2u);
+    EXPECT_EQ(testFailsafeDataPeriodCount, testFailsafeUpdateStateCount);
+
+    // Disabling TASK_RX stops no-gyro rxFrameCheck polling cleanly.
+    setTaskEnabled(TASK_RX, false);
+    testRxFrameCheckCount = 0;
+    for (int step = 0; step < 200; ++step) {
+        simulatedTime += 100;
+        scheduler();
+    }
+    EXPECT_EQ(0u, testRxFrameCheckCount);
 }
 

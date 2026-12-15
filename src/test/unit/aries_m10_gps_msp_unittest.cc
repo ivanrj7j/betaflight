@@ -100,3 +100,38 @@ TEST_F(AriesMspCliFullProtocolTest, M10Bench_RawGpsWithoutFix_ReportsNoUsableSol
     EXPECT_EQ(reply[5], 0u);
     EXPECT_EQ(reply[6], 4u);
 }
+
+TEST_F(AriesMspCliFullProtocolTest, M10Bench_ReceiverReadbackLeavesGpsAndMspAvailable)
+{
+    gpsSol = {};
+    gpsSetFixState(true);
+    gpsSol.numSat = 6;
+    gpsSol.llh.lat = 100572502;
+    gpsSol.llh.lon = 766208101;
+    std::vector<uint8_t> expectedGps;
+    pushRxAndPumpUart0(buildMspV1(MSP_RAW_GPS), expectedGps);
+    ASSERT_EQ(29U, expectedGps.size());
+    ASSERT_EQ(1U, expectedGps[5]);
+
+    const std::vector<uint8_t> rcPayload = {0xdc, 0x05, 0xdc, 0x05, 0xdc, 0x05, 0xe8, 0x03,
+                                            0xdc, 0x05, 0xdc, 0x05, 0xdc, 0x05, 0xdc, 0x05};
+    for (unsigned channel = 0; channel < 8; ++channel) {
+        rcData[channel] = rcPayload[2 * channel] | (rcPayload[2 * channel + 1] << 8);
+    }
+    for (uint8_t count : {8, 0, 8}) {
+        SCOPED_TRACE(static_cast<unsigned>(count));
+        rxRuntimeState.channelCount = count;
+        std::vector<uint8_t> reply;
+        pushRxAndPumpUart0(buildMspV1(MSP_RC), reply);
+        const std::vector<uint8_t> activeChannels(rcPayload.begin(), rcPayload.begin() + 2 * count);
+        EXPECT_EQ(buildMspV1(MSP_RC, activeChannels, '>'), reply);
+        reply.clear();
+        pushRxAndPumpUart0(buildMspV1(MSP_RAW_GPS), reply);
+        EXPECT_EQ(expectedGps, reply);
+    }
+    std::vector<uint8_t> reply;
+    pushRxAndPumpUart0(buildMspV1(MSP_API_VERSION), reply);
+    ASSERT_EQ(9U, reply.size());
+    EXPECT_EQ(MSP_API_VERSION, reply[4]);
+    EXPECT_EQ('>', reply[2]);
+}

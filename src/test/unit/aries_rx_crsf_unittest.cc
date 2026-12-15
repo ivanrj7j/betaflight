@@ -27,6 +27,7 @@
 #include <string.h>
 #include <math.h>
 #include <algorithm>
+#include <array>
 #include <vector>
 
 #include "unittest_macros.h"
@@ -94,6 +95,10 @@ extern "C" {
     extern crsfFrame_t crsfFrame;
     extern crsfFrame_t crsfChannelDataFrame;
     extern uint32_t crsfChannelData[CRSF_MAX_CHANNEL];
+
+    // Proposed integration entry point. Undefined on the current firmware so
+    // the lifecycle cases can run and report their TDD-RED state independently.
+    bool rxApplySerialReceiverConfig(const rxConfig_t *candidate) __attribute__((weak));
 
     extern boxBitmask_t rcModeActivationMask;
 
@@ -251,6 +256,10 @@ struct TestMockState {
     bool failsafeActive;
     bool taskRxInProgress;
     bool forceNullSerialPort = false;
+    bool useRealUart1 = false;
+    bool trackPortOwnership = false;
+    std::array<serialPortUsage_t, 3> portUsage{};
+    std::vector<serialPortIdentifier_e> closedPorts;
     bool crsfBaudNegInProgress;
     bool eepromWriting;
     uint32_t setCrsfDefaultSpeedCalls;
@@ -270,6 +279,12 @@ struct TestMockState {
         failsafeFailedCount = 0;
         failsafeActive = false;
         taskRxInProgress = false;
+        useRealUart1 = false;
+        trackPortOwnership = false;
+        portUsage = {{{nullptr, FUNCTION_NONE, SERIAL_PORT_UART0},
+                      {nullptr, FUNCTION_NONE, SERIAL_PORT_USART1},
+                      {nullptr, FUNCTION_NONE, SERIAL_PORT_USART2}}};
+        closedPorts.clear();
         crsfBaudNegInProgress = false;
         eepromWriting = false;
         setCrsfDefaultSpeedCalls = 0;
@@ -1204,6 +1219,517 @@ TEST_F(AriesRxCrsfTest, Category5_Test24_LoopHeadroom_1kHzPidSerialAndAdcBudget)
 
 static thejas32_irq_handler_t g_hostCrsfIrqTable[32];
 
+// These unchanged frames came from the verified 17:35:42 COM9 session.
+constexpr std::array<uint8_t, 26> er8IdleFrame = {
+    0xc8, 0x18, 0x16, 0xe0, 0x03, 0x9f, 0x2b, 0xc0, 0x07, 0x70, 0x80, 0x03,
+    0xfc, 0x17, 0x00, 0x2f, 0x5f, 0xf9, 0xca, 0x07, 0x00, 0x00, 0x4c, 0x7c, 0xe2, 0x0e,
+};
+constexpr std::array<uint8_t, 26> er8ThrottleFrame = {
+    0xc8, 0x18, 0x16, 0xe0, 0x03, 0x1f, 0xc4, 0xc1, 0x07, 0x70, 0x80, 0x03,
+    0xfc, 0x17, 0x00, 0x2f, 0x5f, 0xf9, 0xca, 0x07, 0x00, 0x00, 0x4c, 0x7c, 0xe2, 0x30,
+};
+constexpr std::array<uint8_t, 26> er8YawFrame = {
+    0xc8, 0x18, 0x16, 0xe0, 0x03, 0x9f, 0xae, 0x26, 0x0e, 0x70, 0x80, 0x03,
+    0xfc, 0x17, 0x00, 0x2f, 0x5f, 0xf9, 0xca, 0x07, 0x00, 0x00, 0x4c, 0x7c, 0xe2, 0x5b,
+};
+constexpr std::array<uint8_t, 26> er8YawLowFrame = {
+    0xc8, 0x18, 0x16, 0xe0, 0x03, 0x5f, 0x60, 0x5c, 0x01, 0x70, 0x80, 0x03,
+    0xfc, 0x17, 0x00, 0x2f, 0x5f, 0xf9, 0xca, 0x07, 0x00, 0x00, 0x4c, 0x7c, 0xe2, 0x1f,
+};
+constexpr std::array<uint8_t, 26> er8PitchHighFrame = {
+    0xc8, 0x18, 0x16, 0xe0, 0x9b, 0xb8, 0x2b, 0xc0, 0x07, 0x70, 0x80, 0x03,
+    0xfc, 0x17, 0x00, 0x2f, 0x5f, 0xf9, 0xca, 0x07, 0x00, 0x00, 0x4c, 0x7c, 0xe2, 0xbd,
+};
+constexpr std::array<uint8_t, 26> er8PitchLowFrame = {
+    0xc8, 0x18, 0x16, 0xe0, 0xd3, 0x85, 0x2b, 0xc0, 0x07, 0x70, 0x80, 0x03,
+    0xfc, 0x17, 0x00, 0x2f, 0x5f, 0xf9, 0xca, 0x07, 0x00, 0x00, 0x4c, 0x7c, 0xe2, 0x94,
+};
+constexpr std::array<uint8_t, 26> er8RollHighFrame = {
+    0xc8, 0x18, 0x16, 0x13, 0x1f, 0x9a, 0x2b, 0xc0, 0x07, 0x70, 0x80, 0x03,
+    0xfc, 0x17, 0x00, 0x2f, 0x5f, 0xf9, 0xca, 0x07, 0x00, 0x00, 0x4c, 0x7c, 0xe2, 0x09,
+};
+constexpr std::array<uint8_t, 26> er8RollLowFrame = {
+    0xc8, 0x18, 0x16, 0xb7, 0x40, 0x9e, 0x2b, 0xc0, 0x07, 0x70, 0x80, 0x03,
+    0xfc, 0x17, 0x00, 0x2f, 0x5f, 0xf9, 0xca, 0x07, 0x00, 0x00, 0x4c, 0x7c, 0xe2, 0x9c,
+};
+constexpr std::array<uint8_t, 14> er8LinkReport = {
+    0xc8, 0x0c, 0x14, 0x17, 0x16, 0x64, 0x0e, 0x01, 0x07, 0x08, 0x00, 0x00, 0x00, 0x09,
+};
+
+class AriesReceiverIntegrationTest : public AriesRxCrsfTest {
+protected:
+    void SetUp() override
+    {
+        AriesRxCrsfTest::SetUp();
+        thejas32_host_reset_all();
+        IOInitGlobal();
+        armingFlags = 0;
+        serialPinConfig_t pins{};
+        pins.ioTagTx[1] = DEFIO_TAG_MAKE(1, 2);
+        pins.ioTagRx[1] = DEFIO_TAG_MAKE(1, 3);
+        uartPinConfigure(&pins);
+        g_mock.useRealUart1 = true;
+        rxConfigMutable()->max_aux_channel = 12;
+        parseRcChannels("AETR1234", rxConfigMutable());
+    }
+
+    void TearDown() override
+    {
+        armingFlags = 0;
+        AriesRxCrsfTest::TearDown();
+    }
+
+    static void advance(uint32_t us)
+    {
+        g_mock.simTimeUs += us;
+        g_mock.simTimeMs = g_mock.simTimeUs / 1000U;
+    }
+
+    template<typename Bytes>
+    static void inject(const Bytes &bytes)
+    {
+        ASSERT_NE(nullptr, g_hostCrsfIrqTable[THEJAS32_IRQ_UART1]);
+        for (uint8_t byte : bytes) {
+            advance(24);
+            THEJAS32_UART(1).UART_DR = byte;
+            THEJAS32_UART(1).UART_LSR = 0x61U;
+            g_hostCrsfIrqTable[THEJAS32_IRQ_UART1]();
+        }
+    }
+
+    static bool runRx()
+    {
+        rxFrameCheck(g_mock.simTimeUs, 4000);
+        return calculateRxChannelsAndUpdateFailsafe(g_mock.simTimeUs);
+    }
+
+    template<typename Bytes>
+    static void frame(const Bytes &bytes)
+    {
+        advance(3376);  // 26 bytes at 24 us plus 3376 us is a 4 ms RC period.
+        inject(bytes);
+        ASSERT_TRUE(runRx());
+    }
+
+    void startReceiver()
+    {
+        rxInit();
+        ASSERT_TRUE(crsfRxIsActive());
+        ASSERT_NE(nullptr, g_hostCrsfIrqTable[THEJAS32_IRQ_UART1]);
+        frame(er8IdleFrame);
+        ASSERT_TRUE(isRxReceivingSignal());
+    }
+};
+
+TEST_F(AriesReceiverIntegrationTest, TargetDefaults_StartGenericCrsfOnUart1)
+{
+    pgResetAll();
+    featureInit();
+    ASSERT_TRUE(featureIsEnabled(FEATURE_RX_SERIAL));
+    ASSERT_EQ(SERIAL_PORT_USART1, rxConfig()->rx_uart);
+    ASSERT_EQ(SERIALRX_CRSF, rxConfig()->serialrx_provider);
+    ASSERT_FALSE(rxConfig()->serialrx_inverted);
+
+    rxInit();
+
+    ASSERT_TRUE(crsfRxIsActive());
+    EXPECT_EQ(0x03U, THEJAS32_UART(1).UART_LCR); // 8N1, divisor latch closed.
+    EXPECT_EQ(15U, THEJAS32_UART(1).UART_DR & 0xffU); // Last DLL write in host MMIO.
+    EXPECT_EQ(0U, THEJAS32_UART(1).UART_IIR_FCR & 0xc0U);
+    EXPECT_NE(0U, THEJAS32_UART(1).UART_IE & 1U);
+    EXPECT_EQ(0U, THEJAS32_UART(0).UART_IE | THEJAS32_UART(2).UART_IE);
+    frame(er8IdleFrame);
+    EXPECT_TRUE(isRxReceivingSignal());
+}
+
+TEST_F(AriesReceiverIntegrationTest, Er8Replay_ActualUartUpdatesMappedAxesInOrder)
+{
+    ASSERT_NO_FATAL_FAILURE(startReceiver());
+    ASSERT_EQ(16U, rxRuntimeState.channelCount);
+    EXPECT_NEAR(989.7f, rcData[THROTTLE], 1.0f);
+
+    // Only a complete CRC-valid frame can replace the low-throttle state.
+    advance(3376);
+    inject(std::vector<uint8_t>(er8ThrottleFrame.begin(), er8ThrottleFrame.begin() + 13));
+    EXPECT_FALSE(runRx());
+    EXPECT_NEAR(989.7f, rcData[THROTTLE], 1.0f);
+    inject(std::vector<uint8_t>(er8ThrottleFrame.begin() + 13, er8ThrottleFrame.end()));
+    ASSERT_TRUE(runRx());
+    EXPECT_NEAR(2010.6f, rcData[THROTTLE], 1.0f);
+    EXPECT_NEAR(1500.8f, rcData[YAW], 1.0f);
+
+    frame(er8YawFrame);
+    EXPECT_NEAR(2012.5f, rcData[YAW], 1.0f);
+    EXPECT_NEAR(1317.1f, rcData[THROTTLE], 1.0f);
+    frame(er8YawLowFrame);
+    EXPECT_NEAR(989.7f, rcData[YAW], 1.0f);
+    EXPECT_NEAR(1121.5f, rcData[THROTTLE], 1.0f);
+    frame(er8PitchHighFrame);
+    EXPECT_NEAR(2012.5f, rcData[PITCH], 1.0f);
+    EXPECT_NEAR(1500.8f, rcData[ROLL], 1.0f);
+    frame(er8PitchLowFrame);
+    EXPECT_NEAR(997.2f, rcData[PITCH], 1.0f);
+    frame(er8RollHighFrame);
+    EXPECT_NEAR(2012.5f, rcData[ROLL], 1.0f);
+    EXPECT_NEAR(1402.7f, rcData[PITCH], 1.0f);
+    frame(er8RollLowFrame);
+    EXPECT_NEAR(995.3f, rcData[ROLL], 1.0f);
+    EXPECT_NEAR(1485.8f, rcData[PITCH], 1.0f);
+    EXPECT_TRUE(rxAreFlightChannelsValid());
+}
+
+TEST_F(AriesReceiverIntegrationTest, CompatibleCrsfAfterSilence_UsesSavedOrderAndAuxWithoutIdentification)
+{
+    ASSERT_NO_FATAL_FAILURE(startReceiver());
+    advance(RXLOSS_TIMEOUT_US + 1);
+    ASSERT_TRUE(runRx());
+    ASSERT_FALSE(isRxReceivingSignal());
+
+    // TAER is selected by configuration, independently of the attached device.
+    parseRcChannels("TAER1234", rxConfigMutable());
+    modeActivationConditionsMutable(0)->modeId = BOXBEEPERON;
+    modeActivationConditionsMutable(0)->auxChannelIndex = 0;
+    modeActivationConditionsMutable(0)->range.startStep = CHANNEL_VALUE_TO_STEP(1700);
+    modeActivationConditionsMutable(0)->range.endStep = CHANNEL_VALUE_TO_STEP(2100);
+    analyzeModeActivationConditions();
+    uint16_t channels[CRSF_MAX_CHANNEL];
+    makeDefaultChannels(channels);
+    channels[0] = 172;
+    channels[1] = 1811;
+    channels[2] = 500;
+    channels[3] = 1500;
+    channels[4] = 1811;
+
+    frame(buildRcChannelsFrame(CRSF_ADDRESS_FLIGHT_CONTROLLER, channels));
+    updateActivatedModes();
+
+    EXPECT_TRUE(isRxReceivingSignal());
+    EXPECT_NEAR(988.5f, rcData[THROTTLE], 1.0f);
+    EXPECT_NEAR(2012.5f, rcData[ROLL], 1.0f);
+    EXPECT_NEAR(1193.4f, rcData[PITCH], 1.0f);
+    EXPECT_NEAR(1818.2f, rcData[YAW], 1.0f);
+    EXPECT_TRUE(IS_RC_MODE_ACTIVE(BOXBEEPERON));
+    channels[4] = 172;
+    frame(buildRcChannelsFrame(CRSF_ADDRESS_FLIGHT_CONTROLLER, channels));
+    updateActivatedModes();
+    EXPECT_FALSE(IS_RC_MODE_ACTIVE(BOXBEEPERON));
+    EXPECT_FALSE(ARMING_FLAG(ARMED));
+}
+
+TEST_F(AriesReceiverIntegrationTest, LinkStatsAndDamagedFrames_CannotRefreshStickDeadline)
+{
+    ASSERT_NO_FATAL_FAILURE(startReceiver());
+    const timeUs_t lastGoodFrame = rxRuntimeState.lastRcFrameTimeUs;
+    const uint32_t lastProcessedAt = g_mock.simTimeUs;
+    const float lastThrottle = rcData[THROTTLE];
+    auto badChecksum = er8ThrottleFrame;
+    badChecksum.back() ^= 0x01;
+
+    advance(3376);
+    inject(badChecksum);
+    advance(3376);
+    inject(std::array<uint8_t, 4>{0xc8, 0xff, 0x16, 0x01});
+    advance(3376);
+    inject(std::vector<uint8_t>(er8ThrottleFrame.begin(), er8ThrottleFrame.begin() + 8));
+    THEJAS32_UART(1).UART_DR = 0xff;
+    THEJAS32_UART(1).UART_LSR = 0x69U; // DR with a framing error.
+    g_hostCrsfIrqTable[THEJAS32_IRQ_UART1]();
+    advance(4500);
+    inject(er8LinkReport);
+    EXPECT_FALSE(runRx());
+    EXPECT_EQ(lastGoodFrame, rxRuntimeState.lastRcFrameTimeUs);
+    EXPECT_FLOAT_EQ(lastThrottle, rcData[THROTTLE]);
+    updateRSSI(g_mock.simTimeUs);
+    advance(10000);
+    updateRSSI(g_mock.simTimeUs);
+    EXPECT_NEAR(14, getRsnr(), 1);
+    EXPECT_EQ(1, getActiveAntenna());
+
+    advance(lastProcessedAt + RXLOSS_TIMEOUT_US - g_mock.simTimeUs);
+    EXPECT_FALSE(runRx());
+    EXPECT_TRUE(isRxReceivingSignal());
+    advance(1);
+    EXPECT_TRUE(runRx());
+    EXPECT_FALSE(isRxReceivingSignal());
+    EXPECT_FALSE(rxAreFlightChannelsValid());
+    EXPECT_GT(g_mock.failsafeFailedCount, 0U);
+
+    frame(er8YawFrame);
+    EXPECT_TRUE(isRxReceivingSignal());
+    EXPECT_NEAR(2012.5f, rcData[YAW], 1.0f);
+}
+
+TEST_F(AriesReceiverIntegrationTest, OutOfRangeThrottle_HoldsThenFallsBackWhileFramesStillArrive)
+{
+    ASSERT_NO_FATAL_FAILURE(startReceiver());
+    frame(er8ThrottleFrame);
+    const float lastThrottle = rcData[THROTTLE];
+    ASSERT_NEAR(2010.6f, lastThrottle, 1.0f);
+    uint16_t channels[CRSF_MAX_CHANNEL];
+    makeDefaultChannels(channels);
+    channels[2] = 0; // CRSF decodes it to 881 us, below the target's valid range.
+    const auto invalidThrottle = buildRcChannelsFrame(CRSF_ADDRESS_FLIGHT_CONTROLLER, channels);
+
+    for (unsigned period = 4; period <= 296; period += 4) {
+        frame(invalidThrottle);
+    }
+    advance(3000 - 24 * invalidThrottle.size());
+    inject(invalidThrottle);
+    ASSERT_TRUE(runRx());
+    EXPECT_TRUE(isRxReceivingSignal());
+    EXPECT_TRUE(rxAreFlightChannelsValid());
+    EXPECT_FLOAT_EQ(lastThrottle, rcData[THROTTLE]);
+
+    advance(1000 - 24 * invalidThrottle.size());
+    inject(invalidThrottle);
+    ASSERT_TRUE(runRx());
+    EXPECT_TRUE(isRxReceivingSignal());
+    EXPECT_FALSE(rxAreFlightChannelsValid());
+    EXPECT_FLOAT_EQ(static_cast<float>(rxConfig()->rx_min_usec), rcData[THROTTLE]);
+    EXPECT_GT(g_mock.failsafeFailedCount, 0U);
+
+    frame(er8IdleFrame);
+    EXPECT_TRUE(rxAreFlightChannelsValid());
+    EXPECT_NEAR(989.7f, rcData[THROTTLE], 1.0f);
+}
+
+TEST_F(AriesRxCrsfTest, CrsfProviderReinitialization_DiscardsPendingFrameBeforeFreshData)
+{
+    ASSERT_TRUE(crsfRxInit(rxConfig(), &rxRuntimeState));
+    feedFrameToCrsf(std::vector<uint8_t>(er8ThrottleFrame.begin(), er8ThrottleFrame.end()), 24);
+    ASSERT_TRUE(crsfFrameDone);
+
+    // A completed frame from the retired receiver was never consumed.
+    ASSERT_TRUE(crsfRxInit(rxConfig(), &rxRuntimeState));
+    EXPECT_EQ(RX_FRAME_PENDING, rxRuntimeState.rcFrameStatusFn(&rxRuntimeState));
+
+    g_mock.simTimeUs += 4000;
+    feedFrameToCrsf(std::vector<uint8_t>(er8IdleFrame.begin(), er8IdleFrame.end()), 24);
+    EXPECT_EQ(RX_FRAME_COMPLETE, rxRuntimeState.rcFrameStatusFn(&rxRuntimeState));
+    EXPECT_NEAR(989.7f, rxRuntimeState.rcReadRawFn(&rxRuntimeState, 2), 1.0f);
+}
+
+TEST_F(AriesRxCrsfTest, CrsfProviderReinitialization_DiscardsIncompleteFrame)
+{
+    ASSERT_TRUE(crsfRxInit(rxConfig(), &rxRuntimeState));
+    const auto split = er8ThrottleFrame.begin() + 8;
+    feedFrameToCrsf(std::vector<uint8_t>(er8ThrottleFrame.begin(), split), 24);
+    ASSERT_EQ(RX_FRAME_PENDING, rxRuntimeState.rcFrameStatusFn(&rxRuntimeState));
+
+    ASSERT_TRUE(crsfRxInit(rxConfig(), &rxRuntimeState));
+    // Keep the wire gap below the ordinary parser timeout to isolate reset.
+    feedFrameToCrsf(std::vector<uint8_t>(split, er8ThrottleFrame.end()), 24);
+    EXPECT_EQ(RX_FRAME_PENDING, rxRuntimeState.rcFrameStatusFn(&rxRuntimeState));
+
+    g_mock.simTimeUs += 4000;
+    feedFrameToCrsf(std::vector<uint8_t>(er8IdleFrame.begin(), er8IdleFrame.end()), 24);
+    EXPECT_EQ(RX_FRAME_COMPLETE, rxRuntimeState.rcFrameStatusFn(&rxRuntimeState));
+    EXPECT_NEAR(989.7f, rxRuntimeState.rcReadRawFn(&rxRuntimeState, 2), 1.0f);
+}
+
+// The alternate receiver is a host-only provider through the existing
+// SERIALRX_TARGET_CUSTOM dispatch. Its one-byte stimulus deliberately shares
+// neither CRSF parsing nor the ER8 channel count.
+constexpr uint8_t alternateFrame = 0xa5;
+constexpr std::array<float, 8> alternateChannels = {1100, 1200, 1300, 1400, 1500, 1600, 1700, 1800};
+static bool alternateFramePending;
+
+class AriesReceiverHandoverTest : public AriesReceiverIntegrationTest {
+protected:
+    serialPort_t mspPort{};
+    serialPort_t gpsPort{};
+
+    void SetUp() override
+    {
+        AriesReceiverIntegrationTest::SetUp();
+        alternateFramePending = false;
+        g_mock.trackPortOwnership = true;
+        g_mock.portUsage[0] = {&mspPort, FUNCTION_MSP, SERIAL_PORT_UART0};
+        g_mock.portUsage[2] = {&gpsPort, FUNCTION_GPS, SERIAL_PORT_USART2};
+        unsetArmingDisabled(ARMING_DISABLED_RX_FAILSAFE);
+    }
+
+    static rxConfig_t alternateConfig()
+    {
+        rxConfig_t candidate = *rxConfig();
+        candidate.serialrx_provider = SERIALRX_TARGET_CUSTOM;
+        candidate.rssi_channel = 0;
+        return candidate;
+    }
+
+    void expectOtherPortsIntact() const
+    {
+        EXPECT_EQ(FUNCTION_MSP, g_mock.portUsage[0].function);
+        EXPECT_EQ(&mspPort, g_mock.portUsage[0].serialPort);
+        EXPECT_EQ(FUNCTION_GPS, g_mock.portUsage[2].function);
+        EXPECT_EQ(&gpsPort, g_mock.portUsage[2].serialPort);
+    }
+};
+
+TEST_F(AriesReceiverHandoverTest, AlternateProviderBoot_UsesSharedChannelMappingAndValidation)
+{
+    *rxConfigMutable() = alternateConfig();
+    parseRcChannels("TAER1234", rxConfigMutable());
+    rxInit();
+    ASSERT_EQ(8U, rxRuntimeState.channelCount);
+    ASSERT_EQ(FUNCTION_RX_SERIAL, g_mock.portUsage[1].function);
+    EXPECT_EQ(0U, rxRuntimeState.lastRcFrameTimeUs);
+
+    inject(std::array<uint8_t, 1>{alternateFrame});
+    ASSERT_TRUE(runRx());
+    EXPECT_TRUE(isRxReceivingSignal());
+    EXPECT_TRUE(rxAreFlightChannelsValid());
+    EXPECT_FLOAT_EQ(1100.0f, rcData[THROTTLE]);
+    EXPECT_FLOAT_EQ(1200.0f, rcData[ROLL]);
+    EXPECT_FLOAT_EQ(1300.0f, rcData[PITCH]);
+    EXPECT_FLOAT_EQ(1400.0f, rcData[YAW]);
+
+    const timeUs_t lastValid = rxRuntimeState.lastRcFrameTimeUs;
+    advance(RXLOSS_TIMEOUT_US + 1);
+    inject(std::array<uint8_t, 1>{0});
+    ASSERT_TRUE(runRx());
+    EXPECT_FALSE(isRxReceivingSignal());
+    EXPECT_FALSE(rxAreFlightChannelsValid());
+    EXPECT_EQ(lastValid, rxRuntimeState.lastRcFrameTimeUs);
+    expectOtherPortsIntact();
+}
+
+TEST_F(AriesReceiverHandoverTest, ReplaceProvider_ClearsOldStateAndUsesNewChannelContract)
+{
+    ASSERT_NE(nullptr, rxApplySerialReceiverConfig) << "Disarmed receiver handover has no implementation yet";
+    ASSERT_NO_FATAL_FAILURE(startReceiver());
+    advance(4000);
+    inject(er8LinkReport);
+    EXPECT_FALSE(runRx());
+    updateRSSI(g_mock.simTimeUs);
+    advance(10000);
+    updateRSSI(g_mock.simTimeUs);
+    ASSERT_NEAR(14, getRsnr(), 1);
+    const auto retiredCallback = g_mock.portUsage[1].serialPort->rxCallback;
+    advance(4000);
+    inject(std::vector<uint8_t>(er8ThrottleFrame.begin(), er8ThrottleFrame.begin() + 8));
+    const rxConfig_t candidate = alternateConfig();
+
+    ASSERT_TRUE(rxApplySerialReceiverConfig(&candidate));
+
+    EXPECT_EQ((std::vector<serialPortIdentifier_e>{SERIAL_PORT_USART1}), g_mock.closedPorts);
+    ASSERT_NE(nullptr, g_mock.portUsage[1].serialPort);
+    EXPECT_NE(retiredCallback, g_mock.portUsage[1].serialPort->rxCallback);
+    EXPECT_FALSE(isRxReceivingSignal());
+    EXPECT_FALSE(rxAreFlightChannelsValid());
+    EXPECT_EQ(0U, rxRuntimeState.lastRcFrameTimeUs);
+    EXPECT_EQ(CRSF_SNR_MIN, getRsnr());
+    EXPECT_TRUE(getArmingDisableFlags() & ARMING_DISABLED_RX_FAILSAFE);
+    expectOtherPortsIntact();
+
+    // A suffix from the old CRSF frame can still be on the wire during swap.
+    inject(std::vector<uint8_t>(er8ThrottleFrame.begin() + 8, er8ThrottleFrame.end()));
+    runRx();
+    EXPECT_FALSE(isRxReceivingSignal());
+    inject(std::array<uint8_t, 1>{alternateFrame});
+    ASSERT_TRUE(runRx());
+    EXPECT_TRUE(isRxReceivingSignal());
+    EXPECT_EQ(8U, rxRuntimeState.channelCount);
+    EXPECT_NEAR(1100.0f, rcData[ROLL], 1.0f);
+    EXPECT_NEAR(1300.0f, rcData[THROTTLE], 1.0f);
+    EXPECT_NEAR(1400.0f, rcData[YAW], 1.0f);
+
+    rxConfig_t crsf = *rxConfig();
+    crsf.serialrx_provider = SERIALRX_CRSF;
+    ASSERT_TRUE(rxApplySerialReceiverConfig(&crsf));
+    EXPECT_FALSE(isRxReceivingSignal());
+    EXPECT_EQ(0U, rxRuntimeState.lastRcFrameTimeUs);
+    frame(er8YawFrame);
+    EXPECT_EQ(16U, rxRuntimeState.channelCount);
+    EXPECT_NEAR(2012.5f, rcData[YAW], 1.0f);
+    EXPECT_NEAR(1317.1f, rcData[THROTTLE], 1.0f);
+    expectOtherPortsIntact();
+}
+
+TEST_F(AriesReceiverHandoverTest, ArmedOrInvalidRequest_LeavesActivePortAndFramesInPlace)
+{
+    ASSERT_NE(nullptr, rxApplySerialReceiverConfig) << "Disarmed receiver handover has no implementation yet";
+    ASSERT_NO_FATAL_FAILURE(startReceiver());
+    auto *const oldPort = g_mock.portUsage[1].serialPort;
+    ASSERT_NE(nullptr, oldPort);
+    const auto oldCallback = oldPort->rxCallback;
+    rxConfig_t candidate = alternateConfig();
+
+    ENABLE_ARMING_FLAG(ARMED);
+    EXPECT_FALSE(rxApplySerialReceiverConfig(&candidate));
+    EXPECT_TRUE(ARMING_FLAG(ARMED));
+    DISABLE_ARMING_FLAG(ARMED);
+
+    EXPECT_FALSE(rxApplySerialReceiverConfig(nullptr));
+    candidate.rx_uart = SERIAL_PORT_UART0;
+    EXPECT_FALSE(rxApplySerialReceiverConfig(&candidate));
+    candidate.rx_uart = SERIAL_PORT_USART2;
+    EXPECT_FALSE(rxApplySerialReceiverConfig(&candidate));
+    candidate.rx_uart = SERIAL_PORT_USART1;
+    candidate.serialrx_provider = SERIALRX_SBUS; // Excluded by the ARIES profile.
+    EXPECT_FALSE(rxApplySerialReceiverConfig(&candidate));
+
+    EXPECT_TRUE(g_mock.closedPorts.empty());
+    EXPECT_EQ(oldPort, g_mock.portUsage[1].serialPort);
+    EXPECT_EQ(oldCallback, oldPort->rxCallback);
+    EXPECT_EQ(SERIAL_PORT_USART1, rxConfig()->rx_uart);
+    EXPECT_EQ(SERIALRX_CRSF, rxConfig()->serialrx_provider);
+    frame(er8ThrottleFrame);
+    EXPECT_TRUE(isRxReceivingSignal());
+    EXPECT_NEAR(2010.6f, rcData[THROTTLE], 1.0f);
+    expectOtherPortsIntact();
+}
+
+TEST_F(AriesReceiverHandoverTest, FailedReplacement_StaysUnavailableUntilExplicitRetry)
+{
+    ASSERT_NE(nullptr, rxApplySerialReceiverConfig) << "Disarmed receiver handover has no implementation yet";
+    ASSERT_NO_FATAL_FAILURE(startReceiver());
+    frame(er8ThrottleFrame);
+    const rxConfig_t candidate = alternateConfig();
+    g_mock.forceNullSerialPort = true;
+
+    EXPECT_FALSE(rxApplySerialReceiverConfig(&candidate));
+
+    EXPECT_EQ((std::vector<serialPortIdentifier_e>{SERIAL_PORT_USART1}), g_mock.closedPorts);
+    EXPECT_EQ(FUNCTION_NONE, g_mock.portUsage[1].function);
+    EXPECT_EQ(nullptr, g_mock.portUsage[1].serialPort);
+    EXPECT_EQ(0U, rxRuntimeState.channelCount);
+    EXPECT_EQ(0U, rxRuntimeState.lastRcFrameTimeUs);
+    EXPECT_FALSE(isRxReceivingSignal());
+    EXPECT_TRUE(getArmingDisableFlags() & ARMING_DISABLED_RX_FAILSAFE);
+    EXPECT_EQ(SERIALRX_CRSF, rxConfig()->serialrx_provider);
+    EXPECT_LE(rcData[THROTTLE], 1000.0f);
+    expectOtherPortsIntact();
+
+    g_mock.forceNullSerialPort = false;
+    ASSERT_TRUE(rxApplySerialReceiverConfig(&candidate));
+    EXPECT_EQ(SERIALRX_TARGET_CUSTOM, rxConfig()->serialrx_provider);
+    EXPECT_FALSE(isRxReceivingSignal());
+    inject(std::array<uint8_t, 1>{alternateFrame});
+    ASSERT_TRUE(runRx());
+    EXPECT_TRUE(isRxReceivingSignal());
+    EXPECT_EQ(8U, rxRuntimeState.channelCount);
+    expectOtherPortsIntact();
+}
+
+TEST_F(AriesReceiverHandoverTest, UnchangedProvider_DoesNotDiscardHealthyInput)
+{
+    ASSERT_NE(nullptr, rxApplySerialReceiverConfig) << "Disarmed receiver handover has no implementation yet";
+    ASSERT_NO_FATAL_FAILURE(startReceiver());
+    const rxConfig_t unchanged = *rxConfig();
+    auto *const port = g_mock.portUsage[1].serialPort;
+    const timeUs_t lastGood = rxRuntimeState.lastRcFrameTimeUs;
+
+    EXPECT_TRUE(rxApplySerialReceiverConfig(&unchanged));
+
+    EXPECT_TRUE(g_mock.closedPorts.empty());
+    EXPECT_EQ(port, g_mock.portUsage[1].serialPort);
+    EXPECT_EQ(lastGood, rxRuntimeState.lastRcFrameTimeUs);
+    EXPECT_TRUE(isRxReceivingSignal());
+    EXPECT_FALSE(getArmingDisableFlags() & ARMING_DISABLED_RX_FAILSAFE);
+    expectOtherPortsIntact();
+}
+
 TEST_F(AriesRxCrsfTest, Category1_Test25_RealSerialUartAriesC_420kCrsfIsrIngest) {
     thejas32_host_reset_all();
     IOInitGlobal();
@@ -1465,6 +1991,22 @@ serialPort_t *openSerialPort(
     if (identifier == SERIAL_PORT_NONE || g_mock.forceNullSerialPort) {
         return NULL;
     }
+    if (g_mock.useRealUart1) {
+        if (identifier != SERIAL_PORT_USART1) {
+            return nullptr;
+        }
+        auto &usage = g_mock.portUsage[1];
+        if (g_mock.trackPortOwnership && usage.function != FUNCTION_NONE) {
+            return nullptr;
+        }
+        serialPort_t *port = uartOpen(identifier, rxCallback, rxCallbackData, baudrate, mode, options);
+        if (g_mock.trackPortOwnership && port != nullptr) {
+            port->identifier = identifier;
+            usage.function = function;
+            usage.serialPort = port;
+        }
+        return port;
+    }
     g_mock.uart1.opened = true;
     g_mock.uart1.openedPortId = identifier;
     g_mock.uart1.openedFunction = function;
@@ -1483,6 +2025,55 @@ serialPort_t *openSerialPort(
     g_mock.mockSerialPort.rxCallbackData = rxCallbackData;
     g_mock.mockSerialPort.identifier = (int8_t)identifier;
     return &g_mock.mockSerialPort;
+}
+
+serialPortUsage_t *findSerialPortUsageByIdentifier(serialPortIdentifier_e identifier)
+{
+    for (auto &usage : g_mock.portUsage) {
+        if (usage.identifier == identifier) {
+            return &usage;
+        }
+    }
+    return nullptr;
+}
+
+void closeSerialPort(serialPort_t *port)
+{
+    for (auto &usage : g_mock.portUsage) {
+        if (port == nullptr || usage.serialPort != port) {
+            continue;
+        }
+        g_mock.closedPorts.push_back(usage.identifier);
+        port->rxCallback = nullptr;
+        usage.function = FUNCTION_NONE;
+        usage.serialPort = nullptr;
+        return;
+    }
+}
+
+bool targetCustomSerialRxInit(const rxConfig_t *config, rxRuntimeState_t *runtime)
+{
+    alternateFramePending = false;
+    const auto receive = [](uint16_t byte, void *context) {
+        if (byte == alternateFrame) {
+            alternateFramePending = true;
+            static_cast<rxRuntimeState_t *>(context)->lastRcFrameTimeUs = micros();
+        }
+    };
+    if (!openSerialPort(static_cast<serialPortIdentifier_e>(config->rx_uart), FUNCTION_RX_SERIAL, receive, runtime,
+                        115200, MODE_RX, SERIAL_NOT_INVERTED)) {
+        return false;
+    }
+    runtime->channelCount = alternateChannels.size();
+    runtime->rcReadRawFn = [](const rxRuntimeState_t *, uint8_t channel) {
+        return alternateChannels.at(channel);
+    };
+    runtime->rcFrameStatusFn = [](rxRuntimeState_t *) -> uint8_t {
+        const bool wasPending = alternateFramePending;
+        alternateFramePending = false;
+        return wasPending ? RX_FRAME_COMPLETE : RX_FRAME_PENDING;
+    };
+    return true;
 }
 
 void thejas32_interrupt_register(uint8_t irq_number, thejas32_irq_handler_t handler)

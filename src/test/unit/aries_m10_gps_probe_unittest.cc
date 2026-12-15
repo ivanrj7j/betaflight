@@ -65,6 +65,10 @@ TEST_F(AriesM10GpsProbeTest, TwoSecondReport_ShowsDecodedFixAndDefersUntilMspRin
     ariesProbeInit();
     ariesProbeRecordGpsRxBytes(100);
     ariesProbeRecordGpsNavFrame();
+    ariesProbeRecordUart1RxByte();
+    ariesProbeRecordUart1RxByte();
+    ariesProbeRecordCrsfRcFrame();
+    ariesProbeRecordRxConsumed();
     gpsData.lastNavMessage = 1000;
     gpsSol.numSat = 6;
     gpsSol.llh.lat = 100572502;
@@ -90,6 +94,7 @@ TEST_F(AriesM10GpsProbeTest, TwoSecondReport_ShowsDecodedFixAndDefersUntilMspRin
     EXPECT_NE(report.find("[HBHEX 2001,"), std::string::npos);
     EXPECT_NE(report.find("[M10 rx=100 nav=1 fix=1 sats=6 lat=10.0572502 lon=76.6208101 age_ms=1001]"),
               std::string::npos);
+    EXPECT_NE(report.find("[RX1 rx=2 crsf=1 task=1]"), std::string::npos);
     EXPECT_EQ(ariesProbeGetState()->lastHbMs, 2001U);
 }
 
@@ -106,8 +111,10 @@ TEST_F(AriesM10GpsProbeTest, NoValidNav_ReportsZeroCountsAndNoFix)
     // Act/assert: the raw receive and decoded NAV counts expose where data
     // stops before Configurator is involved.
     ariesProbeTickMain(2000000U);
-    EXPECT_NE(queuedText(*port).find("[M10 rx=0 nav=0 fix=0 sats=0 lat=0.0000000 lon=0.0000000 age_ms=0]"),
+    const std::string emptyReport = queuedText(*port);
+    EXPECT_NE(emptyReport.find("[M10 rx=0 nav=0 fix=0 sats=0 lat=0.0000000 lon=0.0000000 age_ms=0]"),
               std::string::npos);
+    EXPECT_NE(emptyReport.find("[RX1 rx=0 crsf=0 task=0]"), std::string::npos);
 }
 
 } // namespace

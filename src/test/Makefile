@@ -358,10 +358,15 @@ aries_rx_crsf_unittest_DEFINES := \
 		USE_RX_RSSI_DBM= \
 		USE_RX_RSNR= \
 		USE_RX_LINK_QUALITY_INFO= \
-		USE_RX_LINK_UPLINK_POWER=
+		USE_RX_LINK_UPLINK_POWER= \
+		USE_SERIALRX_TARGET_CUSTOM=
 
 aries_rx_crsf_unittest_INCLUDE_DIRS := \
 		$(ARIES_UNIT_INCLUDE_DIRS)
+
+# The standalone capture engine is implemented in a header.
+aries_er8_uart1_bench_unittest_SRC :=
+aries_er8_uart1_bench_unittest_INCLUDE_DIRS := $(ROOT)/src
 
 aries_config_flash_unittest_SRC := \
 		$(ARIES_UNIT_COMMON_SRC) \
@@ -618,6 +623,64 @@ aries_rx_link_failsafe_edge_unittest_DEFINES := \
 		USE_TELEMETRY_CRSF=
 
 aries_rx_link_failsafe_edge_unittest_INCLUDE_DIRS := \
+		$(ARIES_UNIT_INCLUDE_DIRS)
+
+aries_rx_no_gyro_scheduler_unittest_SRC := \
+		$(ARIES_UNIT_COMMON_SRC) \
+		$(ARIES_DIR)/serial_uart_aries.c \
+		$(ARIES_DIR)/bus_i2c_aries.c \
+		$(ARIES_DIR)/adc_aries.c \
+		$(ARIES_DIR)/io_aries.c \
+		$(ARIES_DIR)/system.c \
+		$(ARIES_DIR)/stub_drivers.c \
+		$(USER_DIR)/drivers/serial_pinconfig.c \
+		$(USER_DIR)/drivers/serial_uart.c \
+		$(USER_DIR)/drivers/serial.c \
+		$(USER_DIR)/drivers/serial_impl.c \
+		$(USER_DIR)/io/serial.c \
+		$(USER_DIR)/io/serial_feature_map.c \
+		$(USER_DIR)/io/serial_resource.c \
+		$(USER_DIR)/drivers/io.c \
+		$(USER_DIR)/scheduler/scheduler.c \
+		$(USER_DIR)/fc/tasks.c \
+		$(USER_DIR)/fc/core.c \
+		$(USER_DIR)/fc/rc_modes.c \
+		$(USER_DIR)/fc/runtime_config.c \
+		$(USER_DIR)/flight/failsafe.c \
+		$(USER_DIR)/rx/rx.c \
+		$(USER_DIR)/rx/crsf.c \
+		$(USER_DIR)/msp/msp.c \
+		$(USER_DIR)/msp/msp_serial.c \
+		$(USER_DIR)/config/feature.c \
+		$(USER_DIR)/common/bitarray.c \
+		$(USER_DIR)/common/crc.c \
+		$(USER_DIR)/common/filter.c \
+		$(USER_DIR)/common/maths.c \
+		$(USER_DIR)/common/printf.c \
+		$(USER_DIR)/common/streambuf.c \
+		$(USER_DIR)/common/time.c \
+		$(USER_DIR)/common/typeconversion.c \
+		$(USER_DIR)/pg/pg.c \
+		$(USER_DIR)/pg/rx.c \
+		$(USER_DIR)/pg/msp.c \
+		$(USER_DIR)/pg/motor.c \
+		$(USER_DIR)/pg/gyrodev.c \
+		$(USER_DIR)/pg/bus_spi.c \
+		$(USER_DIR)/pg/pilot.c
+
+aries_rx_no_gyro_scheduler_unittest_DEFINES := \
+		$(ARIES_UNIT_DEFINES) \
+		USE_CRSF_V3= \
+		USE_CRSF_LINK_STATISTICS= \
+		USE_RX_RSSI_DBM= \
+		USE_RX_RSNR= \
+		USE_RX_LINK_QUALITY_INFO= \
+		USE_RX_LINK_UPLINK_POWER=
+
+aries_rx_no_gyro_scheduler_unittest_C_FLAGS := -ffunction-sections -fdata-sections
+aries_rx_no_gyro_scheduler_unittest_LDFLAGS := -Wl,--gc-sections
+
+aries_rx_no_gyro_scheduler_unittest_INCLUDE_DIRS := \
 		$(ARIES_UNIT_INCLUDE_DIRS)
 
 aries_msp_cli_protocol_edge_unittest_SRC := \
@@ -2314,5 +2377,5 @@ else
     endif
 endif
 
-$(foreach test,$(TESTS_ALL),$(if $($(basename $(test))_SRC),,$(error \
+$(foreach test,$(TESTS_ALL),$(if $(filter undefined,$(origin $(basename $(test))_SRC)),$(error \
 	Test 'unit/$(basename $(test)).cc' has no '$(basename $(test))_SRC' variable defined)))

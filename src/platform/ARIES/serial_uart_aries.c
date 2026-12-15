@@ -176,9 +176,26 @@ static inline uint32_t thejas32_uart_clamp_baudrate(uint32_t baudRate)
 static uint8_t uartErrorStreak[3];
 static bool uartIrqSuppressed[3];
 static uint8_t uartCleanIdleTicks[3];
+static bool uartLineNoiseSeen[3];
 
 #define UART_NOISE_SUPPRESS_THRESHOLD 16U
 #define UART_IDLE_REARM_TICKS         5U
+
+static void thejas32_uart_mask_irq(uint8_t ch)
+{
+    thejas32_interrupt_disable(thejas32_uart_irq_num(ch));
+    THEJAS32_UART(ch).UART_LCR &= (uint8_t)~0x80U;
+    THEJAS32_UART(ch).UART_IE = 0x00U;
+    THEJAS32_MEMORY_FENCE();
+}
+
+static void thejas32_uart_drain_rx(uint8_t ch)
+{
+    uint8_t flushLimit = 32U;
+    while ((thejas32_uart_read_lsr(ch) & 0x01U) && flushLimit--) {
+        (void)thejas32_uart_read_rx(ch);
+    }
+}
 
 static void thejas32_uart_set_baudrate_ex(uint8_t ch, uint32_t baudRate, portOptions_e options, bool resetFifo)
 {
@@ -208,10 +225,7 @@ static void thejas32_uart_set_baudrate_ex(uint8_t ch, uint32_t baudRate, portOpt
     }
 
     // Mask only this UART's IRQ and disable UART_IE before exposing DLAB divisor-latch aliases
-    thejas32_interrupt_disable(thejas32_uart_irq_num(ch));
-    THEJAS32_UART(ch).UART_LCR &= (uint8_t)~0x80U;
-    THEJAS32_UART(ch).UART_IE = 0x00U;
-    THEJAS32_MEMORY_FENCE();
+    thejas32_uart_mask_irq(ch);
 
     // Step 1: Set DLAB (Divisor Latch Access Bit) = 1 (Bit 7 of UART_LCR) while maintaining framing
     THEJAS32_UART(ch).UART_LCR = 0x80 | lcr;
@@ -233,10 +247,7 @@ static void thejas32_uart_set_baudrate_ex(uint8_t ch, uint32_t baudRate, portOpt
     }
 
     // Drain any residual FLASHER bootloader / line-noise byte & error flags before IRQ enable
-    uint8_t flushLimit = 32U;
-    while ((thejas32_uart_read_lsr(ch) & 0x01U) && flushLimit--) {
-        (void)thejas32_uart_read_rx(ch);
-    }
+    thejas32_uart_drain_rx(ch);
 }
 
 static inline void thejas32_uart_set_baudrate(uint8_t ch, uint32_t baudRate, portOptions_e options)
@@ -253,11 +264,23 @@ void uartReconfigure(uartPort_t *uartPort)
     if (ch < 0) {
         return;
     }
-    uartPort->port.baudRate = thejas32_uart_clamp_baudrate(uartPort->port.baudRate);
     uartErrorStreak[ch] = 0U;
     uartIrqSuppressed[ch] = false;
     uartCleanIdleTicks[ch] = 0U;
+    uartLineNoiseSeen[ch] = false;
 
+    if (uartPort->port.mode == 0U) {
+        // Quiesce closed port without disturbing sibling UARTs or touching divisor latches
+        thejas32_uart_mask_irq((uint8_t)ch);
+        thejas32_uart_drain_rx((uint8_t)ch);
+        uartPort->port.rxCallback = NULL;
+        uartPort->port.rxCallbackData = NULL;
+        uartPort->port.rxBufferHead = uartPort->port.rxBufferTail = 0U;
+        uartPort->port.txBufferHead = uartPort->port.txBufferTail = 0U;
+        return;
+    }
+
+    uartPort->port.baudRate = thejas32_uart_clamp_baudrate(uartPort->port.baudRate);
     thejas32_uart_set_baudrate_ex((uint8_t)ch, uartPort->port.baudRate, uartPort->port.options, false);
 
     // Ground Truth 8: Enable RX-only interrupt (bit 0 of UART_IE) after uartOpen() initializes rxCallback and buffers.
@@ -269,6 +292,7 @@ void uartReconfigure(uartPort_t *uartPort)
     } else {
         THEJAS32_UART(ch).UART_IE = 0x00;
         thejas32_interrupt_disable(irq);
+        uartPort->port.rxBufferHead = uartPort->port.rxBufferTail = 0U;
     }
 
     THEJAS32_MEMORY_FENCE();
@@ -318,14 +342,12 @@ void thejas32_uart_poll_tx(void)
     }
 }
 
-static bool uartLineNoiseSeen[3];
-
 // Periodic / polled receive drain hook: enters uartIrqHandler() once so LSR FE/PE flags are never double-read or wiped
 void thejas32_uart_poll_rx(void)
 {
     for (int dev = 0; dev < UARTDEV_COUNT; dev++) {
         uartPort_t *s = &uartDevice[dev].port;
-        if (s->USARTx && s->port.rxBuffer && s->port.rxBufferSize > 0) {
+        if (s->USARTx && (s->port.mode & MODE_RX) && s->port.rxBuffer && s->port.rxBufferSize > 0) {
             int8_t ch = uartGetIndex(s->USARTx);
             uint32_t prev = thejas32_atomic_enter();
             uartIrqHandler(s);
@@ -395,39 +417,46 @@ FAST_IRQ_HANDLER void uartIrqHandler(uartPort_t *s)
     uint32_t lsr = thejas32_uart_read_lsr((uint8_t)ch);
     bool passSawNoise = false;
 
-    // Check Data Ready (LSR Bit 0) and ingest up to 32 bytes per pass (prevents lockup on break condition)
-    uint8_t rxLimit = 32U;
-    while ((lsr & 0x01) && rxLimit--) {
-        uint8_t rxChar = thejas32_uart_read_rx((uint8_t)ch);
-        if (ch == 0) {
-            // Phase 13.3 / VEGA SDK: UART0 CLI & binary MSP ingest every DR byte; protocol CRCs guard corrupted frames
-            uartIngestRxByte(s, rxChar);
-        } else if ((lsr & 0x1CU) == 0U) {
-            // External UART1/UART2 reject PE/FE/BI line noise while tolerating OE so valid RC/telemetry recovers
-            uartErrorStreak[ch] = 0U;
-            uartIngestRxByte(s, rxChar);
-        } else {
-            ariesProbeRecordBusErr((ch == 1) ? PROBE_ERR_UART1 : PROBE_ERR_UART2);
+    if ((s->port.mode & MODE_RX) == 0U) {
+        thejas32_uart_drain_rx((uint8_t)ch);
+    } else {
+        // Check Data Ready (LSR Bit 0) and ingest up to 32 bytes per pass (prevents lockup on break condition)
+        uint8_t rxLimit = 32U;
+        while ((lsr & 0x01) && rxLimit--) {
+            uint8_t rxChar = thejas32_uart_read_rx((uint8_t)ch);
+            if (ch == 0) {
+                // Phase 13.3 / VEGA SDK: UART0 CLI & binary MSP ingest every DR byte; protocol CRCs guard corrupted frames
+                uartIngestRxByte(s, rxChar);
+            } else if ((lsr & 0x1CU) == 0U) {
+                // External UART1/UART2 reject PE/FE/BI line noise while tolerating OE so valid RC/telemetry recovers
+                uartErrorStreak[ch] = 0U;
+                if (ch == 1) {
+                    ariesProbeRecordUart1RxByte();
+                }
+                uartIngestRxByte(s, rxChar);
+            } else {
+                ariesProbeRecordBusErr((ch == 1) ? PROBE_ERR_UART1 : PROBE_ERR_UART2);
+                passSawNoise = true;
+                uartCleanIdleTicks[ch] = 0U;
+                if (uartErrorStreak[ch] < UART_NOISE_SUPPRESS_THRESHOLD) {
+                    uartErrorStreak[ch]++;
+                }
+                if ((uartErrorStreak[ch] >= UART_NOISE_SUPPRESS_THRESHOLD) && !uartIrqSuppressed[ch]) {
+                    // Floating unpulled RX pin can storm break/FE IRQs across resets; mask until clean idle
+                    THEJAS32_UART(ch).UART_IE = 0x00U;
+                    thejas32_interrupt_disable(thejas32_uart_irq_num((uint8_t)ch));
+                    uartIrqSuppressed[ch] = true;
+                }
+            }
+            lsr = thejas32_uart_read_lsr((uint8_t)ch);
+        }
+
+        if ((ch >= 1) && ((lsr & 0x1CU) != 0U)) {
             passSawNoise = true;
             uartCleanIdleTicks[ch] = 0U;
-            if (uartErrorStreak[ch] < UART_NOISE_SUPPRESS_THRESHOLD) {
-                uartErrorStreak[ch]++;
-            }
-            if ((uartErrorStreak[ch] >= UART_NOISE_SUPPRESS_THRESHOLD) && !uartIrqSuppressed[ch]) {
-                // Floating unpulled RX pin can storm break/FE IRQs across resets; mask until clean idle
-                THEJAS32_UART(ch).UART_IE = 0x00U;
-                thejas32_interrupt_disable(thejas32_uart_irq_num((uint8_t)ch));
-                uartIrqSuppressed[ch] = true;
-            }
         }
-        lsr = thejas32_uart_read_lsr((uint8_t)ch);
+        uartLineNoiseSeen[ch] = passSawNoise;
     }
-
-    if ((ch >= 1) && ((lsr & 0x1CU) != 0U)) {
-        passSawNoise = true;
-        uartCleanIdleTicks[ch] = 0U;
-    }
-    uartLineNoiseSeen[ch] = passSawNoise;
 
     // Opportunistically drain TX FIFO during interrupt service if transmitter ready (ETBEI stays 0)
     if ((THEJAS32_UART(ch).UART_LSR & 0x20) && (s->port.txBufferTail != s->port.txBufferHead)) {
@@ -548,7 +577,7 @@ void uartConfigureDma(uartDevice_t *uartdev)
 
 void uartPlatformPollRx(uartPort_t *s)
 {
-    if (s && s->USARTx && s->port.rxBuffer && s->port.rxBufferSize > 0) {
+    if (s && s->USARTx && (s->port.mode & MODE_RX) && s->port.rxBuffer && s->port.rxBufferSize > 0) {
         if (s->port.rxBufferHead == s->port.rxBufferTail) {
             uint32_t prev = thejas32_atomic_enter();
             uartIrqHandler(s);

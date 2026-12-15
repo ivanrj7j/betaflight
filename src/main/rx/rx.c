@@ -58,6 +58,12 @@
 #include "rx/pwm.h"
 #include "rx/fport.h"
 #include "rx/sbus.h"
+
+#if defined(ARIES) && defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
+#include "platform/aries_probe.h"
+#else
+#define ariesProbeRecordRxConsumed() ((void)0)
+#endif
 #include "rx/spektrum.h"
 #include "rx/srxl2.h"
 #include "rx/sumd.h"
@@ -99,9 +105,17 @@ static pt1Filter_t rsnrFilter;
 #endif //USE_RX_RSNR
 
 #ifdef USE_RX_LINK_QUALITY_INFO
+#define LINK_QUALITY_SAMPLE_COUNT 16
 static uint16_t linkQuality = 0;
 static uint8_t rfMode = 0;
+static uint16_t lqSamples[LINK_QUALITY_SAMPLE_COUNT];
+static uint8_t lqSampleIndex = 0;
+static uint16_t lqSum = 0;
 #endif
+
+static uint16_t frameErrRssiSum = 0;
+static uint16_t frameErrRssiCount = 0;
+static timeDelta_t frameErrResampleTimeUs = 0;
 
 #ifdef USE_RX_LINK_UPLINK_POWER
 static uint16_t uplinkTxPwrMw = 0;  //Uplink Tx power in mW
@@ -237,7 +251,83 @@ STATIC_UNIT_TESTED bool isPulseValid(uint16_t pulseDuration)
             pulseDuration <= rxConfig()->rx_max_usec;
 }
 
+#if defined(UNIT_TEST)
+__attribute__((weak)) serialPortUsage_t *findSerialPortUsageByIdentifier(serialPortIdentifier_e identifier)
+{
+    UNUSED(identifier);
+    return NULL;
+}
+
+__attribute__((weak)) void closeSerialPort(serialPort_t *serialPort)
+{
+    UNUSED(serialPort);
+}
+
+#ifdef USE_SERIALRX_CRSF
+__attribute__((weak)) void crsfRxDeinit(void)
+{
+}
+#endif
+
+__attribute__((weak)) void failsafeOnRxHandover(void)
+{
+    setArmingDisabled(ARMING_DISABLED_RX_FAILSAFE);
+    failsafeOnValidDataFailed();
+}
+#endif // UNIT_TEST
+
 #ifdef USE_SERIALRX
+static bool serialRxProviderIsSupported(SerialRXType provider)
+{
+    switch (provider) {
+#ifdef USE_SERIALRX_SRXL2
+    case SERIALRX_SRXL2:
+#endif
+#ifdef USE_SERIALRX_SPEKTRUM
+    case SERIALRX_SRXL:
+    case SERIALRX_SPEKTRUM1024:
+    case SERIALRX_SPEKTRUM2048:
+#endif
+#ifdef USE_SERIALRX_SBUS
+    case SERIALRX_SBUS:
+#endif
+#ifdef USE_SERIALRX_SUMD
+    case SERIALRX_SUMD:
+#endif
+#ifdef USE_SERIALRX_SUMH
+    case SERIALRX_SUMH:
+#endif
+#ifdef USE_SERIALRX_XBUS
+    case SERIALRX_XBUS_MODE_B:
+    case SERIALRX_XBUS_MODE_B_RJ01:
+#endif
+#ifdef USE_SERIALRX_IBUS
+    case SERIALRX_IBUS:
+#endif
+#ifdef USE_SERIALRX_JETIEXBUS
+    case SERIALRX_JETIEXBUS:
+#endif
+#ifdef USE_SERIALRX_CRSF
+    case SERIALRX_CRSF:
+#endif
+#ifdef USE_SERIALRX_GHST
+    case SERIALRX_GHST:
+#endif
+#ifdef USE_SERIALRX_TARGET_CUSTOM
+    case SERIALRX_TARGET_CUSTOM:
+#endif
+#ifdef USE_SERIALRX_FPORT
+    case SERIALRX_FPORT:
+#endif
+#ifdef USE_SERIALRX_MAVLINK
+    case SERIALRX_MAVLINK:
+#endif
+        return true;
+    default:
+        return false;
+    }
+}
+
 static bool serialRxInit(const rxConfig_t *rxConfig, rxRuntimeState_t *rxRuntimeState)
 {
     bool enabled = false;
@@ -318,6 +408,101 @@ static bool serialRxInit(const rxConfig_t *rxConfig, rxRuntimeState_t *rxRuntime
 }
 #endif
 
+static void rxResetRuntimeChannels(const rxConfig_t *cfg)
+{
+    for (int i = 0; i < NON_AUX_CHANNEL_COUNT; i++) {
+        scaleRangefInit(&rxRuntimeState.scaleRange[i], rxChannelRangeConfigs(i)->min, rxChannelRangeConfigs(i)->max, PWM_RANGE_MIN, PWM_RANGE_MAX);
+    }
+
+    const uint32_t now = millis();
+    for (int i = 0; i < MAX_SUPPORTED_RC_CHANNEL_COUNT; i++) {
+        rcRaw[i] = PPM_RCVR_TIMEOUT;
+        rcData[i] = cfg->midrc;
+        validRxSignalTimeout[i] = now + MAX_INVALID_PULSE_TIME_MS;
+    }
+
+    rcData[THROTTLE] = (featureIsEnabled(FEATURE_3D)) ? cfg->midrc : cfg->rx_min_usec;
+
+    // Initialize ARM switch to OFF position when arming via switch is defined
+    // TODO - move to rc_mode.c
+    for (int i = 0; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; i++) {
+        const modeActivationCondition_t *modeActivationCondition = modeActivationConditions(i);
+        if (modeActivationCondition->modeId == BOXARM && IS_RANGE_USABLE(&modeActivationCondition->range)) {
+            // ARM switch is defined, determine an OFF value
+            float value;
+            if (modeActivationCondition->range.startStep > 0) {
+                value = MODE_STEP_TO_CHANNEL_VALUE((modeActivationCondition->range.startStep - 1));
+            } else {
+                value = MODE_STEP_TO_CHANNEL_VALUE((modeActivationCondition->range.endStep + 1));
+            }
+            // Initialize ARM AUX channel to OFF value
+            rcData[modeActivationCondition->auxChannelIndex + NON_AUX_CHANNEL_COUNT] = value;
+        }
+    }
+}
+
+static void rxResetLinkMetrics(void)
+{
+    rssi = 0;
+    rssiRaw = 0;
+    lastRssiSmoothingUs = 0;
+    lastMspRssiUpdateUs = 0;
+    rssiSource = RSSI_SOURCE_NONE;
+    linkQualitySource = LQ_SOURCE_NONE;
+    frameErrRssiSum = 0;
+    frameErrRssiCount = 0;
+    frameErrResampleTimeUs = 0;
+#ifdef USE_RX_RSSI_DBM
+    activeAntenna = 0;
+    rssiDbm = CRSF_RSSI_MIN;
+    rssiDbmRaw = CRSF_RSSI_MIN;
+#endif
+#ifdef USE_RX_RSNR
+    rsnr = CRSF_SNR_MIN;
+    rsnrRaw = CRSF_SNR_MIN;
+#endif
+#ifdef USE_RX_LINK_QUALITY_INFO
+    linkQuality = 0;
+    rfMode = 0;
+    memset(lqSamples, 0, sizeof(lqSamples));
+    lqSampleIndex = 0;
+    lqSum = 0;
+#endif
+#ifdef USE_RX_LINK_UPLINK_POWER
+    uplinkTxPwrMw = 0;
+#endif
+}
+
+static void rxFinalizeProviderSetup(const rxConfig_t *cfg)
+{
+#if defined(USE_ADC)
+    if (featureIsEnabled(FEATURE_RSSI_ADC)) {
+        rssiSource = RSSI_SOURCE_ADC;
+    } else
+#endif
+    if (cfg->rssi_channel > 0) {
+        rssiSource = RSSI_SOURCE_RX_CHANNEL;
+    }
+
+    // Setup source frame RSSI filtering to take averaged values every FRAME_ERR_RESAMPLE_US
+    pt1FilterInit(&frameErrFilter, pt1FilterGain(GET_FRAME_ERR_LPF_FREQUENCY(cfg->rssi_src_frame_lpf_period), FRAME_ERR_RESAMPLE_US * 1e-6f));
+
+    // Configurable amount of filtering to remove excessive jumpiness of the values on the osd
+    const float k = (256.0f - cfg->rssi_smoothing) / 256.0f;
+
+    pt1FilterInit(&rssiFilter, k);
+
+#ifdef USE_RX_RSSI_DBM
+    pt1FilterInit(&rssiDbmFilter, k);
+#endif //USE_RX_RSSI_DBM
+
+#ifdef USE_RX_RSNR
+    pt1FilterInit(&rsnrFilter, k);
+#endif //USE_RX_RSNR
+
+    rxChannelCount = MIN(cfg->max_aux_channel + NON_AUX_CHANNEL_COUNT, rxRuntimeState.channelCount);
+}
+
 void rxInit(void)
 {
 #if ENABLE_RX_UDP
@@ -339,40 +524,14 @@ void rxInit(void)
         rxRuntimeState.rxProvider = RX_PROVIDER_NONE;
     }
     rxRuntimeState.serialrxProvider = rxConfig()->serialrx_provider;
+    rxRuntimeState.channelCount = 0;
     rxRuntimeState.rcReadRawFn = nullReadRawRC;
     rxRuntimeState.rcFrameStatusFn = nullFrameStatus;
     rxRuntimeState.rcProcessFrameFn = nullProcessFrame;
     rxRuntimeState.lastRcFrameTimeUs = 0;              // zero when driver does not provide timing info
     rcSampleIndex = 0;
 
-    for (int i = 0; i < NON_AUX_CHANNEL_COUNT; i++) {
-        scaleRangefInit(&rxRuntimeState.scaleRange[i], rxChannelRangeConfigs(i)->min, rxChannelRangeConfigs(i)->max, PWM_RANGE_MIN, PWM_RANGE_MAX);
-    }
-
-    uint32_t now = millis();
-    for (int i = 0; i < MAX_SUPPORTED_RC_CHANNEL_COUNT; i++) {
-        rcData[i] = rxConfig()->midrc;
-        validRxSignalTimeout[i] = now + MAX_INVALID_PULSE_TIME_MS;
-    }
-
-    rcData[THROTTLE] = (featureIsEnabled(FEATURE_3D)) ? rxConfig()->midrc : rxConfig()->rx_min_usec;
-
-    // Initialize ARM switch to OFF position when arming via switch is defined
-    // TODO - move to rc_mode.c
-    for (int i = 0; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; i++) {
-        const modeActivationCondition_t *modeActivationCondition = modeActivationConditions(i);
-        if (modeActivationCondition->modeId == BOXARM && IS_RANGE_USABLE(&modeActivationCondition->range)) {
-            // ARM switch is defined, determine an OFF value
-            float value;
-            if (modeActivationCondition->range.startStep > 0) {
-                value = MODE_STEP_TO_CHANNEL_VALUE((modeActivationCondition->range.startStep - 1));
-            } else {
-                value = MODE_STEP_TO_CHANNEL_VALUE((modeActivationCondition->range.endStep + 1));
-            }
-            // Initialize ARM AUX channel to OFF value
-            rcData[modeActivationCondition->auxChannelIndex + NON_AUX_CHANNEL_COUNT] = value;
-        }
-    }
+    rxResetRuntimeChannels(rxConfig());
 
     switch (rxRuntimeState.rxProvider) {
     default:
@@ -383,6 +542,7 @@ void rxInit(void)
         {
             const bool enabled = serialRxInit(rxConfig(), &rxRuntimeState);
             if (!enabled) {
+                rxRuntimeState.channelCount = 0;
                 rxRuntimeState.rcReadRawFn = nullReadRawRC;
                 rxRuntimeState.rcFrameStatusFn = nullFrameStatus;
             }
@@ -403,6 +563,7 @@ void rxInit(void)
         {
             const bool enabled = rxSpiInit(rxSpiConfig(), &rxRuntimeState);
             if (!enabled) {
+                rxRuntimeState.channelCount = 0;
                 rxRuntimeState.rcReadRawFn = nullReadRawRC;
                 rxRuntimeState.rcFrameStatusFn = nullFrameStatus;
             }
@@ -431,32 +592,119 @@ void rxInit(void)
 #endif
     }
 
-#if defined(USE_ADC)
-    if (featureIsEnabled(FEATURE_RSSI_ADC)) {
-        rssiSource = RSSI_SOURCE_ADC;
-    } else
-#endif
-    if (rxConfig()->rssi_channel > 0) {
-        rssiSource = RSSI_SOURCE_RX_CHANNEL;
+    rxFinalizeProviderSetup(rxConfig());
+}
+
+bool rxApplySerialReceiverConfig(const rxConfig_t *candidate)
+{
+#ifndef USE_SERIALRX
+    UNUSED(candidate);
+    return false;
+#else
+    if (!candidate || ARMING_FLAG(ARMED) || taskUpdateRxMainInProgress()) {
+        return false;
+    }
+    if (!featureIsEnabled(FEATURE_RX_SERIAL)) {
+        return false;
+    }
+    if (!serialRxProviderIsSupported((SerialRXType)candidate->serialrx_provider)) {
+        return false;
     }
 
-    // Setup source frame RSSI filtering to take averaged values every FRAME_ERR_RESAMPLE_US
-    pt1FilterInit(&frameErrFilter, pt1FilterGain(GET_FRAME_ERR_LPF_FREQUENCY(rxConfig()->rssi_src_frame_lpf_period), FRAME_ERR_RESAMPLE_US * 1e-6f));
+    const serialPortIdentifier_e targetPort = (serialPortIdentifier_e)candidate->rx_uart;
+    if (targetPort == SERIAL_PORT_NONE) {
+        return false;
+    }
+    const serialPortUsage_t *targetUsage = findSerialPortUsageByIdentifier(targetPort);
+    if (!targetUsage) {
+        return false;
+    }
+    if (targetUsage->function != FUNCTION_NONE && targetUsage->function != FUNCTION_RX_SERIAL) {
+        return false;
+    }
 
-    // Configurable amount of filtering to remove excessive jumpiness of the values on the osd
-    float k = (256.0f - rxConfig()->rssi_smoothing) / 256.0f;
+    const serialPortUsage_t *currentUsage = findSerialPortUsageByIdentifier((serialPortIdentifier_e)rxConfig()->rx_uart);
+    const bool currentPortActive = (rxRuntimeState.rxProvider == RX_PROVIDER_SERIAL)
+        && (rxRuntimeState.rcReadRawFn != nullReadRawRC)
+        && (rxRuntimeState.rcFrameStatusFn != nullFrameStatus)
+        && (rxRuntimeState.channelCount > 0U)
+        && (currentUsage != NULL)
+        && (currentUsage->function == FUNCTION_RX_SERIAL)
+        && (currentUsage->serialPort != NULL);
+    const bool transportMatches = (candidate->serialrx_provider == rxConfig()->serialrx_provider)
+        && (candidate->rx_uart == rxConfig()->rx_uart)
+        && (candidate->serialrx_inverted == rxConfig()->serialrx_inverted)
+        && (candidate->halfDuplex == rxConfig()->halfDuplex)
+        && (candidate->crsf_use_negotiated_baud == rxConfig()->crsf_use_negotiated_baud)
+        && (candidate->sbus_baud_fast == rxConfig()->sbus_baud_fast)
+        && (candidate->srxl2_baud_fast == rxConfig()->srxl2_baud_fast)
+        && (candidate->srxl2_unit_id == rxConfig()->srxl2_unit_id)
+        && (candidate->midrc == rxConfig()->midrc);
+    if (currentPortActive && transportMatches) {
+        if (memcmp(candidate, rxConfig(), sizeof(*candidate)) != 0) {
+            *rxConfigMutable() = *candidate;
+            rxFinalizeProviderSetup(rxConfig());
+        }
+        return true;
+    }
 
-    pt1FilterInit(&rssiFilter, k);
+    const rxConfig_t requested = *candidate;
 
-#ifdef USE_RX_RSSI_DBM
-    pt1FilterInit(&rssiDbmFilter, k);
-#endif //USE_RX_RSSI_DBM
+    if (currentUsage && currentUsage->function == FUNCTION_RX_SERIAL && currentUsage->serialPort != NULL) {
+        closeSerialPort(currentUsage->serialPort);
+    }
+#ifdef USE_SERIALRX_CRSF
+    if (rxRuntimeState.serialrxProvider == SERIALRX_CRSF) {
+        crsfRxDeinit();
+    }
+#endif
 
-#ifdef USE_RX_RSNR
-    pt1FilterInit(&rsnrFilter, k);
-#endif //USE_RX_RSNR
+    rxDataProcessingRequired = false;
+    auxiliaryProcessingRequired = false;
+    rxSignalReceived = false;
+    rxFlightChannelsValid = false;
+    needRxSignalBefore = 0;
+    suspendRxSignalUntil = 0;
+    skipRxSamples = 0;
+    rcSampleIndex = 0;
+    rxChannelCount = 0;
 
-    rxChannelCount = MIN(rxConfig()->max_aux_channel + NON_AUX_CHANNEL_COUNT, rxRuntimeState.channelCount);
+    rxRuntimeState.rxProvider = RX_PROVIDER_SERIAL;
+    rxRuntimeState.serialrxProvider = (SerialRXType)requested.serialrx_provider;
+    rxRuntimeState.channelCount = 0;
+    rxRuntimeState.rcReadRawFn = nullReadRawRC;
+    rxRuntimeState.rcFrameStatusFn = nullFrameStatus;
+    rxRuntimeState.rcProcessFrameFn = nullProcessFrame;
+    rxRuntimeState.channelData = NULL;
+    rxRuntimeState.frameData = NULL;
+    rxRuntimeState.lastRcFrameTimeUs = 0;
+
+    rxResetRuntimeChannels(rxConfig());
+    rxResetLinkMetrics();
+    failsafeOnRxHandover();
+    updateActivatedModes();
+
+    if (!serialRxInit(&requested, &rxRuntimeState)) {
+        rxRuntimeState.serialrxProvider = SERIALRX_NONE;
+        rxRuntimeState.channelCount = 0;
+        rxRuntimeState.rcReadRawFn = nullReadRawRC;
+        rxRuntimeState.rcFrameStatusFn = nullFrameStatus;
+        rxRuntimeState.rcProcessFrameFn = nullProcessFrame;
+        rxRuntimeState.channelData = NULL;
+        rxRuntimeState.frameData = NULL;
+        rxRuntimeState.lastRcFrameTimeUs = 0;
+        rxChannelCount = 0;
+        rxFinalizeProviderSetup(rxConfig());
+        return false;
+    }
+
+    *rxConfigMutable() = requested;
+    for (int i = 0; i < NON_AUX_CHANNEL_COUNT; i++) {
+        scaleRangefInit(&rxRuntimeState.scaleRange[i], rxChannelRangeConfigs(i)->min, rxChannelRangeConfigs(i)->max, PWM_RANGE_MIN, PWM_RANGE_MAX);
+    }
+    rxFinalizeProviderSetup(rxConfig());
+    return true;
+#endif
 }
 
 bool isRxReceivingSignal(void)
@@ -467,6 +715,11 @@ bool isRxReceivingSignal(void)
 bool rxAreFlightChannelsValid(void)
 {
     return rxFlightChannelsValid;
+}
+
+bool rxChannelIsAvailable(uint8_t channel)
+{
+    return (rxRuntimeState.rxProvider == RX_PROVIDER_NONE) || (channel < rxRuntimeState.channelCount);
 }
 
 void suspendRxSignal(void)
@@ -492,18 +745,12 @@ void resumeRxSignal(void)
 }
 
 #ifdef USE_RX_LINK_QUALITY_INFO
-#define LINK_QUALITY_SAMPLE_COUNT 16
-
 STATIC_UNIT_TESTED uint16_t updateLinkQualitySamples(uint16_t value)
 {
-    static uint16_t samples[LINK_QUALITY_SAMPLE_COUNT];
-    static uint8_t sampleIndex = 0;
-    static uint16_t sum = 0;
-
-    sum += value - samples[sampleIndex];
-    samples[sampleIndex] = value;
-    sampleIndex = (sampleIndex + 1) % LINK_QUALITY_SAMPLE_COUNT;
-    return sum / LINK_QUALITY_SAMPLE_COUNT;
+    lqSum += value - lqSamples[lqSampleIndex];
+    lqSamples[lqSampleIndex] = value;
+    lqSampleIndex = (lqSampleIndex + 1) % LINK_QUALITY_SAMPLE_COUNT;
+    return lqSum / LINK_QUALITY_SAMPLE_COUNT;
 }
 
 void rxSetRfMode(uint8_t rfModeValue)
@@ -514,10 +761,6 @@ void rxSetRfMode(uint8_t rfModeValue)
 
 static void setLinkQuality(bool validFrame, timeDelta_t currentDeltaTimeUs)
 {
-    static uint16_t rssiSum = 0;
-    static uint16_t rssiCount = 0;
-    static timeDelta_t resampleTimeUs = 0;
-
 #ifdef USE_RX_LINK_QUALITY_INFO
     if (linkQualitySource == LQ_SOURCE_NONE) {
         // calculate new sample mean
@@ -526,15 +769,15 @@ static void setLinkQuality(bool validFrame, timeDelta_t currentDeltaTimeUs)
 #endif
 
     if (rssiSource == RSSI_SOURCE_FRAME_ERRORS) {
-        resampleTimeUs += currentDeltaTimeUs;
-        rssiSum += validFrame ? RSSI_MAX_VALUE : 0;
-        rssiCount++;
+        frameErrResampleTimeUs += currentDeltaTimeUs;
+        frameErrRssiSum += validFrame ? RSSI_MAX_VALUE : 0;
+        frameErrRssiCount++;
 
-        if (resampleTimeUs >= FRAME_ERR_RESAMPLE_US) {
-            setRssi(rssiSum / rssiCount, rssiSource);
-            rssiSum = 0;
-            rssiCount = 0;
-            resampleTimeUs -= FRAME_ERR_RESAMPLE_US;
+        if (frameErrResampleTimeUs >= FRAME_ERR_RESAMPLE_US) {
+            setRssi(frameErrRssiSum / frameErrRssiCount, rssiSource);
+            frameErrRssiSum = 0;
+            frameErrRssiCount = 0;
+            frameErrResampleTimeUs -= FRAME_ERR_RESAMPLE_US;
         }
     }
 }
@@ -857,6 +1100,7 @@ bool calculateRxChannelsAndUpdateFailsafe(timeUs_t currentTimeUs)
     detectAndApplySignalLossBehaviour();    // returns rcData
 
     rcSampleIndex++;
+    ariesProbeRecordRxConsumed();
 
     return true;
 }

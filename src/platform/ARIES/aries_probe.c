@@ -99,6 +99,21 @@ void ariesProbeRecordBusErr(ariesProbeBusErr_e bus)
     }
 }
 
+void ariesProbeRecordUart1RxByte(void)
+{
+    gThinProbe.u1RxBytes++;
+}
+
+void ariesProbeRecordCrsfRcFrame(void)
+{
+    gThinProbe.crsfRcFrames++;
+}
+
+void ariesProbeRecordRxConsumed(void)
+{
+    gThinProbe.rxConsumedFrames++;
+}
+
 #if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
 void ariesProbeRecordGpsRxBytes(uint32_t count)
 {
@@ -133,11 +148,11 @@ static bool ariesProbeQueueHeartbeat(uint32_t nowMs, bool memOk)
 
     // The entire record is queued only when UART0 is idle and has space.
 #if defined(ARIES_I2C_DIAG_PROBE) && (ARIES_I2C_DIAG_PROBE > 0) && defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
-    char message[384];
+    char message[448];
 #elif defined(ARIES_I2C_DIAG_PROBE) && (ARIES_I2C_DIAG_PROBE > 0)
     char message[209];
 #elif defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
-    char message[192];
+    char message[256];
 #else
     char message[68];
 #endif
@@ -160,10 +175,13 @@ static bool ariesProbeQueueHeartbeat(uint32_t nowMs, bool memOk)
     ariesProbeFormatCoordinate(lonText, gpsSol.llh.lon);
     const uint32_t ageMs = (gThinProbe.gpsNavFrames > 0U) ? (nowMs - gpsData.lastNavMessage) : 0U;
     length += tfp_sprintf(message + length,
-        "[M10 rx=%u nav=%u fix=%u sats=%u lat=%s lon=%s age_ms=%u]\r\n",
+        "[M10 rx=%u nav=%u fix=%u sats=%u lat=%s lon=%s age_ms=%u]\r\n"
+        "[RX1 rx=%u crsf=%u task=%u]\r\n",
         (unsigned)gThinProbe.gpsRxBytes, (unsigned)gThinProbe.gpsNavFrames,
         (unsigned)(STATE(GPS_FIX) != 0), (unsigned)gpsSol.numSat,
-        latText, lonText, (unsigned)ageMs);
+        latText, lonText, (unsigned)ageMs,
+        (unsigned)gThinProbe.u1RxBytes, (unsigned)gThinProbe.crsfRcFrames,
+        (unsigned)gThinProbe.rxConsumedFrames);
 #endif
     if (port->vTable->serialTotalTxFree(port) < (uint32_t)length) {
         return false;

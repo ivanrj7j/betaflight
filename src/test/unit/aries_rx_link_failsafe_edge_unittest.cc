@@ -495,4 +495,44 @@ TEST_F(AriesRxLinkFailsafeEdgeTest, RxEdge13_FailsafeIsActiveFlag_FollowsPhasePr
     EXPECT_TRUE(failsafeIsActive());
 }
 
+TEST_F(AriesRxLinkFailsafeEdgeTest, DisarmedCrsfRecovery_OnlyFreshValidFramesClearArmGuardAfterDelay)
+{
+    bringRxLinkUp();
+    ASSERT_TRUE(failsafeIsReceivingRxData());
+    ASSERT_FALSE(getArmingDisableFlags() & ARMING_DISABLED_RX_FAILSAFE);
+    thejas32_host_mcycle_advance(550000ULL * 100ULL);
+    failsafeOnValidDataFailed();
+    const uint32_t lossAtMs = millis();
+    ASSERT_FALSE(failsafeIsReceivingRxData());
+    ASSERT_TRUE(getArmingDisableFlags() & ARMING_DISABLED_RX_FAILSAFE);
+
+    const auto valid = buildCrsfChannelsFrame(172);
+    auto badCrc = valid;
+    badCrc.back() ^= 1;
+    feedCrsfBytes(badCrc);
+    EXPECT_EQ(0U, rxRuntimeState.rcFrameStatusFn(&rxRuntimeState) & RX_FRAME_COMPLETE);
+    const auto validFrameAt = [&](uint32_t elapsedMs) {
+        // Schedule the last byte at the requested recovery timestamp.
+        const uint64_t frameDurationUs = valid.size() * 24U;
+        thejas32_host_mcycle_set(((lossAtMs + elapsedMs) * 1000ULL - frameDurationUs) * 100ULL);
+        feedCrsfBytes(valid);
+        ASSERT_NE(0U, rxRuntimeState.rcFrameStatusFn(&rxRuntimeState) & RX_FRAME_COMPLETE);
+        ASSERT_EQ(lossAtMs + elapsedMs, millis());
+        failsafeOnValidDataReceived();
+    };
+
+    // The first good frame and subsequent frames through the exact boundary
+    // must retain the guard. A valid frame strictly after it restores the link.
+    for (uint32_t elapsedMs : {4U, 8U, 48U, 96U, 100U}) {
+        SCOPED_TRACE(elapsedMs);
+        ASSERT_NO_FATAL_FAILURE(validFrameAt(elapsedMs));
+        EXPECT_FALSE(failsafeIsReceivingRxData());
+        EXPECT_TRUE(getArmingDisableFlags() & ARMING_DISABLED_RX_FAILSAFE);
+    }
+    ASSERT_NO_FATAL_FAILURE(validFrameAt(104));
+    EXPECT_TRUE(failsafeIsReceivingRxData());
+    EXPECT_FALSE(getArmingDisableFlags() & ARMING_DISABLED_RX_FAILSAFE);
+    EXPECT_FALSE(ARMING_FLAG(ARMED));
+}
+
 } // namespace

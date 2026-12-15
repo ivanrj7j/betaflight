@@ -104,6 +104,7 @@ typedef struct failsafeState_s {
 
 void failsafeInit(void);
 void failsafeReset(void);
+void failsafeOnRxHandover(void);
 
 void failsafeStartMonitoring(void);
 void failsafeUpdateState(void);

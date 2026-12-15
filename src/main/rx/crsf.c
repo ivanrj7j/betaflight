@@ -53,6 +53,12 @@
 
 #include "telemetry/crsf.h"
 
+#if defined(ARIES) && defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
+#include "platform/aries_probe.h"
+#else
+#define ariesProbeRecordCrsfRcFrame() ((void)0)
+#endif
+
 #define CRSF_TIME_NEEDED_PER_FRAME_US   1748 // a maximally sized 64byte payload will take ~1550us, round up to 1748.
 #define CRSF_TIME_BETWEEN_FRAMES_US     6667 // At fastest, frames are sent by the transmitter every 6.667 milliseconds, 150 Hz
 
@@ -72,6 +78,11 @@ STATIC_UNIT_TESTED uint32_t crsfChannelData[CRSF_MAX_CHANNEL];
 
 static serialPort_t *serialPort;
 static timeUs_t crsfFrameStartAtUs = 0;
+static uint8_t crsfFramePosition = 0;
+#if defined(USE_CRSF_V3)
+static uint8_t crsfFrameErrorCnt = 0;
+static bool eventDrivenTelemetry = false;
+#endif
 static uint8_t telemetryBuf[CRSF_FRAME_SIZE_MAX];
 static uint8_t telemetryBufLen = 0;
 static float channelScale = CRSF_RC_CHANNEL_SCALE_LEGACY;
@@ -362,10 +373,6 @@ STATIC_UNIT_TESTED void crsfDataReceive(uint16_t c, void *data)
 {
     rxRuntimeState_t *const rxRuntimeState = (rxRuntimeState_t *const)data;
 
-    static uint8_t crsfFramePosition = 0;
-#if defined(USE_CRSF_V3)
-    static uint8_t crsfFrameErrorCnt = 0;
-#endif
     const timeUs_t currentTimeUs = microsISR();
 
 #ifdef DEBUG_CRSF_PACKETS
@@ -416,6 +423,7 @@ STATIC_UNIT_TESTED void crsfDataReceive(uint16_t c, void *data)
                 case CRSF_FRAMETYPE_RC_CHANNELS_PACKED:
                 case CRSF_FRAMETYPE_SUBSET_RC_CHANNELS_PACKED:
                     if (crsfFrame.frame.deviceAddress == CRSF_ADDRESS_FLIGHT_CONTROLLER) {
+                        ariesProbeRecordCrsfRcFrame();
                         rxRuntimeState->lastRcFrameTimeUs = currentTimeUs;
                         // IMPORTANT: Copy frame data BEFORE setting flag to avoid race condition
                         // where crsfFrameStatus() could see flag=true but read stale data
@@ -656,11 +664,38 @@ bool crsfRxIsTelemetryBufEmpty(void)
     return telemetryBufLen == 0;
 }
 
+static void crsfResetSessionState(const rxConfig_t *rxConfig)
+{
+    crsfFrameDone = false;
+    crsfFramePosition = 0;
+    crsfFrameStartAtUs = 0;
+    memset(&crsfFrame, 0, sizeof(crsfFrame));
+    memset(&crsfChannelDataFrame, 0, sizeof(crsfChannelDataFrame));
+    channelScale = CRSF_RC_CHANNEL_SCALE_LEGACY;
+    frameTimeNeededUs = CRSF_TIME_NEEDED_PER_FRAME_US;
+    telemetryBufLen = 0;
+#if defined(USE_CRSF_V3)
+    crsfFrameErrorCnt = 0;
+    eventDrivenTelemetry = false;
+#endif
+#if defined(USE_CRSF_LINK_STATISTICS)
+    lastLinkStatisticsFrameUs = 0;
+#endif
+
+    for (int ii = 0; ii < CRSF_MAX_CHANNEL; ++ii) {
+        crsfChannelData[ii] = rxConfig ? (uint32_t)((16 * rxConfig->midrc) / 10 - 1408) : 0U;
+    }
+}
+
+void crsfRxDeinit(void)
+{
+    serialPort = NULL;
+    crsfResetSessionState(NULL);
+}
+
 bool crsfRxInit(const rxConfig_t *rxConfig, rxRuntimeState_t *rxRuntimeState)
 {
-    for (int ii = 0; ii < CRSF_MAX_CHANNEL; ++ii) {
-        crsfChannelData[ii] = (16 * rxConfig->midrc) / 10 - 1408;
-    }
+    crsfResetSessionState(rxConfig);
 
     rxRuntimeState->channelCount = CRSF_MAX_CHANNEL;
     rxRuntimeState->rcReadRawFn = crsfReadRawRC;
@@ -687,21 +722,21 @@ bool crsfRxInit(const rxConfig_t *rxConfig, rxRuntimeState_t *rxRuntimeState)
         CRSF_PORT_OPTIONS | (rxConfig->serialrx_inverted ? SERIAL_INVERTED : 0)
         );
 
-    if (rssiSource == RSSI_SOURCE_NONE) {
-        rssiSource = RSSI_SOURCE_RX_PROTOCOL_CRSF;
-    }
+    if (serialPort != NULL) {
+        if (rssiSource == RSSI_SOURCE_NONE) {
+            rssiSource = RSSI_SOURCE_RX_PROTOCOL_CRSF;
+        }
 #ifdef USE_RX_LINK_QUALITY_INFO
-    if (linkQualitySource == LQ_SOURCE_NONE) {
-        linkQualitySource = LQ_SOURCE_RX_PROTOCOL_CRSF;
-    }
+        if (linkQualitySource == LQ_SOURCE_NONE) {
+            linkQualitySource = LQ_SOURCE_RX_PROTOCOL_CRSF;
+        }
 #endif
+    }
 
     return serialPort != NULL;
 }
 
 #if defined(USE_CRSF_V3)
-static bool eventDrivenTelemetry = false;
-
 // Only set once a baud negotiation has succeeded, so receivers that never negotiate (ELRS)
 // keep the fixed-rate telemetry task and must not be gated on inbound frames.
 bool crsfRxIsEventDrivenTelemetry(void)

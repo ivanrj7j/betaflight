@@ -1,0 +1,54 @@
+test_bad_bridge_crc_and_sequence_gap_reset_partial_crsf_frame (src.test.unit.aries_er8_capture_unittest.Er8CaptureTest) ... ok
+test_boot_and_sequence_wrap_avoid_false_missing_records (src.test.unit.aries_er8_capture_unittest.Er8CaptureTest) ... ok
+test_continuous_stream_retains_all_bytes_under_mixed_usb_reads (src.test.unit.aries_er8_capture_unittest.Er8CaptureTest) ... ok
+test_counters_distinguish_overrun_framing_error_and_software_drop (src.test.unit.aries_er8_capture_unittest.Er8CaptureTest) ... ok
+test_fragmented_usb_records_preserve_non_crsf_bytes (src.test.unit.aries_er8_capture_unittest.Er8CaptureTest) ... ok
+test_invalid_crsf_length_and_crc_recover_without_losing_raw (src.test.unit.aries_er8_capture_unittest.Er8CaptureTest) ... ok
+test_link_statistics_show_rf_mode_and_signed_signal_metrics (src.test.unit.aries_er8_capture_unittest.Er8CaptureTest) ... ok
+test_packed_channels_cross_record_boundary_and_decode_all_channels (src.test.unit.aries_er8_capture_unittest.Er8CaptureTest) ... ok
+test_rc_ages_out_while_link_frames_continue_and_recovers (src.test.unit.aries_er8_capture_unittest.Er8CaptureTest) ... ok
+test_uart_loss_counter_change_invalidates_a_split_frame (src.test.unit.aries_er8_capture_unittest.Er8CaptureTest) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 0.030s
+
+OK
+Running main() from lib/test/gtest/src/gtest_main.cc
+[==========] Running 5 tests from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 5 tests from Er8Uart1Bench
+[ RUN      ] Er8Uart1Bench.Begin_ProgramsSeparateDivisorsAndLeavesUart1ReceiveOnly
+[       OK ] Er8Uart1Bench.Begin_ProgramsSeparateDivisorsAndLeavesUart1ReceiveOnly (0 ms)
+[ RUN      ] Er8Uart1Bench.Poll_BridgeBackpressureDoesNotPreventReceiverDrain
+[       OK ] Er8Uart1Bench.Poll_BridgeBackpressureDoesNotPreventReceiverDrain (0 ms)
+[ RUN      ] Er8Uart1Bench.Poll_BootRecordMatchesHostTransportFixture
+[       OK ] Er8Uart1Bench.Poll_BootRecordMatchesHostTransportFixture (0 ms)
+[ RUN      ] Er8Uart1Bench.Poll_CountsLineErrorsOnTheFirstStatusReadAndWithoutData
+[       OK ] Er8Uart1Bench.Poll_CountsLineErrorsOnTheFirstStatusReadAndWithoutData (0 ms)
+[ RUN      ] Er8Uart1Bench.Poll_RingSaturationCountsEveryDroppedByteAndRecovers
+[       OK ] Er8Uart1Bench.Poll_RingSaturationCountsEveryDroppedByteAndRecovers (0 ms)
+[----------] 5 tests from Er8Uart1Bench (0 ms total)
+
+[----------] Global test environment tear-down
+[==========] 5 tests from 1 test suite ran. (0 ms total)
+[  PASSED  ] 5 tests.
+======================================================================
+ Starting 10-Point Silicon Invariant Audit: obj/main/receiver_test.elf
+======================================================================
+[Audit 1/10] Git Branch Check: PASS (optimization/m10-gps-betaflight-test)
+[Audit 2/10] Target ELF File Existence: PASS (obj/main/receiver_test.elf found)
+[Audit 3/10] Total Binary Footprint Audit: PASS (18528 / 247808 bytes, Headroom: 229280 bytes)
+[Audit 4/10] Execution Origin Address Audit: PASS (0x00202000 matches physical SRAM origin)
+[Audit 5/10] Compressed Opcode (RVC) Audit: PASS (Strictly 0 compressed, M-extension, or FPU instructions detected)
+[Audit 6/10] Float Math Precision Audit: PASS (Zero double-precision float helpers found)
+[Audit 7/10] Trap Vector Address Alignment: PASS (0x00202140 is 64-byte aligned)
+[Audit 8/10] Parameter Group Registry Bounds: SKIP (PG registry symbols not linked in early bootstrap build)
+[Audit 9/10] SRAM Upper Bound Ceiling Audit: PASS (_end 0x00206860 <= 0x0023E800)
+[Audit 10/10] Binary Output (.bin) Check: PASS (obj/main/receiver_test.bin verified against ELF, 5604 bytes ready for XMODEM SRAM upload)
+======================================================================
+ 10-Point Silicon Audit Passed Successfully.
+======================================================================
+8ad672cf8480c9c0c1aff854927696a57f52f8a7baef3bceb0bf5a5cae4d1b00  tempfiles/receiver_test.bin
+5294921bafe06a3d7b951d1ebe2909af04c697c6a3f370f7c4677a9917f65dbe  tempfiles/phase_10/receiver_test.elf
+tempfiles/receiver_test.bin 5604 bytes
+tempfiles/phase_10/receiver_test.elf 41396 bytes

@@ -98,9 +98,20 @@ bool isAirmodeEnabled(void)
     return airmodeEnabled;
 }
 
+#if defined(UNIT_TEST)
+__attribute__((weak)) bool rxChannelIsAvailable(uint8_t channel)
+{
+    UNUSED(channel);
+    return true;
+}
+#endif
+
 bool isRangeActive(uint8_t auxChannelIndex, const channelRange_t *range)
 {
     if (!IS_RANGE_USABLE(range)) {
+        return false;
+    }
+    if (!rxChannelIsAvailable(auxChannelIndex + NON_AUX_CHANNEL_COUNT)) {
         return false;
     }
 

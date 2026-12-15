@@ -352,6 +352,14 @@ RAM_CODE static void mspFcSetPassthroughCommand(sbuf_t *dst, sbuf_t *src, mspPos
     }
 }
 
+#ifdef UNIT_TEST
+__attribute__((weak)) bool rxApplySerialReceiverConfig(const rxConfig_t *candidate)
+{
+    *rxConfigMutable() = *candidate;
+    return true;
+}
+#endif
+
 RAM_CODE MAYBE_UNUSED static void configRebootUpdateCheckU8(uint8_t *parm, uint8_t value)
 {
     if (*parm != value) {
@@ -4325,14 +4333,24 @@ RAM_CODE static mspResult_e mspProcessInCommand(mspDescriptor_t srcDesc, int16_t
                 return MSP_RESULT_ERROR;
             }
         }
-        rxConfigMutable()->serialrx_provider = serialrxProvider;
-        rxConfigMutable()->maxcheck = maxcheck;
-        rxConfigMutable()->midrc = midrc;
-        rxConfigMutable()->mincheck = mincheck;
-        rxConfigMutable()->spektrum_sat_bind = spektrumSatBind;
+        rxConfig_t candidate = *rxConfig();
+        candidate.serialrx_provider = serialrxProvider;
+        candidate.maxcheck = maxcheck;
+        candidate.midrc = midrc;
+        candidate.mincheck = mincheck;
+        candidate.spektrum_sat_bind = spektrumSatBind;
         if (hasRxUsec) {
-            rxConfigMutable()->rx_min_usec = rxMinUsec;
-            rxConfigMutable()->rx_max_usec = rxMaxUsec;
+            candidate.rx_min_usec = rxMinUsec;
+            candidate.rx_max_usec = rxMaxUsec;
+        }
+        if (featureIsEnabled(FEATURE_RX_SERIAL)
+            && (serialrxProvider != rxConfig()->serialrx_provider
+                || (rxRuntimeState.rxProvider == RX_PROVIDER_SERIAL && rxRuntimeState.channelCount == 0))) {
+            if (!rxApplySerialReceiverConfig(&candidate)) {
+                return MSP_RESULT_ERROR;
+            }
+        } else {
+            *rxConfigMutable() = candidate;
         }
         if (sbufBytesRemaining(src) >= 4) {
             sbufReadU8(src); // not required in API 1.44, was rxConfigMutable()->rcInterpolation

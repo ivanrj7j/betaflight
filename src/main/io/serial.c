@@ -588,6 +588,12 @@ void closeSerialPort(serialPort_t *serialPort)
 
     // TODO wait until data has been transmitted.
     serialPort->rxCallback = NULL;
+    serialPort->rxCallbackData = NULL;
+    if (serialPort->vTable && serialPort->vTable->setMode) {
+        serialPort->vTable->setMode(serialPort, 0);
+    }
+    serialPort->rxBufferHead = serialPort->rxBufferTail = 0;
+    serialPort->txBufferHead = serialPort->txBufferTail = 0;
 
     serialPortUsage->function = FUNCTION_NONE;
     serialPortUsage->serialPort = NULL;

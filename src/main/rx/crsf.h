@@ -84,6 +84,7 @@ bool crsfRxIsTelemetryBufEmpty(void); // check this function before using crsfRx
 struct rxConfig_s;
 struct rxRuntimeState_s;
 bool crsfRxInit(const struct rxConfig_s *initialRxConfig, struct rxRuntimeState_s *rxRuntimeState);
+void crsfRxDeinit(void);
 void crsfRxUpdateBaudrate(uint32_t baudrate);
 bool crsfRxUseNegotiatedBaud(void);
 #if defined(USE_CRSF_V3)

@@ -139,6 +139,12 @@ void failsafeInit(void)
     return;
 }
 
+void failsafeOnRxHandover(void)
+{
+    failsafeReset();
+    setArmingDisabled(ARMING_DISABLED_RX_FAILSAFE);
+}
+
 failsafePhase_e failsafePhase(void)
 {
     return failsafeState.phase;
