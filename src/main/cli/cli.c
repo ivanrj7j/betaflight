@@ -5894,6 +5894,35 @@ int cliGetSettingInfoByName(const char *name, int offset, char *buf, int bufLen,
     return w.written;
 }
 
+// Parse the magnitude separately so overflow can be rejected before a store.
+static bool cliParseDecimal32(const char *text, bool allowNegative, uint32_t *magnitude, bool *negative)
+{
+    while (isspace((unsigned char)*text)) {
+        text++;
+    }
+    *negative = *text == '-';
+    if (*negative && !allowNegative) {
+        return false;
+    }
+    if (*negative || *text == '+') {
+        text++;
+    }
+    if (!isdigit((unsigned char)*text)) {
+        return false;
+    }
+    uint32_t value = 0;
+    do {
+        const uint32_t digit = (unsigned char)*text++ - '0';
+        if (digit > 9 || value > UINT32_MAX / 10 ||
+            (value == UINT32_MAX / 10 && digit > UINT32_MAX % 10)) {
+            return false;
+        }
+        value = value * 10 + digit;
+    } while (*text);
+    *magnitude = value;
+    return true;
+}
+
 bool cliSetSettingByName(const char *cmdline)
 {
     if (!cmdline) {
@@ -5957,27 +5986,21 @@ bool cliSetSettingByName(const char *cmdline)
     switch (val->type & VALUE_MODE_MASK) {
     case MODE_DIRECT: {
             char *endptr;
-            if ((val->type & VALUE_TYPE_MASK) == VAR_UINT32) {
-                if (*valStr == '-') {
+            const uint16_t type = val->type & VALUE_TYPE_MASK;
+            if (type == VAR_UINT32 || type == VAR_INT32) {
+                const bool isSigned = type == VAR_INT32;
+                const uint32_t max = isSigned ? (uint32_t)val->config.d32Max : val->config.u32Max;
+                uint32_t magnitude;
+                bool negative;
+                if (!cliParseDecimal32(valStr, isSigned, &magnitude, &negative) || magnitude > max) {
                     return false;
                 }
-                unsigned long long v = strtoull(valStr, &endptr, 10);
-                if (endptr == valStr || *endptr != '\0') {
-                    return false;
+                if (isSigned) {
+                    const int32_t v = (int32_t)magnitude;
+                    *(int32_t *)ptr = negative ? -v : v;
+                } else {
+                    *(uint32_t *)ptr = magnitude;
                 }
-                if (v > val->config.u32Max) {
-                    return false;
-                }
-                *(uint32_t *)ptr = (uint32_t)v;
-            } else if ((val->type & VALUE_TYPE_MASK) == VAR_INT32) {
-                long long v = strtoll(valStr, &endptr, 10);
-                if (endptr == valStr || *endptr != '\0') {
-                    return false;
-                }
-                if (v > val->config.d32Max || v < -val->config.d32Max) {
-                    return false;
-                }
-                *(int32_t *)ptr = (int32_t)v;
             } else {
                 long v = strtol(valStr, &endptr, 10);
                 if (endptr == valStr || *endptr != '\0') {

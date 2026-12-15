@@ -498,7 +498,7 @@ TEST_F(AriesPhase5OptTest, Test_02_PreprocessorProfiles_CommonPreUseMspAndTarget
 #if !defined(USE_GYRO) || !defined(USE_ACC) || !defined(USE_MOTOR) || !defined(USE_QUAD_MIXER_ONLY)
     ADD_FAILURE() << "ARIES_FLIGHT_MODE_LEAN_MSP must preserve 1 kHz IMU, Motor, and Quad-X mixer flight core!";
 #endif
-    EXPECT_EQ(EEPROM_SIZE, 4096);
+    EXPECT_EQ(EEPROM_SIZE, 8192);
     EXPECT_EQ(PID_PROFILE_COUNT, 1);
     EXPECT_EQ(CONTROL_RATE_PROFILE_COUNT, 1);
     EXPECT_EQ(BATTERY_PROFILE_COUNT, 1);

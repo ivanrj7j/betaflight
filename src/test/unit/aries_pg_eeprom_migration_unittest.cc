@@ -247,7 +247,7 @@ TEST_F(AriesPgEepromMigrationTest, Pg06_Eeprom8192Bytes_FitsFullPgTableAndReadba
     EXPECT_TRUE(isEEPROMStructureValid());
     EXPECT_TRUE(loadEEPROM());
     EXPECT_EQ(ariesMigTestCfg()->gain, 888U);
-    EXPECT_EQ(getEEPROMStorageSize(), 4096U);
+    EXPECT_EQ(getEEPROMStorageSize(), 8192U);
 }
 
 // =============================================================================
@@ -280,7 +280,7 @@ TEST_F(AriesPgEepromMigrationTest, Pg08_ZeroOrOversizedRecordSize_AbortsCleanlyW
 // =============================================================================
 TEST_F(AriesPgEepromMigrationTest, Pg09_ConfigRamBounds_SpansExactly8192BytesZeroOverflow)
 {
-    EXPECT_EQ((size_t)((const uint8_t *)&__config_end - (const uint8_t *)&__config_start), 4096U);
+    EXPECT_EQ((size_t)((const uint8_t *)&__config_end - (const uint8_t *)&__config_start), 8192U);
     EXPECT_EQ((const uint8_t *)&__config_start, eepromData);
 }
 

@@ -1,5 +1,5 @@
 /*
- * Test Suite: Phase 4 — Single PG Profiles, EEPROM_SIZE 4096, RC Adjustments Exclusion,
+ * Test Suite: Phase 4 — Single PG Profiles, 8 KB EEPROM safety, RC Adjustments Exclusion,
  *             and Dedicated Quad-X Mixer Rewrite.
  * Target Silicon: C-DAC ARIES v3.0 (THEJAS32 SoC / VEGA ET1031 RISC-V RV32IM @ 100 MHz)
  *
@@ -381,9 +381,9 @@ static void setAirmodeState(bool enabled)
 }
 
 // =============================================================================
-// TEST 01: Single Profile Counts, Reduced Aux Modes, QuadX Only & EEPROM_SIZE 4096
+// TEST 01: Single Profile Counts, Reduced Aux Modes, QuadX Only & 8 KB EEPROM
 // =============================================================================
-TEST_F(AriesPhase4OptTest, Test_01_TargetAndHeaders_EnforceSingleProfilesAux10QuadOnlyAndEeprom4096)
+TEST_F(AriesPhase4OptTest, Test_01_TargetAndHeaders_EnforceSingleProfilesAux10QuadOnlyAndEeprom8192)
 {
     // Assert compile-time Phase 4 sizing overrides
     EXPECT_EQ(PID_PROFILE_COUNT, 1);
@@ -391,7 +391,7 @@ TEST_F(AriesPhase4OptTest, Test_01_TargetAndHeaders_EnforceSingleProfilesAux10Qu
     EXPECT_EQ(BATTERY_PROFILE_COUNT, 1);
     EXPECT_EQ(MAX_MODE_ACTIVATION_CONDITION_COUNT, 10);
     EXPECT_EQ(MAX_SUPPORTED_MOTORS, 4);
-    EXPECT_EQ(EEPROM_SIZE, 4096);
+    EXPECT_EQ(EEPROM_SIZE, 8192);
 
 #ifdef USE_RC_ADJUSTMENTS
     ADD_FAILURE() << "USE_RC_ADJUSTMENTS must be #undef'd in ARIESV3 target.h in Phase 4";
@@ -410,12 +410,12 @@ TEST_F(AriesPhase4OptTest, Test_01_TargetAndHeaders_EnforceSingleProfilesAux10Qu
     EXPECT_NE(commonPreSrc.find("#ifndef BATTERY_PROFILE_COUNT"), std::string::npos);
     EXPECT_NE(commonPreSrc.find("#define USE_RC_ADJUSTMENTS"), std::string::npos);
     EXPECT_NE(rcModesSrc.find("#ifndef MAX_MODE_ACTIVATION_CONDITION_COUNT"), std::string::npos);
-    EXPECT_NE(configHSrc.find("EEPROM_SIZE < 4096"), std::string::npos);
-    EXPECT_EQ(configHSrc.find("EEPROM_SIZE < 8192"), std::string::npos);
+    EXPECT_NE(configHSrc.find("EEPROM_SIZE < 8192"), std::string::npos);
+    EXPECT_EQ(configHSrc.find("EEPROM_SIZE < 4096"), std::string::npos);
 
     // Real-world silicon consequence:
     // Replicating 4 PID/rate + 3 battery profiles + 20 modes + 30 adjustmentRanges wastes ~4.5 KB SRAM;
-    // failing to verify EEPROM_SIZE < 4096 in config.h breaks compilation once PG storage shrinks to 4 KB.
+    // the 8 KB guard prevents a 4 KB target regression from reaching silicon.
 }
 
 // =============================================================================
@@ -477,14 +477,14 @@ TEST_F(AriesPhase4OptTest, Test_02_RcAdjustmentsExcluded_TargetMkCallSitesGuarde
 }
 
 // =============================================================================
-// TEST 03: EEPROM 4096 Save/Restore, Serialized Size < 1600 B, Reboot & CRC Safety
+// TEST 03: EEPROM 8192 Save/Restore, Serialized Size < 1600 B, Reboot & CRC Safety
 // =============================================================================
-TEST_F(AriesPhase4OptTest, Test_03_Eeprom4096_PgTableSerializesUnder1600BSurvivesRebootAndRejectsCorruption)
+TEST_F(AriesPhase4OptTest, Test_03_Eeprom8192_PgTableSerializesUnder1600BSurvivesRebootAndRejectsCorruption)
 {
-    // Arrange: Initialize in-RAM EEPROM buffer (4096 B) and verify serialized PG sizes
+    // Arrange: initialize the required 8192 B in-RAM buffer and representative PGs.
     initEEPROM();
-    EXPECT_EQ(getEEPROMStorageSize(), 4096U);
-    EXPECT_EQ((size_t)((const uint8_t *)&__config_end - (const uint8_t *)&__config_start), 4096U);
+    EXPECT_EQ(getEEPROMStorageSize(), 8192U);
+    EXPECT_EQ((size_t)((const uint8_t *)&__config_end - (const uint8_t *)&__config_start), 8192U);
 
     // Mutate representative user configuration (craft name + pilot name + PID + rate + mode slot 0)
     strncpy(pilotConfigMutable()->craftName, "LatencyZero", MAX_NAME_LENGTH);
@@ -499,20 +499,20 @@ TEST_F(AriesPhase4OptTest, Test_03_Eeprom4096_PgTableSerializesUnder1600BSurvive
     // Act 1: Serialize PGs into in-RAM eepromData[] (.noinit simulation)
     writeConfigToEEPROM();
 
-    // Assert 1: Version, structure, CRC valid, and serialized size leaves generous < 1600 B margin in 4096 B
+    // Assert 1: Version, structure, CRC valid, and serialized size leaves room in 8192 B.
     ASSERT_TRUE(isEEPROMVersionValid());
     ASSERT_TRUE(isEEPROMStructureValid());
     const uint16_t savedBytes = getEEPROMConfigSize();
     EXPECT_GT(savedBytes, 100U);
     EXPECT_LT(savedBytes, 1600U);
-    EXPECT_GE(getEEPROMStorageSize() - savedBytes, 2496U);
+    EXPECT_GE(getEEPROMStorageSize() - savedBytes, 6592U);
 
     // Act 2: Simulate soft reboot (clear RAM working PGs while retaining .noinit eepromData[])
     pgResetAll();
     EXPECT_NE(strcmp(pilotConfig()->craftName, "LatencyZero"), 0);
     ASSERT_TRUE(loadEEPROM());
 
-    // Assert 2: Mutated configuration restores identically from 4096-byte .noinit EEPROM
+    // Assert 2: mutated configuration restores identically from 8192-byte .noinit EEPROM.
     EXPECT_STREQ(pilotConfig()->craftName, "LatencyZero");
     EXPECT_STREQ(pilotConfig()->pilotName, "Ivan");
     EXPECT_EQ(pidProfiles(0)->pid[PID_ROLL].P, 58U);
@@ -526,7 +526,7 @@ TEST_F(AriesPhase4OptTest, Test_03_Eeprom4096_PgTableSerializesUnder1600BSurvive
     EXPECT_FALSE(loadEEPROM());
 
     // Real-world flight consequence:
-    // Shrinking EEPROM_SIZE to 4096 before trimming PG payload triggers FAILURE_CONFIG_STORE_FAILURE;
+    // A future payload increase with an undersized 4096 B buffer can trigger FAILURE_CONFIG_STORE_FAILURE;
     // broken CRC validation silently loads corrupted gains on warm reset.
 }
 

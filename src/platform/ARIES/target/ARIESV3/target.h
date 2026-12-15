@@ -245,10 +245,10 @@
 /*
  * In-SRAM Parameter Group Configuration (Ground Truth 3 + Phase 4 PG Shrinking):
  * Single PID/Rate/Battery profile + 10 mode slots + no RC adjustments/customMotorMixer
- * compresses serialized PG config below 1.6 KB, fitting safely inside 4096 B (.noinit).
+ * keeps the serialized configuration compact within the 8 KiB .noinit allocation.
  */
 #define CONFIG_IN_RAM
-#define EEPROM_SIZE                     4096
+#define EEPROM_SIZE                     8192
 #undef CONFIG_IN_FLASH
 #undef ENABLE_CONFIG_FLASH_INIT
 

@@ -122,18 +122,14 @@ TEST_F(AriesPgBoundsTest, Test_PGBounds_ConfigInRam_DefinedAndFlashProhibited) {
 }
 
 // =============================================================================
-// TEST 02: Strict 4096-Byte (4 KiB) Parameter Group Buffer Sizing (Phase 4)
+// TEST 02: Strict 8192-Byte (8 KiB) Parameter Group Buffer Sizing
 // =============================================================================
-TEST_F(AriesPgBoundsTest, Test_PGBounds_EEPROMSize_Strictly4096Bytes) {
-    // Assert EEPROM_SIZE macro is defined and equals 4096 bytes after Phase 4 PG shrink
-    EXPECT_EQ(EEPROM_SIZE, 4096U);
-
-    // Assert that EEPROM_SIZE strictly meets the minimum required ceiling
-    EXPECT_GE(EEPROM_SIZE, 4096U);
+TEST_F(AriesPgBoundsTest, Test_PGBounds_EEPROMSize_Strictly8192Bytes) {
+    EXPECT_EQ(EEPROM_SIZE, 8192U);
 }
 
 // =============================================================================
-// TEST 03: Active Parameter Groups & 4 KB SRAM Headroom (> 50% Margin)
+// TEST 03: Active Parameter Groups & SRAM Headroom (> 50% Margin)
 // =============================================================================
 TEST_F(AriesPgBoundsTest, Test_PGBounds_ActiveParameterGroups_SRAMHeadroomExceeds50Percent) {
     // Phase 4 compacted 1-profile Parameter Groups + framing breakdown:
@@ -163,10 +159,10 @@ TEST_F(AriesPgBoundsTest, Test_PGBounds_ActiveParameterGroups_SRAMHeadroomExceed
     EXPECT_GE(total_active_pg_bytes, 1000U);
     EXPECT_LE(total_active_pg_bytes, 1600U);
 
-    // PROOF: A 4096-byte buffer accommodates the entire compacted configuration cleanly
+    // The compacted configuration fits within the retained buffer.
     EXPECT_LE(total_active_pg_bytes, static_cast<uint32_t>(EEPROM_SIZE));
 
-    // Verify at least 2 KB (> 50%) free headroom inside the 4 KB buffer for Phases 6-10 PGs
+    // Verify headroom for additional parameter groups.
     uint32_t free_headroom_bytes = EEPROM_SIZE - total_active_pg_bytes;
     double free_headroom_percent = (static_cast<double>(free_headroom_bytes) / EEPROM_SIZE) * 100.0;
 

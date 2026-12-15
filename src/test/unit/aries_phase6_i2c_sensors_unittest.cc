@@ -1007,7 +1007,7 @@ TEST_F(AriesPhase6I2cSensorsTest, Test09_TargetConfigPhase6FlagsAndSiliconBounds
 
     // Ground truths preserved
     EXPECT_EQ(DEFAULT_PID_PROCESS_DENOM, 8);
-    EXPECT_GE(EEPROM_SIZE, 4096);
+    EXPECT_EQ(EEPROM_SIZE, 8192);
     EXPECT_LE(I2C0_CLOCKSPEED, 400);
     EXPECT_LE(I2C2_CLOCKSPEED, 400);
 

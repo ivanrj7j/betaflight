@@ -108,9 +108,17 @@ extern "C" {
     // Minimal CLI setting table & globals required by real cli.c + msp.c (--gc-sections)
     // -------------------------------------------------------------------------
     PG_REGISTER_ARRAY(int8_t, 3, edgeUnitData, PG_RESERVED_FOR_TESTING_1, 0);
+    typedef struct {
+        uint32_t unsignedValue;
+        int32_t signedValue;
+    } edgeNumberConfig_t;
+    PG_DECLARE(edgeNumberConfig_t, edgeNumberConfig);
+    PG_REGISTER(edgeNumberConfig_t, edgeNumberConfig, PG_RESERVED_FOR_TESTING_2, 0);
 
     const clivalue_t valueTable[] = {
         { .name = "edge_array_test", .type = VAR_INT8 | MODE_ARRAY | MASTER_VALUE, .config = { .array = { .length = 3 } }, .pgn = PG_RESERVED_FOR_TESTING_1, .offset = 0 },
+        { .name = "edge_u32", .type = VAR_UINT32 | MODE_DIRECT | MASTER_VALUE, .config = { .u32Max = UINT32_MAX }, .pgn = PG_RESERVED_FOR_TESTING_2, .offset = offsetof(edgeNumberConfig_t, unsignedValue) },
+        { .name = "edge_i32", .type = VAR_INT32 | MODE_DIRECT | MASTER_VALUE, .config = { .d32Max = INT32_MAX }, .pgn = PG_RESERVED_FOR_TESTING_2, .offset = offsetof(edgeNumberConfig_t, signedValue) },
     };
     const uint16_t valueTableEntryCount = ARRAYLEN(valueTable);
     const lookupTableEntry_t lookupTables[] = { { nullptr, 0 } };
@@ -847,6 +855,51 @@ TEST_F(AriesMspCliProtocolEdgeTest, Edge08_RealCliInteractive_CommentStripLineOv
     EXPECT_GE(s_mixerResetCount, 1U);
     EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN, 0U);
     EXPECT_EQ(thejas32_host_mstatus, 0x8U);
+}
+
+// =============================================================================
+// EDGE 08A: A smaller CLI integer parser must preserve all existing 32-bit semantics.
+// An overflow that wraps into a valid motor/GPS setting can cause unsafe flight behavior.
+// =============================================================================
+TEST_F(AriesMspCliProtocolEdgeTest, Edge08A_CliDirect32BitSettings_BoundariesOverflowAndInvalidTextAreAtomic)
+{
+    // Arrange: two real PG-backed CLI settings with the widest permitted ranges.
+    edgeNumberConfigMutable()->unsignedValue = 17U;
+    edgeNumberConfigMutable()->signedValue = -17;
+
+    // Act and assert: valid endpoints and whitespace must still be accepted.
+    EXPECT_TRUE(cliSetSettingByName("edge_u32 = 0"));
+    EXPECT_EQ(edgeNumberConfig()->unsignedValue, 0U);
+    EXPECT_TRUE(cliSetSettingByName("edge_u32=\t+00042 "));
+    EXPECT_EQ(edgeNumberConfig()->unsignedValue, 42U);
+    EXPECT_TRUE(cliSetSettingByName("edge_u32=4294967295"));
+    EXPECT_EQ(edgeNumberConfig()->unsignedValue, UINT32_MAX);
+    EXPECT_TRUE(cliSetSettingByName("edge_i32=2147483647"));
+    EXPECT_EQ(edgeNumberConfig()->signedValue, INT32_MAX);
+    EXPECT_TRUE(cliSetSettingByName("edge_i32=-2147483647"));
+    EXPECT_EQ(edgeNumberConfig()->signedValue, -INT32_MAX);
+
+    // Act and assert: invalid text, overflow, and a negative unsigned value
+    // must fail without changing either PG field. INT32_MIN is outside the
+    // existing symmetric d32Max contract, so it must remain rejected.
+    const char *badUnsigned[] = {
+        "edge_u32=-1", "edge_u32=\t-1", "edge_u32=4294967296", "edge_u32=18446744073709551616",
+        "edge_u32=12junk", "edge_u32=", "edge_u32=+4294967296"
+    };
+    for (const char *cmd : badUnsigned) {
+        SCOPED_TRACE(cmd);
+        EXPECT_FALSE(cliSetSettingByName(cmd));
+        EXPECT_EQ(edgeNumberConfig()->unsignedValue, UINT32_MAX);
+    }
+    const char *badSigned[] = {
+        "edge_i32=2147483648", "edge_i32=-2147483648", "edge_i32=-2147483649",
+        "edge_i32=99999999999999999999", "edge_i32=7tail", "edge_i32="
+    };
+    for (const char *cmd : badSigned) {
+        SCOPED_TRACE(cmd);
+        EXPECT_FALSE(cliSetSettingByName(cmd));
+        EXPECT_EQ(edgeNumberConfig()->signedValue, -INT32_MAX);
+    }
 }
 
 // =============================================================================

@@ -113,6 +113,20 @@ def extract_func_ranges_from_elf(elf_info):
     return ranges
 
 
+def find_elf_symbol(elf_info, name: str):
+    """Return a linked ELF32 symbol's address and size without relying on map prose."""
+    secs = elf_info["sections"]
+    symtab = secs[".symtab"]
+    strtab = secs[".strtab"]
+    raw = elf_info["raw"]
+    names = raw[strtab["offset"] : strtab["offset"] + strtab["size"]]
+    for off in range(symtab["offset"], symtab["offset"] + symtab["size"], 16):
+        st_name, st_value, st_size, _, _, _ = struct.unpack("<IIIBBH", raw[off : off + 16])
+        if names[st_name : names.find(b"\x00", st_name)].decode("ascii", errors="replace") == name:
+            return st_value, st_size
+    return None
+
+
 def parse_map_symbols(map_path: str):
     symbols = {}
     with open(map_path, "r", encoding="utf-8", errors="replace") as f:
@@ -140,7 +154,7 @@ class AriesElfInvariantsTest(unittest.TestCase):
         for req in ("_sdata", "_edata", "_sbss", "_ebss", "_snoinit", "_enoinit", "_sstack", "_estack", "_end", "_stack_size"):
             self.assertIn(req, symbols, f"Missing linker symbol {req} in map")
         self.assertLessEqual(symbols["_end"], 0x0023E800, "_end encroaches on ROM bootloader RAM")
-        self.assertGreaterEqual(symbols["_stack_size"], 0x2000, "Stack budget fell below 8 KB")
+        self.assertEqual(symbols["_stack_size"], 0x2000, "The 8 KB execution stack must not be shrunk or silently enlarged")
         self.assertEqual(symbols["_estack"] & 0xF, 0, "_estack must be 16-byte aligned")
 
     def test_02_zero_rvc_compressed_opcodes_and_rv32i_multilib(self):
@@ -205,7 +219,28 @@ class AriesElfInvariantsTest(unittest.TestCase):
         self.assertEqual(symbols["_sidata"], symbols["_sdata"], "In-SRAM mode requires LMA == VMA for .data")
         self.assertLessEqual(symbols["_ebss"], symbols["_snoinit"])
         self.assertLessEqual(symbols["_enoinit"], symbols["_sstack"])
-        self.assertGreaterEqual(secs[".bss"]["size"], 8192, "CONFIG_IN_RAM 8 KB EEPROM missing from .bss")
+        # Arrange: the linker places eepromData in the retained .noinit section.
+        # Act: inspect the actual symbol size and address, not a rough .bss total.
+        # Assert: changing target.h to 4096 must fail before a boot panic can occur.
+        eeprom = find_elf_symbol(elf_info, "eepromData")
+        self.assertIsNotNone(eeprom, "Linked CONFIG_IN_RAM buffer is missing")
+        self.assertEqual(eeprom[1], 8192, "eepromData must reserve the required 8 KB")
+        self.assertGreaterEqual(eeprom[0], secs[".noinit"]["addr"])
+        self.assertLessEqual(eeprom[0] + eeprom[1], secs[".noinit"]["addr"] + secs[".noinit"]["size"])
+        self.assertEqual(secs[".stack"]["size"] - (symbols["_sstack"] - secs[".stack"]["addr"]), 8192)
+        self.assertGreaterEqual(symbols["_sstack"] - symbols["_enoinit"], 32)
+
+    def test_03a_cli_direct_32bit_settings_do_not_pull_64bit_strto_parsers(self):
+        """
+        A same-behavior CLI parser optimization should remove the linked 64-bit
+        string-conversion routines. This checks real code reachability after LTO;
+        it intentionally does not require __udivdi3 to disappear because another
+        sensor or math caller may still need 64-bit division.
+        """
+        elf_info = parse_elf32_header_and_sections(ELF_PATH)
+        for name in ("_strtoll_l", "_strtoull_l", "strtoll", "strtoull"):
+            self.assertIsNone(find_elf_symbol(elf_info, name),
+                              f"{name} is still linked after 32-bit CLI parsing")
 
     def test_04_key_aries_symbols_present_and_xip_unreferenced(self):
         _, map_text = parse_map_symbols(MAP_PATH)

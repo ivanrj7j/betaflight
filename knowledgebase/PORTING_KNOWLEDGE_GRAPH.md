@@ -426,9 +426,10 @@ graph LR
         B_M10["M10 SKU12040 on UART2: 198/211 Valid 3D Outdoors"]
         B_M10_PROFILE["M10 Configurator Bench: UART2 UBX to MSP + Readable Probe; Physical Bench Pass"]
         B_M10_MAG["M10 SKU12040 IST8310: ELF and Physical MAG Pass; GPS RX Dropout Open"]
+        B_M10_SIZE["M10 size follow-up: 184464 B BIN, 8 KiB config and stack"]
     end
 
-    subgraph EvalNodes ["Ported Codebase Evaluations (01 - 19)"]
+    subgraph EvalNodes ["Ported Codebase Evaluations (01 - 20)"]
         E01["01_Startup_S (Trap x2 Stack & Reset)"]
         E02["02_Linker_Script (0x00202000 248KB Limit)"]
         E03["03_BSP_Header (APB Peripherals & 100MHz)"]
@@ -448,6 +449,7 @@ graph LR
         E17["17_RX_CRSF_ADC (UART1 420k & ADC==0 Guard)"]
         E18["18_ARIES_Flight_And_Runtime_Audit (Gyro Validity, Rescue, PID Rate and Release Checks)"]
         E19["19_ARIES_Drivers_Telemetry_Storage_Audit (Sensor Validity, IO Ownership, MSP and SPI3 Logs)"]
+        E20["20_ARIES_Size_Opportunities (M10 BENCH linked-symbol inventory)"]
     end
 
     subgraph PortingPlan ["Target Architecture: ARIES v3.0 (THEJAS32)"]
@@ -541,6 +543,8 @@ graph LR
     E18 --> OP9 & OP10
     E19 --> M4 & M5 & M6 & M7 & M8 & M9
     E19 --> OP8 & OP10
+    E20 --> M1 & M4 & M5 & M10
+    E20 --> B_M10_MAG
     A19 --> M3 & M4 & M5 & M9
     A19 --> OP10 & E19
     R15 --> B_M10
@@ -549,6 +553,9 @@ graph LR
     B_M10_PROFILE --> M4
     B_M10_PROFILE --> B_M10_MAG
     B_M10_MAG --> M4
+    B_M10_MAG --> B_M10_SIZE
+    E20 --> B_M10_SIZE
+    B_M10_SIZE --> M1 & M4 & M5
     B_M10 -. separate bench context .-> OP7
 ```
 
@@ -577,6 +584,7 @@ The following matrix synthesizes the line-by-line technical audits conducted on 
 | **[E15](codebase_evaluations/15_EVAL_CORE_DIFFS_MAIN_CONFIG_PG_MSP.md)** | `src/main/` | 5 Scored | Injected `#ifdef THEJAS32` and `THEJAS_LOG` debug strings directly into 9 core files, violating platform isolation. | Encapsulate target diagnostics in weak platform hooks; gate logs behind `#if defined(THEJAS32_DEBUG_LOG)`. | **Instant CLI activation:** Pressing Enter (`\r`) or `#` eliminates the 100ms guard-time barrier for serial monitors. |
 | **[E16](codebase_evaluations/16_EVAL_ACCGYRO_SPI_ICM42688P.md)** | `accgyro_spi_icm42688p.c`, `bootstrap_diag.c` | 9 Scored | Overclocking sensor to 25 MHz on APB bus; infinite hangs on unattached slave; silkscreen orientation assumptions. | Clamp SPI0 to 12.5 MHz (Divisor 1); add bounded timeout recovery with unattached fallback; runtime orientation matrix. | **Contiguous 14-byte burst read pipeline:** Reads Temp, Accel, and Gyro in $18\,\mu\text{s}$ total on silicon ($< 1.8\%$ loop CPU); zero DMA descriptors; hardware AAF 258 Hz filter; verified on silicon (`phase 18.txt`). |
 | **[E17](codebase_evaluations/17_EVAL_RX_CRSF_AND_ADC_ARIES.md)** | `serial_uart_aries.c`, `crsf.c`, `stub_drivers.c` | 6 Scored | `IIR` vs `FCR` readback (`phase19.txt`); `LSR` double-read in `poll_rx()`, IRQ before `rxCallback`, `uartGetIndex(NULL)` aliasing, spoofed `aries_adc_raw[]`, `crsfRxInit()` stale `serialPort`, and blocking-TX deadlock under suppressed TX IRQ. | Assert `(IIR & 0xC0) == 0`; single-read `LSR`; defer `UART_IE` to `uartReconfigure()`; `int8_t` `-1` NULL guard; `uartPollTx()` in blocking waits; `adcGetValue()==0` under `#undef USE_ADC`; reset `serialPort = NULL`. | **Non-Inverted CRSF & Dual Silicon Verified**: `UART1` @ 420k baud (Divisor 15, $-0.79\%$ error) + `adcGetValue()==0` (`NOGYRO BOOTGRACE CLI`, zero false battery lockout); `1,347/1,347` host tests + physical `phase19.4.txt` (`21/21`) & `phase19.5.txt` (`ARIESV3` live). |
+| **[E20](codebase_evaluations/20_EVAL_ARIES_SIZE_OPPORTUNITIES.md)** | M10 BENCH ELF/map; `target.h`, `ARIES.mk`, CLI, MSP, GPS, logger, and math | 8 Scored | The current 188,724 B probe binary still links large CLI/MSP handlers, 64-bit CLI parsers, libm `powf`, and sizeable diagnostic/IO buffers; exact savings remain unmeasured. Existing 4 KiB EEPROM setting conflicts with the workspace 8 KiB ground truth. | Measure paired same-profile builds, starting with CLI parsing/text and MSP command scope; retain the diagnostic image while GPS RX dropout is unresolved. Resolve the EEPROM discrepancy before using configuration storage in a size budget. | Existing source pruning, LTO/size flags, single RC rate, and quad mixer keep the probe build 29,606 B below the 242 KiB safe SRAM ceiling. |
 | **[A01](code_audit/01_ACTIVE_REBUILD_BRANCH_AUDIT.md)** | `src/platform/ARIES/` | 8 Scored | Background transmit hook `thejas32_uart_poll_tx` uncalled; mutable VTable in `.bss`; 921.6k baud clock divisor error (3.12%). | Call `thejas32_uart_poll_tx` from serial task; move VTable to `const` in `.rodata`; clamp logging baud rates. | **Quality Audit Complete**: All 11 findings resolved (pins, 32-bit memory copy, CTZ, parity, VTable in `.rodata`, poll hook, baud docs, Makefile fallback); 72/72 tests passing. |
 | **[A02](code_audit/02_WORKING_TREE_REVIEW_AND_TECHNICAL_DEBT.md)** | Working Tree Integration & Debt Ledger | 7 Scored | Non-atomic `uartIrqHandler` call in generic `serial_uart.c` races with hardware ISR; unneeded `IIR` read in polled reception. | Wrap in `ATOMIC_BLOCK`; actively clamp 921.6k baud; map `persistentObjects` to `.noinit` section. | **All 7 Findings & 3 Rot-Risk Debts Resolved**: Wrapped `uartIrqHandler` in `ATOMIC_BLOCK(NVIC_PRIO_MAX)`; purged redundant `IIR` read; clamped baud rates $> 460.8\text{k}$ to $420\text{k}$; mapped `persistentObjects` to `.noinit` (NOLOAD); unified `__ctzsi2` in `system.c`; 10/10 debts managed; 138/138 tests pass across 13 suites. |
 | **[A03](code_audit/03_WHOLE_REPO_SENIOR_DEV_AUDIT.md)** | Whole-Repository Quality Audit & Architecture Hardening | 7 Scored | Hardcoded 8N1 in `serial_uart_aries.c` ignores `options` parameter; unhandled IRQs in `handle_trap` risk infinite trap storms. | Dynamically configure LCR parity/stop bits; mask unhandled IRQs with `INTR_EN &= ~(1UL << i)`; add 1000ms CLI exit cooldown. | **Senior Developer Audit Complete**: 8 actionable findings cataloged; single-heartbeat bounce resolved on hardware (`phase13.5.txt`); 139/139 unit tests pass across 13 suites. |
