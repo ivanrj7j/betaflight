@@ -1670,6 +1670,39 @@ aries_dual_usb_boot_unittest_INCLUDE_DIRS := $(ARIES_UNIT_INCLUDE_DIRS)
 aries_dual_usb_boot_unittest_C_FLAGS := -ffunction-sections -fdata-sections
 aries_dual_usb_boot_unittest_LDFLAGS := -Wl,--gc-sections
 
+aries_uart1_raw_probe_unittest_SRC := \
+		$(aries_dual_usb_boot_unittest_SRC) \
+		$(ARIES_DIR)/io_aries.c \
+		$(ARIES_DIR)/system.c \
+		$(ARIES_DIR)/stub_drivers.c \
+		$(ARIES_DIR)/aries_probe.c \
+		$(ARIES_DIR)/serial_uart_aries.c \
+		$(USER_DIR)/drivers/io.c \
+		$(USER_DIR)/drivers/serial.c \
+		$(USER_DIR)/drivers/serial_impl.c \
+		$(USER_DIR)/drivers/serial_uart.c \
+		$(USER_DIR)/telemetry/mavlink.c \
+		$(USER_DIR)/common/maths.c \
+		$(USER_DIR)/common/printf.c \
+		$(USER_DIR)/common/typeconversion.c \
+		$(USER_DIR)/build/debug.c
+
+aries_uart1_raw_probe_unittest_DEFINES := \
+		$(ARIES_UNIT_DEFINES) \
+		ARIES_PROBE_DEBUG=1 \
+		ARIES_THIN_PROBE_HOST_TEST=1 \
+		ARIES_UART1_RAW_PROBE=1 \
+		ARIES_M10_GPS_BENCH=1 \
+		ARIES_FLIGHT_MODE_BENCH_DUAL_USB=1 \
+		ENABLE_TELEMETRY_MAVLINK_COMMANDS=1
+
+aries_uart1_raw_probe_unittest_INCLUDE_DIRS := \
+		$(TEST_DIR)/aries_uart1_raw_probe_cfg \
+		$(ARIES_UNIT_INCLUDE_DIRS)
+
+aries_uart1_raw_probe_unittest_C_FLAGS := -ffunction-sections -fdata-sections -include $(TEST_DIR)/aries_host_mmio_observer.h
+aries_uart1_raw_probe_unittest_LDFLAGS := -Wl,--gc-sections
+
 aries_phase9_rate_and_nav_unittest_SRC := \
 		$(USER_DIR)/flight/position.c \
 		$(USER_DIR)/flight/position_estimator.c \

@@ -383,8 +383,8 @@ portSharing_e determinePortSharing(serialPortIdentifier_e identifier, serialPort
     if ((mask & function) == 0) {
         return PORTSHARING_UNUSED;
     }
-#ifdef ARIES_FLIGHT_MODE_BENCH_DUAL_USB
-    if (identifier == MAVLINK_TELEMETRY_UART && mask == ARIES_USB_MUX_FUNCTIONS) {
+#if defined(ARIES_FLIGHT_MODE_BENCH_DUAL_USB) && defined(MSP_UART) && defined(MAVLINK_TELEMETRY_UART)
+    if (MSP_UART == MAVLINK_TELEMETRY_UART && identifier == MAVLINK_TELEMETRY_UART && mask == ARIES_USB_MUX_FUNCTIONS) {
         // Unlike ordinary shared telemetry, neither protocol hands the port off on arming.
         return PORTSHARING_NOT_SHARED;
     }
@@ -398,8 +398,8 @@ bool isSerialPortShared(serialPortIdentifier_e identifier, uint16_t functionMask
         return false;
     }
     const uint32_t mask = serialSynthesizeFunctionMask(identifier);
-#ifdef ARIES_FLIGHT_MODE_BENCH_DUAL_USB
-    if (identifier == MAVLINK_TELEMETRY_UART && mask == ARIES_USB_MUX_FUNCTIONS) {
+#if defined(ARIES_FLIGHT_MODE_BENCH_DUAL_USB) && defined(MSP_UART) && defined(MAVLINK_TELEMETRY_UART)
+    if (MSP_UART == MAVLINK_TELEMETRY_UART && identifier == MAVLINK_TELEMETRY_UART && mask == ARIES_USB_MUX_FUNCTIONS) {
         return false;
     }
 #endif
@@ -547,8 +547,8 @@ serialPort_t *openSerialPort(
         return NULL;
     }
 
-#ifdef ARIES_FLIGHT_MODE_BENCH_DUAL_USB
-    if (identifier == MAVLINK_TELEMETRY_UART && (function == FUNCTION_MSP || function == FUNCTION_TELEMETRY_MAVLINK)) {
+#if defined(ARIES_FLIGHT_MODE_BENCH_DUAL_USB) && defined(MSP_UART) && defined(MAVLINK_TELEMETRY_UART)
+    if (MSP_UART == MAVLINK_TELEMETRY_UART && identifier == MAVLINK_TELEMETRY_UART && (function == FUNCTION_MSP || function == FUNCTION_TELEMETRY_MAVLINK)) {
         if (serialPortUsage->function & (function | ~ARIES_USB_MUX_FUNCTIONS)) {
             return NULL;
         }

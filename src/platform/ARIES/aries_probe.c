@@ -36,6 +36,44 @@ static thinProbe_t gThinProbe;
 ariesI2c2Diag_t gAriesI2c2Diag;
 #endif
 
+#if defined(ARIES_UART1_RAW_PROBE) && (ARIES_UART1_RAW_PROBE > 0)
+#define ARIES_U1RAW_RING_SIZE  256U
+#define ARIES_U1RAW_RING_MASK  (ARIES_U1RAW_RING_SIZE - 1U)
+#define ARIES_U1RAW_ERR_SIZE   32U
+#define ARIES_U1RAW_ERR_MASK   (ARIES_U1RAW_ERR_SIZE - 1U)
+#define ARIES_U1RAW_TX_CHUNK   32U
+#define ARIES_U1RAW_RX_CHUNK   32U
+#define ARIES_U1RAW_ERR_CHUNK  8U
+#define ARIES_U1RAW_MSP_RESERVE 512U
+
+typedef struct {
+    uint8_t txRing[ARIES_U1RAW_RING_SIZE];
+    uint8_t rxRing[ARIES_U1RAW_RING_SIZE];
+    uint8_t errByte[ARIES_U1RAW_ERR_SIZE];
+    uint8_t errLsr[ARIES_U1RAW_ERR_SIZE];
+    uint16_t txHead;
+    uint16_t txTail;
+    uint16_t txCount;
+    uint16_t rxHead;
+    uint16_t rxTail;
+    uint16_t rxCount;
+    uint8_t errHead;
+    uint8_t errTail;
+    uint8_t errCount;
+    uint8_t lastTxLsr;
+    uint8_t lastRxLsr;
+    uint32_t txTotal;
+    uint32_t txDrops;
+    uint32_t rxTotal;
+    uint32_t rxDrops;
+    uint32_t errTotal;
+    uint32_t errDrops;
+    uint32_t lastEmitMs;
+} ariesUart1Raw_t;
+
+static ariesUart1Raw_t gU1Raw;
+#endif
+
 static inline int16_t clampS16(uint32_t val)
 {
     return (val > 32767U) ? (int16_t)32767 : (int16_t)val;
@@ -64,6 +102,12 @@ void ariesProbeInit(void)
     for (uint32_t i = 0U; i < sizeof(gThinProbe); i++) {
         p[i] = 0U;
     }
+#if defined(ARIES_UART1_RAW_PROBE) && (ARIES_UART1_RAW_PROBE > 0)
+    uint8_t *rawPtr = (uint8_t *)&gU1Raw;
+    for (uint32_t i = 0U; i < sizeof(gU1Raw); i++) {
+        rawPtr[i] = 0U;
+    }
+#endif
 
     _sstack[0] = PROBE_STACK_CANARY0;
     gThinProbe.minSpSeen = (uint32_t)(uintptr_t)_estack;
@@ -114,6 +158,61 @@ void ariesProbeRecordRxConsumed(void)
     gThinProbe.rxConsumedFrames++;
 }
 
+#if defined(ARIES_UART1_RAW_PROBE) && (ARIES_UART1_RAW_PROBE > 0)
+void ariesProbeRecordUart1RawTx(uint8_t byte, uint8_t lsr)
+{
+    const uint32_t tok = thejas32_atomic_enter();
+    gU1Raw.txTotal++;
+    gU1Raw.lastTxLsr = lsr;
+    if (gU1Raw.txCount < ARIES_U1RAW_RING_SIZE) {
+        gU1Raw.txRing[gU1Raw.txHead] = byte;
+        gU1Raw.txHead = (uint16_t)((gU1Raw.txHead + 1U) & ARIES_U1RAW_RING_MASK);
+        gU1Raw.txCount++;
+    } else {
+        gU1Raw.txDrops++;
+    }
+    thejas32_atomic_exit(tok);
+}
+
+void ariesProbeRecordUart1RawRx(uint8_t byte, uint8_t lsr)
+{
+    const uint32_t tok = thejas32_atomic_enter();
+    gU1Raw.rxTotal++;
+    gU1Raw.lastRxLsr = lsr;
+    if (gU1Raw.rxCount < ARIES_U1RAW_RING_SIZE) {
+        gU1Raw.rxRing[gU1Raw.rxHead] = byte;
+        gU1Raw.rxHead = (uint16_t)((gU1Raw.rxHead + 1U) & ARIES_U1RAW_RING_MASK);
+        gU1Raw.rxCount++;
+    } else {
+        gU1Raw.rxDrops++;
+    }
+    thejas32_atomic_exit(tok);
+}
+
+void ariesProbeRecordUart1RawRxErr(uint8_t byte, uint8_t lsr)
+{
+    const uint32_t tok = thejas32_atomic_enter();
+    gU1Raw.errTotal++;
+    gU1Raw.lastRxLsr = lsr;
+    if (gU1Raw.errCount < ARIES_U1RAW_ERR_SIZE) {
+        gU1Raw.errByte[gU1Raw.errHead] = byte;
+        gU1Raw.errLsr[gU1Raw.errHead] = lsr;
+        gU1Raw.errHead = (uint8_t)((gU1Raw.errHead + 1U) & ARIES_U1RAW_ERR_MASK);
+        gU1Raw.errCount++;
+    } else {
+        gU1Raw.errDrops++;
+    }
+    thejas32_atomic_exit(tok);
+}
+
+static void ariesProbeAppendHexByte(char *dst, int *pos, uint8_t val)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    dst[(*pos)++] = hex[(val >> 4) & 0x0FU];
+    dst[(*pos)++] = hex[val & 0x0FU];
+}
+#endif
+
 #if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
 void ariesProbeRecordGpsRxBytes(uint32_t count)
 {
@@ -134,15 +233,28 @@ static void ariesProbeFormatCoordinate(char *out, int32_t degreesE7)
 }
 #endif
 
-static bool ariesProbeQueueHeartbeat(uint32_t nowMs, bool memOk)
+static serialPort_t *ariesProbeUart0IdlePort(void)
 {
 #if defined(USE_UART) && defined(USE_UART0)
     serialPort_t *port = &uartDevice[UARTDEV_0].port.port;
     if ((THEJAS32_UART(0).UART_LSR & 0x60U) != 0x60U) {
-        return false;
+        return NULL;
     }
     // Wait for a configured, idle port so a probe record cannot split a reply.
     if (!port->vTable || !port->txBuffer || !(port->mode & MODE_TX) || port->txBufferTail != port->txBufferHead) {
+        return NULL;
+    }
+    return port;
+#else
+    return NULL;
+#endif
+}
+
+static bool ariesProbeQueueHeartbeat(uint32_t nowMs, bool memOk)
+{
+#if defined(USE_UART) && defined(USE_UART0)
+    serialPort_t *port = ariesProbeUart0IdlePort();
+    if (!port) {
         return false;
     }
 
@@ -198,6 +310,124 @@ static bool ariesProbeQueueHeartbeat(uint32_t nowMs, bool memOk)
 #endif
 }
 
+#if defined(ARIES_UART1_RAW_PROBE) && (ARIES_UART1_RAW_PROBE > 0)
+static void ariesProbeWriteReservedLine(serialPort_t *port, const char *buf, int len)
+{
+    if (len > 0 && port->vTable->serialTotalTxFree(port) >= (uint32_t)len + ARIES_U1RAW_MSP_RESERVE) {
+        port->vTable->writeBuf(port, buf, len);
+    }
+}
+
+static void ariesProbeEmitUart1HexLine(serialPort_t *port, const char *tag, const uint8_t *bytes, uint8_t count)
+{
+    char line[96];
+    int len = tfp_sprintf(line, "[%s %u:", tag, (unsigned)count);
+    for (uint8_t i = 0U; i < count; i++) {
+        ariesProbeAppendHexByte(line, &len, bytes[i]);
+    }
+    line[len++] = ']';
+    line[len++] = '\r';
+    line[len++] = '\n';
+    ariesProbeWriteReservedLine(port, line, len);
+}
+
+static void ariesProbeQueueUart1Raw(uint32_t nowMs)
+{
+#if defined(USE_UART) && defined(USE_UART0) && defined(USE_UART1)
+    serialPort_t *port = ariesProbeUart0IdlePort();
+    if (!port || port->vTable->serialTotalTxFree(port) < (256U + ARIES_U1RAW_MSP_RESERVE)) {
+        return;
+    }
+
+    uint8_t txChunk[ARIES_U1RAW_TX_CHUNK];
+    uint8_t rxChunk[ARIES_U1RAW_RX_CHUNK];
+    uint8_t errBytes[ARIES_U1RAW_ERR_CHUNK];
+    uint8_t errLsrs[ARIES_U1RAW_ERR_CHUNK];
+    uint8_t txLen = 0U;
+    uint8_t rxLen = 0U;
+    uint8_t errLen = 0U;
+    uint32_t txTotal = 0U;
+    uint32_t txDrops = 0U;
+    uint32_t rxTotal = 0U;
+    uint32_t rxDrops = 0U;
+    uint32_t errTotal = 0U;
+    uint8_t lastTxLsr = 0U;
+    uint8_t lastRxLsr = 0U;
+
+    const uint32_t tok = thejas32_atomic_enter();
+    const bool hasActivity = (gU1Raw.txCount > 0U) || (gU1Raw.rxCount > 0U) || (gU1Raw.errCount > 0U);
+    const uint32_t elapsed = nowMs - gU1Raw.lastEmitMs;
+    if ((!hasActivity && elapsed < 2000U) || (hasActivity && gU1Raw.lastEmitMs != 0U && elapsed < 250U)) {
+        thejas32_atomic_exit(tok);
+        return;
+    }
+
+    while (gU1Raw.txCount > 0U && txLen < ARIES_U1RAW_TX_CHUNK) {
+        txChunk[txLen++] = gU1Raw.txRing[gU1Raw.txTail];
+        gU1Raw.txTail = (uint16_t)((gU1Raw.txTail + 1U) & ARIES_U1RAW_RING_MASK);
+        gU1Raw.txCount--;
+    }
+    while (gU1Raw.rxCount > 0U && rxLen < ARIES_U1RAW_RX_CHUNK) {
+        rxChunk[rxLen++] = gU1Raw.rxRing[gU1Raw.rxTail];
+        gU1Raw.rxTail = (uint16_t)((gU1Raw.rxTail + 1U) & ARIES_U1RAW_RING_MASK);
+        gU1Raw.rxCount--;
+    }
+    while (gU1Raw.errCount > 0U && errLen < ARIES_U1RAW_ERR_CHUNK) {
+        errBytes[errLen] = gU1Raw.errByte[gU1Raw.errTail];
+        errLsrs[errLen] = gU1Raw.errLsr[gU1Raw.errTail];
+        errLen++;
+        gU1Raw.errTail = (uint8_t)((gU1Raw.errTail + 1U) & ARIES_U1RAW_ERR_MASK);
+        gU1Raw.errCount--;
+    }
+    txTotal = gU1Raw.txTotal;
+    txDrops = gU1Raw.txDrops;
+    rxTotal = gU1Raw.rxTotal;
+    rxDrops = gU1Raw.rxDrops;
+    errTotal = gU1Raw.errTotal;
+    lastTxLsr = gU1Raw.lastTxLsr;
+    lastRxLsr = gU1Raw.lastRxLsr;
+    gU1Raw.lastEmitMs = nowMs;
+    thejas32_atomic_exit(tok);
+
+    // Never read THEJAS32_UART(1).UART_LSR outside serial_uart_aries.c (single-read invariant).
+    const uint32_t u1Baud = (uartDevice[UARTDEV_1].port.USARTx != NULL) ? uartDevice[UARTDEV_1].port.port.baudRate : 0U;
+    const uint32_t u1Lcr = THEJAS32_UART(1).UART_LCR & 0xFFU;
+    const uint32_t u1Ie = THEJAS32_UART(1).UART_IE & 0xFFU;
+
+    char statLine[160];
+    const int statLen = tfp_sprintf(statLine,
+        "[U1STAT tx=%u dropTx=%u rx=%u err=%u dropRx=%u baud=%u lcr=%02X ie=%02X txLsr=%02X rxLsr=%02X]\r\n",
+        (unsigned)txTotal, (unsigned)txDrops, (unsigned)rxTotal, (unsigned)errTotal, (unsigned)rxDrops,
+        (unsigned)u1Baud, (unsigned)u1Lcr, (unsigned)u1Ie, (unsigned)lastTxLsr, (unsigned)lastRxLsr);
+    ariesProbeWriteReservedLine(port, statLine, statLen);
+    if (txLen > 0U) {
+        ariesProbeEmitUart1HexLine(port, "U1TX", txChunk, txLen);
+    }
+    if (rxLen > 0U) {
+        ariesProbeEmitUart1HexLine(port, "U1RX", rxChunk, rxLen);
+    }
+    if (errLen > 0U) {
+        char errLine[80];
+        int eLen = tfp_sprintf(errLine, "[U1ERR %u:", (unsigned)errLen);
+        for (uint8_t i = 0U; i < errLen; i++) {
+            if (i > 0U) {
+                errLine[eLen++] = ',';
+            }
+            ariesProbeAppendHexByte(errLine, &eLen, errBytes[i]);
+            errLine[eLen++] = ':';
+            ariesProbeAppendHexByte(errLine, &eLen, errLsrs[i]);
+        }
+        errLine[eLen++] = ']';
+        errLine[eLen++] = '\r';
+        errLine[eLen++] = '\n';
+        ariesProbeWriteReservedLine(port, errLine, eLen);
+    }
+#else
+    UNUSED(nowMs);
+#endif
+}
+#endif
+
 void ariesProbeTickMain(uint32_t currentTimeUs)
 {
     const uint32_t nowMs = millis();
@@ -241,6 +471,9 @@ void ariesProbeTickMain(uint32_t currentTimeUs)
     if ((uint32_t)(nowMs - gThinProbe.lastHbMs) >= reportIntervalMs && ariesProbeQueueHeartbeat(nowMs, memOk)) {
         gThinProbe.lastHbMs = nowMs;
     }
+#if defined(ARIES_UART1_RAW_PROBE) && (ARIES_UART1_RAW_PROBE > 0)
+    ariesProbeQueueUart1Raw(nowMs);
+#endif
 }
 
 void ariesProbeDeadmanEval(uint32_t epc, uint32_t ra, uint32_t sp)

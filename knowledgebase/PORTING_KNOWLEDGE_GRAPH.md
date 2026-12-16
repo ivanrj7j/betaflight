@@ -437,6 +437,7 @@ graph LR
         B_MAV_USB["USB MAVLink: Mission Planner telemetry verified, parameter download unresolved"]
         B_M10_MAV_USB["Combined USB MAVLink and M10: verified build, board capture pending"]
         B_M10_MSP_CLI["Combined USB MSP: Configurator-only and Configurator plus CLI"]
+        B_UART1_MAV["Temporary UART1 MAVLink: USB MSP verified; radio path pending"]
     end
 
     subgraph EvalNodes ["Ported Codebase Evaluations (01 - 22)"]
@@ -577,6 +578,8 @@ graph LR
     B_M10_MAV_USB --> M4
     B_M10_MAV_USB --> B_M10_PROFILE
     B_M10_MSP_CLI --> B_M10_PROFILE
+    USB_BENCH --> B_UART1_MAV
+    B_UART1_MAV --> M4
     B_ER8 --> E21
     E21 --> M4 & M5
     B_ER8 --> E22
@@ -650,6 +653,8 @@ The following matrix synthesizes the line-by-line technical audits conducted on 
 | **[Combined M10 and USB MAVLink](../logs/dev/phase_10_m10_mavlink_combined.md)** | [Target options](../src/platform/ARIES/mk/ARIES.mk#L61) · [Boot recovery](../src/main/config/config.c#L220) · [Serial validator](../src/main/io/serial.c#L470) | 9–10/10 | The original build rejected the pairing, and the serial validator required MSP even in an MSP-free build. | Enable the combined opt-ins and reuse the tested M10 defaults and UART assignments on warm uploads. | 179 C++ cases, 40 Python cases, 12 ELF checks, and all 10 build audits pass. 131,140 B BIN and 165,734 B SRAM with zero compressed instructions. The Dec 16 capture identified the older MSP probe from its build stamp. A combined-image capture is pending. |
 | **[Combined Configurator profiles](../logs/dev/phase_10_configurator_cli_profiles.md)** | [Build option](../src/platform/ARIES/mk/ARIES.mk#L63) · [Target CLI guard](../src/platform/ARIES/target/ARIESV3/target.h#L293) | 9–10/10 | Full BENCH previously required CLI. LEAN_MSP also trims MSP commands. | Add a BENCH CLI opt-out that preserves the drivers and MSP transport. | 60 C++ and 34 Python cases pass. Both binaries have zero compressed instructions and pass 10 build and 12 ELF checks. The [Configurator-only COM9 capture](../logs/dev/phase_10_configurator_cli_profiles.md#6-configurator-only-physical-capture-on-december-16) confirms the build stamp, MSP handshake, and save/reboot sequence. A subsequent GCS connection received zero board MAVLink packets, as expected for USB MSP. The CLI-enabled physical test remains pending. |
 | **[Concurrent Configurator and MAVLink bench](../logs/dev/phase_10_dual_usb_bench.md)** | [USB serial router](../src/main/io/serial_usb_mux.c) · [Host proxy](../scripts/com_proxy.py) · [MAVLink handler](../src/main/telemetry/mavlink.c) | 9–10/10 | Earlier profiles each allocated UART0 to one ground protocol. The GCS had no parameter-list response. | One firmware routes both framed protocols on the existing USB UART. Mission Planner receives three read-only build identifiers. The M10/GPS, ER8, IMU, compass, barometer, PWM, ADC, and logger remain on the current interfaces. | 166,884 B BIN, 204,218 B linked SRAM, zero RVC. The [physical capture](../logs/dev/phase_10_dual_usb_bench.md#8-physical-com9-result) verifies MSP replies alongside 28 vehicle heartbeats during Configurator use, followed by all three Mission Planner parameter replies. The two client sessions were sequential. Concurrent sockets passed the host check. |
+| **[Temporary UART1 MAVLink bench](integration_testing/03_UART1_MAVLINK_TELEMETRY_BENCH_SESSION.md)** | [Build and audit](../logs/dev/phase_10_uart1_telem_capture.md) · [UART1 hardware driver](../src/platform/ARIES/serial_uart_aries.c#L58) | 5–10/10 | The first USB proxy confirmed the running build. Two later captures end at the same startup banner, and a separate proxy could not acquire COM10. | Compare decoded MSP and startup bytes on COM10. Capture the ground radio or UART1 TX to verify outbound MAVLink. | 165,412 B BIN, 201,434 B linked SRAM, zero RVC. USB MSP verified before and after a restart. UART1 TX, radio forwarding, and host flash results remain open. |
+| **[Split UART1 57600 & raw probe](../logs/dev/phase_10_uart1_raw_probe_57600.md)** (`optimization/uart1-mavlink-raw-probe`) | [Serial router](../src/main/io/serial.c#L550) · [Config recovery](../src/main/config/config.c#L262) · [Thin probe](../src/platform/ARIES/aries_probe.c#L245) | 9–10/10 | Split `UART0` MSP + `UART1` MAVLink silently bound `UART1` to `muxVTable` and failed to recover `.noinit` `mavlink_extra2_rate == 0`, with no raw byte visibility on `UART0`; MP timed out from swapped `J2` wires and PC baud mismatch. | Guard `BENCH_DUAL_USB` muxing with `MSP_UART == MAVLINK_TELEMETRY_UART`, restore `mavlink_extra2_rate = 2U`, add opt-in `ARIES_UART1_RAW_PROBE` (`512 B` MSP reserve, single-read `LSR`), and verify loopback + SiK on silicon. | 170,460 B BIN (`168,248 B` release), `0` RVC. `6/6` probe, `55/55` C++ suites, `60/60` Python, `10/10` build verify pass. [Physical captures](../logs/dev/phase_10_uart1_raw_probe_57600.md#9-loopback-proof-1944-post-swap-air-sik-capture-1952-and-final-resolution) proved `95,117 B` `1:1` TX, `7,493 B` loopback (`err=0`), and `265/265` Air SiK `RADIO_STATUS` @ `57600` (`err=0`); user confirmed wrong PC baud rate caused MP timeout. |
 
 ---
 

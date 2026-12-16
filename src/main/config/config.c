@@ -227,7 +227,9 @@ static void ensureUsbBenchTelemetryConfig(void)
     }
 #if defined(ARIES_FLIGHT_MODE_BENCH_DUAL_USB)
     mspConfigMutable()->msp_uart[0] = MSP_UART;
-    mspConfigMutable()->msp_baud[0] = MAVLINK_TELEMETRY_BAUD;
+    // The USB mux needs a single baud rate when MSP and MAVLink share a UART.
+    mspConfigMutable()->msp_baud[0] = MSP_UART == MAVLINK_TELEMETRY_UART ?
+        MAVLINK_TELEMETRY_BAUD : serialDefaultPortBaud(SERIAL_BAUD_MSP);
 #endif
 
 #if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
@@ -258,6 +260,9 @@ static void ensureUsbBenchTelemetryConfig(void)
 #else
     telemetryConfigMutable()->providers[0].baud = BAUD_AUTO;
 #endif
+    if (telemetryConfig()->mavlink_extra2_rate == 0U) {
+        telemetryConfigMutable()->mavlink_extra2_rate = 2U;
+    }
     for (unsigned i = 1; i < MAX_TELEMETRY_PROVIDERS; i++) {
         const telemetryProvider_t *provider = &telemetryConfig()->providers[i];
         if (provider->protocol == TELEMETRY_PROTOCOL_MAVLINK || provider->uart == MAVLINK_TELEMETRY_UART) {

@@ -81,6 +81,15 @@ void ariesProbeRecordRxConsumed(void);
 void ariesProbeRecordGpsRxBytes(uint32_t count);
 void ariesProbeRecordGpsNavFrame(void);
 #endif
+#if defined(ARIES_UART1_RAW_PROBE) && (ARIES_UART1_RAW_PROBE > 0)
+void ariesProbeRecordUart1RawTx(uint8_t byte, uint8_t lsr);
+void ariesProbeRecordUart1RawRx(uint8_t byte, uint8_t lsr);
+void ariesProbeRecordUart1RawRxErr(uint8_t byte, uint8_t lsr);
+#else
+#define ariesProbeRecordUart1RawTx(byte, lsr)    do { (void)(byte); (void)(lsr); } while (0)
+#define ariesProbeRecordUart1RawRx(byte, lsr)    do { (void)(byte); (void)(lsr); } while (0)
+#define ariesProbeRecordUart1RawRxErr(byte, lsr) do { (void)(byte); (void)(lsr); } while (0)
+#endif
 
 #else
 
@@ -96,6 +105,9 @@ void ariesProbeRecordGpsNavFrame(void);
 #define ariesProbeRecordGpsRxBytes(count)   ((void)(count))
 #define ariesProbeRecordGpsNavFrame()       ((void)0)
 #endif
+#define ariesProbeRecordUart1RawTx(byte, lsr)    do { (void)(byte); (void)(lsr); } while (0)
+#define ariesProbeRecordUart1RawRx(byte, lsr)    do { (void)(byte); (void)(lsr); } while (0)
+#define ariesProbeRecordUart1RawRxErr(byte, lsr) do { (void)(byte); (void)(lsr); } while (0)
 
 #endif
 

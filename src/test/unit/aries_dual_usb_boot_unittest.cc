@@ -11,6 +11,78 @@ void serialEndWrite(serialPort_t *) {}
 uint32_t serialTxBytesFree(const serialPort_t *) { return 1023; }
 }
 
+#ifdef ARIES_TEST_SPLIT_BENCH_BAUD
+
+class SplitBenchBaudTest : public Phase8MavlinkBootTest {
+protected:
+    void expectIndependentPortRates()
+    {
+        ASSERT_FALSE(s_failureCalled);
+        EXPECT_TRUE(isSerialConfigValid());
+        EXPECT_TRUE(featureIsEnabled(FEATURE_TELEMETRY));
+        EXPECT_TRUE(featureIsEnabled(FEATURE_GPS));
+        EXPECT_EQ(SERIAL_PORT_UART0, mspConfig()->msp_uart[0]);
+        EXPECT_EQ(BAUD_115200, serialSynthesizePortBaud(SERIAL_PORT_UART0, SERIAL_BAUD_MSP));
+        EXPECT_EQ(SERIAL_PORT_UART1, telemetryProviderPort(TELEMETRY_PROTOCOL_MAVLINK));
+        EXPECT_EQ(BAUD_57600, telemetryProviderBaud(TELEMETRY_PROTOCOL_MAVLINK, SERIAL_PORT_UART1));
+        EXPECT_EQ(PORTSHARING_NOT_SHARED, determinePortSharing(SERIAL_PORT_UART1, FUNCTION_TELEMETRY_MAVLINK));
+        EXPECT_EQ(SERIAL_PORT_NONE, rxConfig()->rx_uart);
+        EXPECT_EQ(SERIAL_PORT_UART2, gpsConfig()->gps_uart);
+        EXPECT_EQ(BAUD_230400, gpsConfig()->gps_baud);
+    }
+};
+
+TEST_F(SplitBenchBaudTest, BlankEeprom_OpensUsbMspAtItsOwnRate)
+{
+    runInitEepromSequence();
+
+    // Selecting the radio's rate must leave the established USB proxy reachable.
+    expectIndependentPortRates();
+}
+
+TEST_F(SplitBenchBaudTest, RetainedUsbTelemetryAndEr8_RecoverSplitPortsWithoutResettingTune)
+{
+    pgResetAll();
+    mspConfigMutable()->msp_uart[0] = SERIAL_PORT_UART0;
+    mspConfigMutable()->msp_uart[1] = SERIAL_PORT_UART1;
+    mspConfigMutable()->msp_baud[0] = BAUD_38400;
+    telemetryConfigMutable()->providers[0].uart = SERIAL_PORT_UART0;
+    telemetryConfigMutable()->providers[0].baud = BAUD_115200;
+    rxConfigMutable()->rx_uart = SERIAL_PORT_UART1;
+    pidProfilesMutable(0)->pid[PID_ROLL].P = 67;
+    writeConfigToEEPROM();
+    ASSERT_TRUE(isEEPROMStructureValid());
+    pgResetAll();
+
+    runInitEepromSequence();
+
+    expectIndependentPortRates();
+    EXPECT_EQ(SERIAL_PORT_NONE, mspConfig()->msp_uart[1]);
+    EXPECT_EQ(67, pidProfiles(0)->pid[PID_ROLL].P);
+}
+
+TEST_F(SplitBenchBaudTest, RetainedZeroExtra2Rate_RecoversDefaultHeartbeatRateWithoutResettingTune)
+{
+    pgResetAll();
+    telemetryConfigMutable()->mavlink_extra2_rate = 0U;
+    pidProfilesMutable(0)->pid[PID_ROLL].P = 67U;
+    rxConfigMutable()->mincheck = 1042U;
+    writeConfigToEEPROM();
+    ASSERT_TRUE(isEEPROMStructureValid());
+    pgResetAll();
+
+    runInitEepromSequence();
+
+    // A retained zero EXTRA2 stream rate would silence HEARTBEAT discovery
+    // across warm flashes even with FEATURE_TELEMETRY enabled.
+    expectIndependentPortRates();
+    EXPECT_GE(telemetryConfig()->mavlink_extra2_rate, 2U);
+    EXPECT_EQ(67U, pidProfiles(0)->pid[PID_ROLL].P);
+    EXPECT_EQ(1042U, rxConfig()->mincheck);
+}
+
+#else
+
 class DualUsbBootTest : public Phase8MavlinkBootTest {
 protected:
     void expectPorts()
@@ -90,3 +162,5 @@ TEST_F(DualUsbBootTest, LegacyExclusivePorts_WarmBootRecoversBothAndKeepsTheTune
         EXPECT_EQ(1042, rxConfig()->mincheck);
     }
 }
+
+#endif

@@ -316,9 +316,13 @@ void uartEnableTxInterrupt(uartPort_t *uartPort)
     uint32_t prev = thejas32_atomic_enter();
     uint8_t bytesWritten = 0;
     while ((uartPort->port.txBufferTail != uartPort->port.txBufferHead) &&
-           (THEJAS32_UART(ch).UART_LSR & 0x20) &&
            (bytesWritten < 16)) {
-        THEJAS32_UART(ch).UART_DR = uartPort->port.txBuffer[uartPort->port.txBufferTail];
+        const uint32_t lsr = THEJAS32_UART(ch).UART_LSR;
+        if ((lsr & 0x20U) == 0U) {
+            break;
+        }
+        const uint8_t txByte = uartPort->port.txBuffer[uartPort->port.txBufferTail];
+        THEJAS32_UART(ch).UART_DR = txByte;
         uint32_t nextTail = uartPort->port.txBufferTail + 1U;
         if (nextTail >= uartPort->port.txBufferSize) {
             nextTail = 0U;
@@ -326,6 +330,9 @@ void uartEnableTxInterrupt(uartPort_t *uartPort)
         uartPort->port.txBufferTail = nextTail;
         bytesWritten++;
         THEJAS32_MEMORY_FENCE();
+        if (ch == 1) {
+            ariesProbeRecordUart1RawTx(txByte, (uint8_t)lsr);
+        }
     }
     // H22 / Ground Truth 8: Never set UART_IE bit 1 (ETBEI); TX drains via LSR polling.
     thejas32_atomic_exit(prev);
@@ -432,10 +439,14 @@ FAST_IRQ_HANDLER void uartIrqHandler(uartPort_t *s)
                 uartErrorStreak[ch] = 0U;
                 if (ch == 1) {
                     ariesProbeRecordUart1RxByte();
+                    ariesProbeRecordUart1RawRx(rxChar, (uint8_t)lsr);
                 }
                 uartIngestRxByte(s, rxChar);
             } else {
                 ariesProbeRecordBusErr((ch == 1) ? PROBE_ERR_UART1 : PROBE_ERR_UART2);
+                if (ch == 1) {
+                    ariesProbeRecordUart1RawRxErr(rxChar, (uint8_t)lsr);
+                }
                 passSawNoise = true;
                 uartCleanIdleTicks[ch] = 0U;
                 if (uartErrorStreak[ch] < UART_NOISE_SUPPRESS_THRESHOLD) {
