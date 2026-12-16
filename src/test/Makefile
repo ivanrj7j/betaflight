@@ -578,6 +578,15 @@ aries_m10_gps_msp_unittest_C_FLAGS := $(aries_msp_cli_full_protocol_unittest_C_F
 aries_m10_gps_msp_unittest_LDFLAGS := $(aries_msp_cli_full_protocol_unittest_LDFLAGS)
 aries_m10_gps_msp_unittest_INCLUDE_DIRS := $(aries_msp_cli_full_protocol_unittest_INCLUDE_DIRS)
 
+aries_m10_configurator_only_unittest_SRC := $(aries_m10_gps_msp_unittest_SRC)
+aries_m10_configurator_only_unittest_DEFINES := \
+		$(aries_m10_gps_msp_unittest_DEFINES) \
+		ARIES_FLIGHT_MODE_BENCH=1 \
+		ARIES_BENCH_CLI=0
+aries_m10_configurator_only_unittest_C_FLAGS := $(aries_m10_gps_msp_unittest_C_FLAGS)
+aries_m10_configurator_only_unittest_LDFLAGS := $(aries_m10_gps_msp_unittest_LDFLAGS)
+aries_m10_configurator_only_unittest_INCLUDE_DIRS := $(aries_m10_gps_msp_unittest_INCLUDE_DIRS)
+
 aries_pg_eeprom_migration_unittest_SRC := \
 		$(ARIES_UNIT_COMMON_SRC) \
 		$(ARIES_DIR)/io_aries.c \
@@ -1591,6 +1600,16 @@ aries_phase8_mavlink_unittest_DEFINES := \
 		USE_TELEMETRY_MAVLINK= \
 		ENABLE_TELEMETRY_MAVLINK_COMMANDS=1
 
+aries_dual_usb_mavlink_unittest_SRC := \
+		$(aries_phase8_mavlink_unittest_SRC) \
+		$(USER_DIR)/common/crc.c \
+		$(USER_DIR)/common/streambuf.c \
+		$(USER_DIR)/io/serial_usb_mux.c
+
+aries_dual_usb_mavlink_unittest_DEFINES := \
+		$(aries_phase8_mavlink_unittest_DEFINES) \
+		ARIES_FLIGHT_MODE_BENCH_DUAL_USB=1
+
 aries_phase8_mavlink_boot_unittest_SRC := \
 		$(ARIES_UNIT_COMMON_SRC) \
 		$(USER_DIR)/config/config.c \
@@ -1621,6 +1640,35 @@ aries_phase8_mavlink_boot_unittest_DEFINES := \
 
 aries_phase8_mavlink_boot_unittest_INCLUDE_DIRS := \
 		$(ARIES_UNIT_INCLUDE_DIRS)
+
+aries_m10_mavlink_boot_unittest_SRC := \
+		$(aries_phase8_mavlink_boot_unittest_SRC) \
+		$(USER_DIR)/pg/gps.c
+
+aries_m10_mavlink_boot_unittest_DEFINES := \
+		$(aries_phase8_mavlink_boot_unittest_DEFINES) \
+		ARIES_M10_GPS_BENCH=1
+
+aries_m10_mavlink_boot_unittest_INCLUDE_DIRS := \
+		$(aries_phase8_mavlink_boot_unittest_INCLUDE_DIRS)
+
+aries_m10_mavlink_boot_unittest_C_FLAGS := -ffunction-sections -fdata-sections
+aries_m10_mavlink_boot_unittest_LDFLAGS := -Wl,--gc-sections
+
+aries_dual_usb_boot_unittest_SRC := \
+		$(aries_phase8_mavlink_boot_unittest_SRC) \
+		$(USER_DIR)/drivers/serial_pinconfig.c \
+		$(USER_DIR)/pg/gps.c \
+		$(USER_DIR)/io/serial_usb_mux.c
+
+aries_dual_usb_boot_unittest_DEFINES := \
+		$(ARIES_UNIT_DEFINES) \
+		ARIES_FLIGHT_MODE_BENCH_DUAL_USB=1 \
+		ARIES_M10_GPS_BENCH=1
+
+aries_dual_usb_boot_unittest_INCLUDE_DIRS := $(ARIES_UNIT_INCLUDE_DIRS)
+aries_dual_usb_boot_unittest_C_FLAGS := -ffunction-sections -fdata-sections
+aries_dual_usb_boot_unittest_LDFLAGS := -Wl,--gc-sections
 
 aries_phase9_rate_and_nav_unittest_SRC := \
 		$(USER_DIR)/flight/position.c \

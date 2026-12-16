@@ -143,14 +143,14 @@ MCU_EXCLUDES := $(filter-out io/gps.c common/gps_conversion.c,$(MCU_EXCLUDES))
 MCU_EXCLUDES += drivers/compass/compass_lis3mdl.c
 endif
 
-# Phase 5: Flight profile source exclusions (BENCH keeps all; LEAN_MSP drops CLI; MAVLINK_ONLY drops CLI + MSP)
-ifneq ($(filter $(ARIES_FLIGHT_MODE),LEAN_MSP MAVLINK_ONLY),)
+# BENCH can opt out of CLI while keeping the full MSP handler set.
+ifneq ($(filter LEAN_MSP MAVLINK_ONLY 0,$(ARIES_FLIGHT_MODE) $(ARIES_BENCH_CLI)),)
 MCU_EXCLUDES += \
     cli/cli.c
 endif
 
-# TEMPORARY (Phase 8 USB bench test): keep telemetry.c + mavlink.c enabled in MAVLINK_ONLY
-ifneq ($(ARIES_FLIGHT_MODE),MAVLINK_ONLY)
+# Keep MAVLink enabled for both USB telemetry bench profiles.
+ifeq ($(filter $(ARIES_FLIGHT_MODE),MAVLINK_ONLY BENCH_DUAL_USB),)
 MCU_EXCLUDES += \
     telemetry/mavlink.c \
     telemetry/mavlink_log.c \

@@ -216,18 +216,40 @@ static void validateAndFixRatesSettings(void)
     }
 }
 
-#if defined(ARIES_FLIGHT_MODE_MAVLINK_ONLY) && defined(USE_TELEMETRY_MAVLINK) && defined(MAVLINK_TELEMETRY_UART)
-static void ensureMavlinkOnlyBenchTelemetryConfig(void)
+#if (defined(ARIES_FLIGHT_MODE_MAVLINK_ONLY) || defined(ARIES_FLIGHT_MODE_BENCH_DUAL_USB)) \
+    && defined(USE_TELEMETRY_MAVLINK) && defined(MAVLINK_TELEMETRY_UART)
+static void ensureUsbBenchTelemetryConfig(void)
 {
-    // TEMPORARY (Phase 8 USB bench test): guarantee MAVLINK_ONLY boots with
-    // exclusive MAVLINK_TELEMETRY_UART ownership even when .noinit SRAM EEPROM
-    // retains stale BENCH configuration across firmware uploads.
+    // Recover the USB and peripheral assignments after a warm firmware upload.
     featureEnableImmediate(FEATURE_TELEMETRY);
     for (unsigned i = 0; i < MAX_MSP_PORT_COUNT; i++) {
-        if (mspConfig()->msp_uart[i] == MAVLINK_TELEMETRY_UART) {
-            mspConfigMutable()->msp_uart[i] = SERIAL_PORT_NONE;
-        }
+        mspConfigMutable()->msp_uart[i] = SERIAL_PORT_NONE;
     }
+#if defined(ARIES_FLIGHT_MODE_BENCH_DUAL_USB)
+    mspConfigMutable()->msp_uart[0] = MSP_UART;
+    mspConfigMutable()->msp_baud[0] = MAVLINK_TELEMETRY_BAUD;
+#endif
+
+#if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
+    // Reclaim the two peripheral UARTs on a warm upload from another bench profile.
+    featureDisableImmediate(FEATURE_RX_PARALLEL_PWM | FEATURE_RX_PPM | FEATURE_RX_MSP | FEATURE_RX_SPI | FEATURE_RX_UDP);
+    featureEnableImmediate(FEATURE_GPS | FEATURE_RX_SERIAL);
+
+    rxConfig_t *rx = rxConfigMutable();
+    rx->rx_uart = SERIALRX_UART;
+    rx->serialrx_provider = SERIALRX_PROVIDER;
+    rx->serialrx_inverted = false;
+    rx->halfDuplex = false;
+
+    extern const gpsConfig_t pgResetTemplate_gpsConfig;
+    gpsConfig_t *gps = gpsConfigMutable();
+    gps->gps_uart = pgResetTemplate_gpsConfig.gps_uart;
+    gps->gps_baud = pgResetTemplate_gpsConfig.gps_baud;
+    gps->provider = pgResetTemplate_gpsConfig.provider;
+    gps->autoConfig = pgResetTemplate_gpsConfig.autoConfig;
+    gps->autoBaud = pgResetTemplate_gpsConfig.autoBaud;
+#endif
+
 #ifdef USE_TELEMETRY_PROVIDERS
     telemetryConfigMutable()->providers[0].protocol = TELEMETRY_PROTOCOL_MAVLINK;
     telemetryConfigMutable()->providers[0].uart = MAVLINK_TELEMETRY_UART;
@@ -267,8 +289,9 @@ static void validateAndFixConfig(void)
     }
 #endif
 
-#if defined(ARIES_FLIGHT_MODE_MAVLINK_ONLY) && defined(USE_TELEMETRY_MAVLINK) && defined(MAVLINK_TELEMETRY_UART)
-    ensureMavlinkOnlyBenchTelemetryConfig();
+#if (defined(ARIES_FLIGHT_MODE_MAVLINK_ONLY) || defined(ARIES_FLIGHT_MODE_BENCH_DUAL_USB)) \
+    && defined(USE_TELEMETRY_MAVLINK) && defined(MAVLINK_TELEMETRY_UART)
+    ensureUsbBenchTelemetryConfig();
 #endif
 
 #ifdef USE_TELEMETRY
@@ -297,8 +320,9 @@ static void validateAndFixConfig(void)
 
         if (!isSerialConfigValid()) {
             serialResetFeatureAssignments();
-#if defined(ARIES_FLIGHT_MODE_MAVLINK_ONLY) && defined(USE_TELEMETRY_MAVLINK) && defined(MAVLINK_TELEMETRY_UART)
-            ensureMavlinkOnlyBenchTelemetryConfig();
+#if (defined(ARIES_FLIGHT_MODE_MAVLINK_ONLY) || defined(ARIES_FLIGHT_MODE_BENCH_DUAL_USB)) \
+    && defined(USE_TELEMETRY_MAVLINK) && defined(MAVLINK_TELEMETRY_UART)
+            ensureUsbBenchTelemetryConfig();
 #endif
         }
     }

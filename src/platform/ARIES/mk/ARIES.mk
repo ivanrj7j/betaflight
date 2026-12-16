@@ -60,12 +60,16 @@ ARIES_DEV_LOGGING ?= 0
 ARIES_PROBE_DEBUG ?= 0
 ARIES_M10_GPS_BENCH ?= 0
 ARIES_FLIGHT_MODE ?= BENCH
-ifeq ($(filter $(ARIES_FLIGHT_MODE),BENCH LEAN_MSP MAVLINK_ONLY),)
-  $(error Invalid ARIES_FLIGHT_MODE='$(ARIES_FLIGHT_MODE)'; expected BENCH, LEAN_MSP, or MAVLINK_ONLY)
+ifeq ($(ARIES_FLIGHT_MODE),BENCH_DUAL_USB)
+ARIES_BENCH_CLI ?= 0
+endif
+ARIES_BENCH_CLI ?= 1
+ifeq ($(filter $(ARIES_FLIGHT_MODE),BENCH LEAN_MSP MAVLINK_ONLY BENCH_DUAL_USB),)
+  $(error Invalid ARIES_FLIGHT_MODE='$(ARIES_FLIGHT_MODE)'; expected BENCH, LEAN_MSP, MAVLINK_ONLY, or BENCH_DUAL_USB)
 endif
 ifeq ($(ARIES_M10_GPS_BENCH),1)
-ifneq ($(ARIES_FLIGHT_MODE),BENCH)
-  $(error ARIES_M10_GPS_BENCH=1 requires ARIES_FLIGHT_MODE=BENCH)
+ifeq ($(filter $(ARIES_FLIGHT_MODE),BENCH MAVLINK_ONLY BENCH_DUAL_USB),)
+  $(error ARIES_M10_GPS_BENCH=1 requires BENCH, MAVLINK_ONLY, or BENCH_DUAL_USB)
 endif
 endif
 # Use pure RV32I (no hardware mul/div): ET1031 (imp=0x80000004) drops mstatus.MIE and corrupts rd when an IRQ hits M-extension ops
@@ -79,6 +83,7 @@ DEVICE_FLAGS = -DARIES -DTHEJAS32 -DUSE_CONFIG \
                -DARIES_DEV_LOGGING=$(ARIES_DEV_LOGGING) \
                -DARIES_PROBE_DEBUG=$(ARIES_PROBE_DEBUG) \
                -DARIES_M10_GPS_BENCH=$(ARIES_M10_GPS_BENCH) \
+               -DARIES_BENCH_CLI=$(ARIES_BENCH_CLI) \
                -DARIES_FLIGHT_MODE_$(ARIES_FLIGHT_MODE)=1
 
 LD_SCRIPT    = $(LINKER_DIR)/aries_v3.ld
@@ -123,6 +128,10 @@ MCU_COMMON_SRC := \
     ARIES/spi3_flash_aries.c \
     ARIES/bus_i2c_aries.c \
     ARIES/adc_aries.c
+
+ifeq ($(ARIES_FLIGHT_MODE),BENCH_DUAL_USB)
+MCU_COMMON_SRC += io/serial_usb_mux.c
+endif
 
 ifeq ($(ARIES_PROBE_DEBUG),1)
 MCU_COMMON_SRC += ARIES/aries_probe.c

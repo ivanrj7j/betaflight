@@ -72,7 +72,9 @@ extern "C" {
 #include "telemetry/telemetry.h"
 
 // Subsystem PGs not compiled directly into this boot-ownership test binary
+#ifndef ARIES_FLIGHT_MODE_BENCH_DUAL_USB
 PG_REGISTER(serialPinConfig_t, serialPinConfig, PG_SERIAL_PIN_CONFIG, 0);
+#endif
 PG_REGISTER(mixerConfig_t, mixerConfig, PG_MIXER_CONFIG, 0);
 PG_REGISTER(pidConfig_t, pidConfig, PG_PID_CONFIG, 0);
 PG_REGISTER_ARRAY(pidProfile_t, PID_PROFILE_COUNT, pidProfiles, PG_PID_PROFILE, 12);
@@ -122,10 +124,28 @@ void setAccelerationTrims(flightDynamicsTrims_t *) {}
 spiDevice_e spiDeviceByInstance(const spiResource_t *) { return SPIDEV_1; }
 void suspendRxSignal(void) {}
 void uartPollTx(void) {}
+#ifdef ARIES_FLIGHT_MODE_BENCH_DUAL_USB
+static serialPort_t s_usbPort;
+static unsigned s_usbOpens;
+
+void initActiveBoxIds(void) {}
+
+serialPort_t *uartOpen(serialPortIdentifier_e port, serialReceiveCallbackPtr callback, void *, uint32_t baud, portMode_e mode, portOptions_e options)
+{
+    EXPECT_EQ(port, SERIAL_PORT_UART0);
+    EXPECT_EQ(callback, nullptr);
+    EXPECT_EQ(baud, 115200U);
+    EXPECT_EQ(mode, MODE_RXTX);
+    EXPECT_EQ(options, SERIAL_NOT_INVERTED);
+    ++s_usbOpens;
+    return &s_usbPort;
+}
+#else
 serialPort_t *uartOpen(serialPortIdentifier_e, serialReceiveCallbackPtr, void *, uint32_t, portMode_e, portOptions_e)
 {
     return nullptr;
 }
+#endif
 void validateAndfixMotorOutputReordering(uint8_t *, const unsigned) {}
 
 extern uint8_t eepromData[EEPROM_SIZE];
@@ -178,6 +198,7 @@ TEST_F(Phase8MavlinkBootTest, PersistedPidDividerCannotExceedOneKhzWithContinuou
     gyro.sampleRateHz = previousRate;
 }
 
+#ifdef ARIES_FLIGHT_MODE_MAVLINK_ONLY
 TEST_F(Phase8MavlinkBootTest, CleanReset_MavlinkOnlyOwnsUart0WithoutMspClaim)
 {
     pgResetAll();
@@ -293,6 +314,7 @@ TEST_F(Phase8MavlinkBootTest, RetainedMspSlotOneConflict_ClearedWithoutInvadingM
     EXPECT_EQ(PORTSHARING_NOT_SHARED, determinePortSharing(SERIAL_PORT_UART0, FUNCTION_TELEMETRY_MAVLINK));
     EXPECT_STREQ("KEEP_NAME", pilotConfig()->craftName);
 }
+#endif
 
 TEST_F(Phase8MavlinkBootTest, AuditTel7_MissingOrOlderPgDoesNotResetCompatibleSettings)
 {

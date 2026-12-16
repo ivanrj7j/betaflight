@@ -291,9 +291,10 @@
 #endif
 
 // Phase 5: Bench vs Flight Build Profile Isolation (BENCH | LEAN_MSP | MAVLINK_ONLY)
-// BENCH preserves CLI + Full MSP; LEAN_MSP strips CLI and trims non-essential MSP handlers;
+// BENCH preserves full MSP with optional CLI; LEAN_MSP strips CLI and trims non-essential MSP handlers;
 // MAVLINK_ONLY strips both CLI and MSP while retaining 8 KB stack & 1 kHz flight loop.
-#if defined(ARIES_FLIGHT_MODE_LEAN_MSP) || defined(ARIES_FLIGHT_MODE_MAVLINK_ONLY)
+#if defined(ARIES_FLIGHT_MODE_LEAN_MSP) || defined(ARIES_FLIGHT_MODE_MAVLINK_ONLY) \
+    || (defined(ARIES_BENCH_CLI) && ARIES_BENCH_CLI == 0)
 #undef USE_CLI
 #undef USE_CLI_BATCH
 #undef USE_IMMEDIATE_CLI
@@ -312,6 +313,9 @@
 // TEMPORARY (Phase 8 USB bench test): route MAVLink v2 over UART0 (CP2102N USB @ 115200)
 // until [PENDING CONFIRMATION 1..3] locks the airborne TARANG UART1/2 wiring.
 #undef MSP_UART
+#endif
+
+#if defined(ARIES_FLIGHT_MODE_MAVLINK_ONLY) || defined(ARIES_FLIGHT_MODE_BENCH_DUAL_USB)
 #define USE_TELEMETRY
 #define USE_TELEMETRY_MAVLINK
 #define DEFAULT_FEATURES        FEATURE_TELEMETRY
@@ -346,7 +350,11 @@
 #if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
 #define GPS_UART                SERIAL_PORT_USART2
 #undef DEFAULT_FEATURES
+#if defined(USE_TELEMETRY_MAVLINK)
+#define DEFAULT_FEATURES        (FEATURE_GPS | FEATURE_TELEMETRY)
+#else
 #define DEFAULT_FEATURES        FEATURE_GPS
+#endif
 #endif
 
 // Motor PWM Actuator Outputs (Timer 1 Non-Blocking Deadline Scheduler)

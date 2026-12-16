@@ -1,0 +1,54 @@
+2026-12-16 07:51:40 build stamp
+ARIESV3 BENCH_DUAL_USB ARIES_M10_GPS_BENCH=1 ARIES_PROBE_DEBUG=0 ARIES_DEV_LOGGING=0
+Branch optimization/m10-gps-betaflight-test
+Base 567c40055
+
+Cross-build
+  165830 text
+    1052 data
+   37336 bss
+  204218 total SRAM
+  166884 bytes BIN
+  300552 bytes ELF
+   43590 bytes SRAM headroom
+  0x00202000 entry
+  0x00202140 trap vector
+  0x00233dc0 end
+  1176 bytes parameter registry
+  0 compressed, M-extension, hardware floating-point and double helper instructions
+  10/10 build audits PASS
+  12/12 ELF tests PASS
+  Linker warning for the RWX SRAM load segment
+  BIN SHA-256 f63e870d86bf4bc2a1aa8514b18c741585d71163b3b21f0c274b5760eb11a0d6
+  ELF SHA-256 1fb8ccc2eddc9a8f7176cd7b5bce9677be64a56babf5e183b8124b7bd36044ed
+
+Host C++ cases
+  aries_dual_usb_boot_unittest 5 PASS
+  aries_dual_usb_mavlink_unittest 20 PASS
+  aries_phase8_mavlink_unittest 17 PASS
+  aries_m10_mavlink_boot_unittest 9 PASS
+  aries_m10_configurator_only_unittest 13 PASS
+  aries_m10_gps_msp_unittest 13 PASS
+  aries_rx_no_gyro_scheduler_unittest 4 PASS
+  io_serial_unittest 3 PASS
+  Total 84 PASS
+
+Host Python cases
+  aries_phase8_bench_unittest
+  aries_com_proxy_unittest
+  aries_build_verify_script_unittest
+  Total 50 PASS
+
+Host localhost socket check
+  PASS for live binary WebSocket MSP and TCP MAVLink connections in parallel.
+  TCP delivered a heartbeat before sending any GCS frames.
+  Complete MSP and MAVLink frames reached the correct endpoints in both directions.
+
+Physical COM9 bench PASS for both protocols and Mission Planner parameter startup
+  Capture tempfiles/com9_20261216_075732_proxy.log
+  ARV3 with matching Dec 16 2026 07:51:40 build stamp
+  266 valid MSP requests, 258 successful replies, six explicit rejections
+  1,384 valid board MAVLink frames including 226 heartbeats
+  28 vehicle heartbeats during the Configurator client window
+  One Mission Planner parameter-list request and all three parameter replies
+  Client sessions were sequential. Simultaneous client sockets and attached-device checks remain open on hardware.

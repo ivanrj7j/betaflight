@@ -482,6 +482,7 @@ TEST_F(AriesMspCliFullProtocolTest, Test_RealMspC_BoardInfoIdentifiesAriesV3With
 // =============================================================================
 // TEST 05: Real msp_serial.c Immediate CLI '#' & '\r' Entry Via UART0 ISR
 // =============================================================================
+#if !defined(ARIES_BENCH_CLI) || ARIES_BENCH_CLI
 TEST_F(AriesMspCliFullProtocolTest, Test_RealMspSerial_ImmediateCliHashViaUart0IsrEntersInteractiveCli)
 {
     std::vector<uint8_t> tx;
@@ -489,6 +490,7 @@ TEST_F(AriesMspCliFullProtocolTest, Test_RealMspSerial_ImmediateCliHashViaUart0I
     EXPECT_EQ(s_cliEntries, 1U);
     EXPECT_TRUE(s_cliInteractive);
 }
+#endif
 
 // =============================================================================
 // TEST 06: Reboot Character 'R' Does Not Prematurely Trigger Before 100 ms Guard

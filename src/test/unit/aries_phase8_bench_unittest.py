@@ -25,7 +25,7 @@ SPEC.loader.exec_module(harness)
 
 
 class BenchProfileTest(unittest.TestCase):
-    def profile(self, name=None, probe=False):
+    def profile(self, name=None, probe=False, m10=False, bench_cli=None):
         # Exercise the target's configuration ordering with the host preprocessor.
         command = shlex.split(os.environ.get("CC", "cc")) + [
             "-E", "-dM", "-x", "c",
@@ -38,6 +38,10 @@ class BenchProfileTest(unittest.TestCase):
         ]
         if name is not None:
             command.extend(("-D", f"ARIES_FLIGHT_MODE_{name}"))
+        if m10:
+            command.extend(("-D", "ARIES_M10_GPS_BENCH=1"))
+        if bench_cli is not None:
+            command.extend(("-D", f"ARIES_BENCH_CLI={int(bench_cli)}"))
         command.append("-")
         source = ('#include "config.h"\n#include "target/common_pre.h"\n'
                   '#include "target.h"\n')
@@ -69,6 +73,109 @@ class BenchProfileTest(unittest.TestCase):
         self.assertIn("USE_CLI", profile)
         self.assertEqual(profile["MSP_UART"], "SERIAL_PORT_UART0")
         self.assertNotIn("MAVLINK_TELEMETRY_UART", profile)
+
+    def test_configurator_only_option_reaches_target_compiler(self):
+        result = subprocess.run(
+            ["make", "-n", "-p", "help", "TARGET=ARIESV3", "ARIES_FLIGHT_MODE=BENCH",
+             "ARIES_M10_GPS_BENCH=1", "ARIES_BENCH_CLI=0"],
+            cwd=ROOT, text=True, capture_output=True, check=True,
+        )
+        self.assertIsNotNone(
+            re.search(r"(?m)^DEVICE_FLAGS\s*:?=.*-DARIES_BENCH_CLI=0(?:\s|$)", result.stdout),
+            "Make did not pass ARIES_BENCH_CLI=0 to the firmware compiler",
+        )
+
+    def test_configurator_only_keeps_full_msp_and_m10_drivers(self):
+        full = self.profile("BENCH", m10=True)
+        cli_free = self.profile("BENCH", m10=True, bench_cli=False)
+
+        self.assertIn("USE_CLI", full)
+        self.assertFalse("USE_CLI" in cli_free, "Configurator-only build still defines USE_CLI")
+        self.assertIn("USE_MSP", cli_free)
+        self.assertNotIn("USE_MSP_LEAN", cli_free)
+        for setting in ("MSP_UART", "GPS_UART", "SERIALRX_UART", "DEFAULT_FEATURES"):
+            with self.subTest(setting=setting):
+                self.assertEqual(cli_free[setting], full[setting])
+        for driver in ("USE_GPS_UBLOX", "USE_MAG_IST8310", "USE_SERIALRX_CRSF",
+                       "USE_GYRO_SPI_ICM42688P", "USE_BARO_BMP388", "USE_ADC", "USE_MOTOR"):
+            with self.subTest(driver=driver):
+                self.assertIn(driver, cli_free)
+
+    def test_m10_mavlink_combination_is_accepted_by_the_target_build(self):
+        # Exercise Make's actual option validation before invoking any compiler.
+        # A rejected pairing prevents every higher-level bench check.
+        result = subprocess.run(
+            ["make", "-n", "help", "TARGET=ARIESV3",
+             "ARIES_FLIGHT_MODE=MAVLINK_ONLY", "ARIES_M10_GPS_BENCH=1"],
+            cwd=ROOT, text=True, capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_m10_mavlink_combination_enables_both_features_and_keeps_existing_devices(self):
+        profile = self.profile("MAVLINK_ONLY", m10=True)
+        self.assertIn("FEATURE_GPS", profile["DEFAULT_FEATURES"])
+        self.assertIn("FEATURE_TELEMETRY", profile["DEFAULT_FEATURES"])
+        for setting, expected in (
+            ("MAVLINK_TELEMETRY_UART", "SERIAL_PORT_UART0"),
+            ("MAVLINK_TELEMETRY_BAUD", "BAUD_115200"),
+            ("SERIALRX_UART", "SERIAL_PORT_USART1"),
+            ("GPS_UART", "SERIAL_PORT_USART2"),
+            ("MAG_I2C_INSTANCE", "I2CDEV_0"),
+        ):
+            with self.subTest(setting=setting):
+                self.assertEqual(profile.get(setting), expected)
+        for driver in (
+            "USE_TELEMETRY_MAVLINK", "USE_GPS_UBLOX", "USE_SERIALRX_CRSF",
+            "USE_MAG_IST8310", "USE_GYRO_SPI_ICM42688P", "USE_ACC_SPI_ICM42688P",
+            "USE_BARO_BMP388", "USE_ADC",
+        ):
+            with self.subTest(driver=driver):
+                self.assertIn(driver, profile)
+        self.assertNotIn("MSP_UART", profile)
+
+    def test_dual_usb_bench_build_selects_one_firmware_with_both_protocols(self):
+        # Exercise the same Make entry point used to produce the flashable image.
+        result = subprocess.run(
+            ["make", "-n", "-p", "help", "TARGET=ARIESV3",
+             "ARIES_FLIGHT_MODE=BENCH_DUAL_USB", "ARIES_M10_GPS_BENCH=1"],
+            cwd=ROOT, text=True, capture_output=True, check=False,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIsNotNone(re.search(
+            r"(?m)^DEVICE_FLAGS\s*:?=.*-DARIES_FLIGHT_MODE_BENCH_DUAL_USB=1(?:\s|$)",
+            result.stdout,
+        ), "Make did not pass BENCH_DUAL_USB to the compiler")
+
+    def test_dual_usb_bench_retains_full_msp_and_enables_mavlink_on_the_same_uart(self):
+        profile = self.profile("BENCH_DUAL_USB", m10=True)
+
+        # The board has one USB UART. Changing just the names of two separate
+        # profiles would still make one of the two ground applications time out.
+        self.assertIn("USE_MSP", profile)
+        self.assertNotIn("USE_MSP_LEAN", profile)
+        self.assertTrue("USE_TELEMETRY_MAVLINK" in profile, "Build lacks MAVLink telemetry")
+        self.assertIn("FEATURE_GPS", profile["DEFAULT_FEATURES"])
+        self.assertIn("FEATURE_TELEMETRY", profile["DEFAULT_FEATURES"])
+        self.assertEqual(profile["MSP_UART"], "SERIAL_PORT_UART0")
+        self.assertEqual(profile.get("MAVLINK_TELEMETRY_UART"), profile["MSP_UART"])
+        self.assertEqual(profile.get("MAVLINK_TELEMETRY_BAUD"), "BAUD_115200")
+
+    def test_dual_usb_bench_leaves_the_existing_devices_on_their_buses(self):
+        bench = self.profile("BENCH", m10=True)
+        dual = self.profile("BENCH_DUAL_USB", m10=True)
+
+        for setting in ("SERIALRX_UART", "GPS_UART", "MAG_I2C_INSTANCE",
+                        "BARO_I2C_INSTANCE", "ADC_VBAT_PIN", "ADC_CURR_PIN",
+                        "MOTOR1_PIN", "MOTOR2_PIN", "MOTOR3_PIN", "MOTOR4_PIN"):
+            with self.subTest(setting=setting):
+                self.assertEqual(dual[setting], bench[setting])
+        for driver in ("USE_GPS_UBLOX", "USE_MAG_IST8310", "USE_SERIALRX_CRSF",
+                       "USE_GYRO_SPI_ICM42688P", "USE_ACC_SPI_ICM42688P",
+                       "USE_BARO_BMP388", "USE_ADC", "USE_MOTOR",
+                       "USE_ARIES_SPI3_LOGGER"):
+            with self.subTest(driver=driver):
+                self.assertIn(driver, dual)
 
     def test_phase10_thin_probe_keeps_the_selected_uart0_protocol(self):
         for name in ("BENCH", "LEAN_MSP", "MAVLINK_ONLY"):

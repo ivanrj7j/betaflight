@@ -43,6 +43,9 @@
 #ifdef USE_UART_POLLED_DRAIN
 #include "drivers/serial_uart.h"
 #endif
+#ifdef ARIES_FLIGHT_MODE_BENCH_DUAL_USB
+#include "io/serial_usb_mux.h"
+#endif
 #include "drivers/serial_usb_vcp.h"
 #include "drivers/stack_check.h"
 #include "drivers/transponder_ir.h"
@@ -193,6 +196,9 @@ static void taskHandleSerial(timeUs_t currentTimeUs)
 
 #if defined(USE_UART_POLLED_DRAIN)
     uartPollRx();
+#endif
+#ifdef ARIES_FLIGHT_MODE_BENCH_DUAL_USB
+    ariesUsbMuxPoll(currentTimeUs);
 #endif
 
     bool evaluateMspData = ARMING_FLAG(ARMED) ? MSP_SKIP_NON_MSP_DATA : MSP_EVALUATE_NON_MSP_DATA;

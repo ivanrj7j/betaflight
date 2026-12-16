@@ -900,6 +900,76 @@ static void handleCommandLong(const mavlink_message_t *msg)
     }
 }
 
+#ifdef ARIES_FLIGHT_MODE_BENCH_DUAL_USB
+static const struct {
+    char name[16];
+    float value;
+} benchParameters[] = {
+    { "BF_FW_YEAR", FC_VERSION_YEAR },
+    { "BF_FW_MONTH", FC_VERSION_MONTH },
+    { "BF_FW_PATCH", FC_VERSION_PATCH_LEVEL },
+};
+
+static bool benchParamAddressedToUs(uint8_t system, uint8_t component)
+{
+    return (system == 0 || system == MAVLINK_SYSTEM_ID)
+        && (component == 0 || component == MAVLINK_COMPONENT_ID);
+}
+
+static void sendBenchParameter(unsigned index)
+{
+    mavlink_msg_param_value_pack(MAVLINK_SYSTEM_ID, MAVLINK_COMPONENT_ID, &mavMsg,
+        benchParameters[index].name, benchParameters[index].value, MAV_PARAM_TYPE_REAL32,
+        ARRAYLEN(benchParameters), index);
+    mavlinkSendMavMsg(false);
+}
+
+static void sendNamedBenchParameter(const char name[16])
+{
+    for (unsigned i = 0; i < ARRAYLEN(benchParameters); i++) {
+        if (strncmp(name, benchParameters[i].name, sizeof(benchParameters[i].name)) == 0) {
+            sendBenchParameter(i);
+            return;
+        }
+    }
+}
+
+static void handleBenchParamList(const mavlink_message_t *msg)
+{
+    mavlink_param_request_list_t request;
+    mavlink_msg_param_request_list_decode(msg, &request);
+    if (benchParamAddressedToUs(request.target_system, request.target_component)) {
+        for (unsigned i = 0; i < ARRAYLEN(benchParameters); i++) {
+            sendBenchParameter(i);
+        }
+    }
+}
+
+static void handleBenchParamRead(const mavlink_message_t *msg)
+{
+    mavlink_param_request_read_t request;
+    mavlink_msg_param_request_read_decode(msg, &request);
+    if (!benchParamAddressedToUs(request.target_system, request.target_component)) {
+        return;
+    }
+    if (request.param_index == -1) {
+        sendNamedBenchParameter(request.param_id);
+    } else if ((unsigned)request.param_index < ARRAYLEN(benchParameters)) {
+        sendBenchParameter(request.param_index);
+    }
+}
+
+static void handleBenchParamSet(const mavlink_message_t *msg)
+{
+    mavlink_param_set_t request;
+    mavlink_msg_param_set_decode(msg, &request);
+    if (benchParamAddressedToUs(request.target_system, request.target_component)) {
+        // Read-only build identifiers acknowledge a write with the actual value.
+        sendNamedBenchParameter(request.param_id);
+    }
+}
+#endif
+
 static void mavlinkDispatch(const mavlink_message_t *msg)
 {
     switch (msg->msgid) {
@@ -915,6 +985,17 @@ static void mavlinkDispatch(const mavlink_message_t *msg)
     case MAVLINK_MSG_ID_COMMAND_LONG:
         handleCommandLong(msg);
         break;
+#ifdef ARIES_FLIGHT_MODE_BENCH_DUAL_USB
+    case MAVLINK_MSG_ID_PARAM_REQUEST_LIST:
+        handleBenchParamList(msg);
+        break;
+    case MAVLINK_MSG_ID_PARAM_REQUEST_READ:
+        handleBenchParamRead(msg);
+        break;
+    case MAVLINK_MSG_ID_PARAM_SET:
+        handleBenchParamSet(msg);
+        break;
+#endif
 #if ENABLE_TELEMETRY_MAVLINK_COMMANDS
     case MAVLINK_MSG_ID_COMMAND_INT:
         handleCommandInt(msg);

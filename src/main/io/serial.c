@@ -65,6 +65,11 @@
 #include "telemetry/telemetry.h"
 #endif
 
+#ifdef ARIES_FLIGHT_MODE_BENCH_DUAL_USB
+#include "io/serial_usb_mux.h"
+#define ARIES_USB_MUX_FUNCTIONS (FUNCTION_MSP | FUNCTION_TELEMETRY_MAVLINK)
+#endif
+
 #include "pg/pinio.h"
 
 static serialPortUsage_t serialPortUsageList[SERIAL_PORT_COUNT];
@@ -378,6 +383,12 @@ portSharing_e determinePortSharing(serialPortIdentifier_e identifier, serialPort
     if ((mask & function) == 0) {
         return PORTSHARING_UNUSED;
     }
+#ifdef ARIES_FLIGHT_MODE_BENCH_DUAL_USB
+    if (identifier == MAVLINK_TELEMETRY_UART && mask == ARIES_USB_MUX_FUNCTIONS) {
+        // Unlike ordinary shared telemetry, neither protocol hands the port off on arming.
+        return PORTSHARING_NOT_SHARED;
+    }
+#endif
     return mask == (uint32_t)function ? PORTSHARING_NOT_SHARED : PORTSHARING_SHARED;
 }
 
@@ -387,6 +398,11 @@ bool isSerialPortShared(serialPortIdentifier_e identifier, uint16_t functionMask
         return false;
     }
     const uint32_t mask = serialSynthesizeFunctionMask(identifier);
+#ifdef ARIES_FLIGHT_MODE_BENCH_DUAL_USB
+    if (identifier == MAVLINK_TELEMETRY_UART && mask == ARIES_USB_MUX_FUNCTIONS) {
+        return false;
+    }
+#endif
     return (mask & sharedWithFunction) && (mask & functionMask);
 }
 
@@ -469,6 +485,7 @@ bool serialPortFunctionsConflict(serialPortIdentifier_e identifier)
 
 bool isSerialConfigValid(void)
 {
+#ifdef USE_MSP
     // 1 MSP port minimum.  Only the slots the user assigned are counted: a port a
     // feature implies by speaking MSP is drawn from IMPLIED_MSP_PORT_COUNT, so it
     // must not eat into the configurator's budget.
@@ -480,23 +497,26 @@ bool isSerialConfigValid(void)
         }
     }
 
+    if (mspPortCount == 0) {
+        return false;
+    }
+#endif
+
     for (unsigned index = 0; index < ARRAYLEN(serialPortIdentifiers); index++) {
         const serialPortIdentifier_e identifier = serialPortIdentifiers[index];
-        const uint32_t functionMask = serialSynthesizeFunctionMask(identifier);
 
-        if (identifier == SERIAL_PORT_USB_VCP && (functionMask & FUNCTION_MSP) == 0) {
+#ifdef USE_MSP
+        if (identifier == SERIAL_PORT_USB_VCP && !(serialSynthesizeFunctionMask(identifier) & FUNCTION_MSP)) {
             // Require MSP to be enabled for the VCP port
             return false;
         }
+#endif
 
         if (serialPortFunctionsConflict(identifier)) {
             return false;
         }
     }
 
-    if (mspPortCount == 0) {
-        return false;
-    }
     return true;
 }
 
@@ -523,7 +543,32 @@ serialPort_t *openSerialPort(
 #endif
 
     serialPortUsage_t *serialPortUsage = findSerialPortUsageByIdentifier(identifier);
-    if (!serialPortUsage || serialPortUsage->function != FUNCTION_NONE) {
+    if (!serialPortUsage) {
+        return NULL;
+    }
+
+#ifdef ARIES_FLIGHT_MODE_BENCH_DUAL_USB
+    if (identifier == MAVLINK_TELEMETRY_UART && (function == FUNCTION_MSP || function == FUNCTION_TELEMETRY_MAVLINK)) {
+        if (serialPortUsage->function & (function | ~ARIES_USB_MUX_FUNCTIONS)) {
+            return NULL;
+        }
+        if (!serialPortUsage->serialPort) {
+            serialPort_t *physical = uartOpen(identifier, NULL, NULL, baudRates[MAVLINK_TELEMETRY_BAUD],
+                MODE_RXTX, SERIAL_NOT_INVERTED);
+            if (!physical) {
+                return NULL;
+            }
+            physical->identifier = identifier;
+            serialPortUsage->serialPort = physical;
+            ariesUsbMuxSetPhysicalPort(physical);
+        }
+        serialPortUsage->function |= function;
+        serialPort_t *view = ariesUsbMuxView(function);
+        view->rxBufferTail = view->rxBufferHead;
+        return view;
+    }
+#endif
+    if (serialPortUsage->function != FUNCTION_NONE) {
         // not available / already in use
         return NULL;
     }
@@ -580,6 +625,22 @@ void closeSerialPort(serialPort_t *serialPort)
     if (!serialPort) {
         return;
     }
+#ifdef ARIES_FLIGHT_MODE_BENCH_DUAL_USB
+    if (serialPort == ariesUsbMuxView(FUNCTION_MSP) || serialPort == ariesUsbMuxView(FUNCTION_TELEMETRY_MAVLINK)) {
+        serialPortUsage_t *usage = findSerialPortUsageByIdentifier(MAVLINK_TELEMETRY_UART);
+        if (!usage || !usage->serialPort) {
+            return;
+        }
+        const serialPortFunction_e function = serialPort == ariesUsbMuxView(FUNCTION_MSP)
+            ? FUNCTION_MSP : FUNCTION_TELEMETRY_MAVLINK;
+        usage->function &= ~function;
+        if (usage->function != FUNCTION_NONE) {
+            return;
+        }
+        serialPort = usage->serialPort;
+        ariesUsbMuxSetPhysicalPort(NULL);
+    }
+#endif
     serialPortUsage_t *serialPortUsage = findSerialPortUsageByPort(serialPort);
     if (!serialPortUsage) {
         // already closed
@@ -601,6 +662,9 @@ void closeSerialPort(serialPort_t *serialPort)
 
 void serialInit(bool softserialEnabled)
 {
+#ifdef ARIES_FLIGHT_MODE_BENCH_DUAL_USB
+    ariesUsbMuxSetPhysicalPort(NULL);
+#endif
     memset(&serialPortUsageList, 0, sizeof(serialPortUsageList));
 
     for (int index = 0; index < SERIAL_PORT_COUNT; index++) {

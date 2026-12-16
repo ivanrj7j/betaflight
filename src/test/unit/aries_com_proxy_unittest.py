@@ -10,9 +10,12 @@ References:
 
 import io
 import os
+from queue import Queue
+import socket
 import struct
 import sys
 import tempfile
+import threading
 import unittest
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
@@ -250,6 +253,102 @@ class AriesComProxyTest(unittest.TestCase):
             self.assertIn("[CLEARED]", out_txt)
         finally:
             sys.stdout = orig_stdout
+
+
+class DualUsbProtocolFramesTest(unittest.TestCase):
+    # Real GCS heartbeat and stream-request bytes from the COM9 pulse trace.
+    heartbeat = bytes.fromhex("FE 09 29 FF BE 00 00 00 00 00 06 08 00 00 03 1E 76")
+    stream_request = bytes.fromhex("FE 06 2A FF BE 42 02 00 00 00 02 01 1F 7D")
+
+    def test_fragmented_binary_frames_route_in_wire_order(self):
+        msp = build_msp2(">", 0x3007, b"\x24\x4d\x3e\xfd\xfe\x02")
+        router = com_proxy.ProtocolFrameStream()
+
+        self.assertEqual(router.feed(b"2probe" + self.heartbeat[:4]), [])
+        self.assertEqual(router.feed(self.heartbeat[4:] + msp[:5]),
+                         [("mavlink", self.heartbeat)])
+        self.assertEqual(router.feed(msp[5:] + self.stream_request),
+                         [("msp", msp), ("mavlink", self.stream_request)])
+
+    def test_each_client_owns_its_partial_frame_buffer(self):
+        msp = build_msp1("<", 1)
+        configurator = com_proxy.ProtocolFrameStream()
+        mission_planner = com_proxy.ProtocolFrameStream()
+
+        self.assertEqual(configurator.feed(msp[:2]), [])
+        self.assertEqual(mission_planner.feed(self.stream_request),
+                         [("mavlink", self.stream_request)])
+        self.assertEqual(configurator.feed(msp[2:]), [("msp", msp)])
+
+    def test_bad_msp_checksum_keeps_following_packets_independent(self):
+        msp = build_msp1("<", 1)
+        bad_msp = msp[:-1] + bytes([msp[-1] ^ 0x80])
+        router = com_proxy.ProtocolFrameStream()
+
+        self.assertEqual(router.feed(bad_msp + self.heartbeat + msp),
+                         [("mavlink", self.heartbeat), ("msp", msp)])
+
+    def test_second_client_and_reconnect_keep_the_first_client_active(self):
+        proxy = com_proxy.SerialBetaflightProxy("COM9", 115200, io.BytesIO(),
+                                                 echo_stdout=False, dual_usb=True)
+
+        class CaptureSocket:
+            def __init__(self):
+                self.output = Queue()
+
+            def sendall(self, data):
+                self.output.put(data)
+
+            def shutdown(self, _direction):
+                self.output.put(b"")
+
+            def close(self):
+                pass
+
+        msp_socket, first_gcs_socket, second_gcs_socket = (CaptureSocket() for _ in range(3))
+        msp = com_proxy.ClientSession(msp_socket, ("local", 1), "tcp", "msp")
+        first_gcs = com_proxy.ClientSession(first_gcs_socket, ("local", 2), "tcp", "mavlink")
+        second_gcs = com_proxy.ClientSession(second_gcs_socket, ("local", 3), "tcp", "mavlink")
+        for session in (msp, first_gcs, second_gcs):
+            self.addCleanup(session.close)
+            sender = threading.Thread(target=session.send_queued_data, daemon=True)
+            sender.start()
+        proxy.set_client(msp, "msp")
+        proxy.set_client(first_gcs, "mavlink")
+        reply = build_msp1(">", 1, b"\x00\x01\x31")
+
+        proxy.forward_serial_data(reply + self.heartbeat)
+        self.assertEqual(msp_socket.output.get(timeout=1), reply)
+        self.assertEqual(first_gcs_socket.output.get(timeout=1), self.heartbeat)
+        proxy.set_client(second_gcs, "mavlink")
+        proxy.forward_serial_data(self.heartbeat + reply)
+
+        self.assertEqual(first_gcs_socket.output.get(timeout=1), b"")
+        self.assertEqual(msp_socket.output.get(timeout=1), reply)
+        self.assertEqual(second_gcs_socket.output.get(timeout=1), self.heartbeat)
+
+    def test_saturated_client_cannot_hold_the_other_protocol(self):
+        proxy = com_proxy.SerialBetaflightProxy("COM9", 115200, io.BytesIO(),
+                                                 echo_stdout=False, dual_usb=True)
+        peer, stalled_socket = socket.socketpair()
+        healthy_peer, healthy_socket = socket.socketpair()
+        self.addCleanup(peer.close)
+        self.addCleanup(healthy_peer.close)
+        msp = com_proxy.ClientSession(stalled_socket, ("local", 1), "tcp", "msp")
+        gcs = com_proxy.ClientSession(healthy_socket, ("local", 2), "tcp", "mavlink")
+        self.addCleanup(msp.close)
+        self.addCleanup(gcs.close)
+        proxy.set_client(msp, "msp")
+        proxy.set_client(gcs, "mavlink")
+        reply = build_msp1(">", 1, b"\x00\x01\x31")
+        for _ in range(msp.outgoing.maxsize):
+            self.assertTrue(msp.queue_data(reply))
+
+        proxy.forward_serial_data(reply + self.heartbeat)
+
+        self.assertTrue(msp.closed)
+        self.assertEqual(gcs.outgoing.get_nowait(), self.heartbeat)
+        self.assertFalse(gcs.closed)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,39 @@
+running test_aries_m10_configurator_only_unittest: PASS
+running test_aries_m10_gps_msp_unittest: PASS
+running test_aries_msp_cli_full_protocol_unittest: PASS
+running test_aries_phase5_opt_unittest: PASS
+running test_aries_m10_gps_bench_unittest: PASS
+running test_aries_rx_no_gyro_scheduler_unittest: PASS
+running test_aries_m10_mavlink_boot_unittest: PASS
+======================================================================
+ Starting 10-Point Silicon Invariant Audit: tempfiles/phase_10/betaflight_ARIESV3_combined_configurator_only_bench.elf
+======================================================================
+[Audit 1/10] Git Branch Check: PASS (optimization/m10-gps-betaflight-test)
+[Audit 2/10] Target ELF File Existence: PASS (tempfiles/phase_10/betaflight_ARIESV3_combined_configurator_only_bench.elf found)
+[Audit 3/10] Total Binary Footprint Audit: PASS (175342 / 247808 bytes, Headroom: 72466 bytes)
+[Audit 4/10] Execution Origin Address Audit: PASS (0x00202000 matches physical SRAM origin)
+[Audit 5/10] Compressed Opcode (RVC) Audit: PASS (Strictly 0 compressed, M-extension, or FPU instructions detected)
+[Audit 6/10] Float Math Precision Audit: PASS (Zero double-precision float helpers found)
+[Audit 7/10] Trap Vector Address Alignment: PASS (0x00202140 is 64-byte aligned)
+[Audit 8/10] Parameter Group Registry Bounds: PASS (PG registry size: 1148 bytes)
+[Audit 9/10] SRAM Upper Bound Ceiling Audit: PASS (_end 0x0022ccf0 <= 0x0023E800)
+[Audit 10/10] Binary Output (.bin) Check: PASS (tempfiles/phase_10/betaflight_ARIESV3_combined_configurator_only_bench.bin verified against ELF, 142184 bytes ready for XMODEM SRAM upload)
+======================================================================
+ 10-Point Silicon Audit Passed Successfully.
+======================================================================
+======================================================================
+ Starting 10-Point Silicon Invariant Audit: tempfiles/phase_10/betaflight_ARIESV3_combined_configurator_cli_bench.elf
+======================================================================
+[Audit 1/10] Git Branch Check: PASS (optimization/m10-gps-betaflight-test)
+[Audit 2/10] Target ELF File Existence: PASS (tempfiles/phase_10/betaflight_ARIESV3_combined_configurator_cli_bench.elf found)
+[Audit 3/10] Total Binary Footprint Audit: PASS (218830 / 247808 bytes, Headroom: 28978 bytes)
+[Audit 4/10] Execution Origin Address Audit: PASS (0x00202000 matches physical SRAM origin)
+[Audit 5/10] Compressed Opcode (RVC) Audit: PASS (Strictly 0 compressed, M-extension, or FPU instructions detected)
+[Audit 6/10] Float Math Precision Audit: PASS (Zero double-precision float helpers found)
+[Audit 7/10] Trap Vector Address Alignment: PASS (0x00202140 is 64-byte aligned)
+[Audit 8/10] Parameter Group Registry Bounds: PASS (PG registry size: 1148 bytes)
+[Audit 9/10] SRAM Upper Bound Ceiling Audit: PASS (_end 0x002376d0 <= 0x0023E800)
+[Audit 10/10] Binary Output (.bin) Check: PASS (tempfiles/phase_10/betaflight_ARIESV3_combined_configurator_cli_bench.bin verified against ELF, 185296 bytes ready for XMODEM SRAM upload)
+======================================================================
+ 10-Point Silicon Audit Passed Successfully.
+======================================================================

@@ -434,6 +434,9 @@ graph LR
         B_M10_SIZE["M10 size follow-up: 184464 B BIN, 8 KiB config and stack"]
         B_M10_VBAT["M10 battery bench: 16.2 V pack absent from reported VBAT"]
         B_ER8["ER8 receiver bench: UART1 CRSF; 17,009 RC frames verified on silicon"]
+        B_MAV_USB["USB MAVLink: Mission Planner telemetry verified, parameter download unresolved"]
+        B_M10_MAV_USB["Combined USB MAVLink and M10: verified build, board capture pending"]
+        B_M10_MSP_CLI["Combined USB MSP: Configurator-only and Configurator plus CLI"]
     end
 
     subgraph EvalNodes ["Ported Codebase Evaluations (01 - 22)"]
@@ -505,6 +508,7 @@ graph LR
         OP8["Opt_Phase08 (Lean MAVLink v2, 0 __df*, 512B TX Queue, Staged Missions, UART0 Temp & .noinit Fix)"]
         OP9["Opt_Phase09 (50 Hz Nav/Holds, onWaypointReached Abort Guard, 205.5 KB Combined Dry-Run)"]
         OP10["Opt_Phase10 (SPI3 Logger, MAVLink LOG_*, Batches 1–4 + I2C2 D5 Fix, 4-Pair Manifest, NOGYRO Gate)"]
+        USB_BENCH["Phase 10 bench (Configurator MSP and MAVLink on one USB UART)"]
     end
 
     L01 & L17 & R04 & E05 --> M3
@@ -515,6 +519,7 @@ graph LR
     L10 & L21 & R02 & E09 & E16 --> M8
     L11 & L23 & E12 & E17 --> M9
     E17 --> M4
+    USB_BENCH --> M4
     L12 & L13 & L25 & R02 & R10 & E02 & E13 --> M1
     L14 & L16 & L13 & L25 & R02 & R07 & E10 & E14 --> M10
     R02 & R05 & E10 & E14 --> M5
@@ -568,6 +573,10 @@ graph LR
     E20 --> B_M10_SIZE
     B_M10_SIZE --> M1 & M4 & M5
     B_ER8 --> M4
+    B_MAV_USB --> M4
+    B_M10_MAV_USB --> M4
+    B_M10_MAV_USB --> B_M10_PROFILE
+    B_M10_MSP_CLI --> B_M10_PROFILE
     B_ER8 --> E21
     E21 --> M4 & M5
     B_ER8 --> E22
@@ -637,6 +646,10 @@ The following matrix synthesizes the line-by-line technical audits conducted on 
 | **[E18](codebase_evaluations/18_EVAL_ARIES_FLIGHT_AND_RUNTIME_AUDIT.md)** | [Batch 3 flight audit](../logs/dev/phase_10_audit_batch_3_navigation_flight_control_failsafe.md) · [Batch 1 runtime audit](../logs/dev/phase_10_audit_batch_1_memory_runtime_build.md) · [Remediation signoff](../logs/dev/opt_phase_10_spi3_flight_logger_and_signoff.md#phase-10-audit-batch-1--batch-3-remediation-sign-off) | 5 scored (**Remediated: 9–10/10**) | Failed gyro reads reached controller, analog motor protocols/permutation mismatched backend, rescue could lose/retain wrong plan, runtime PID cap could be bypassed, and verifier/LTO stack checks missed aliased/elided cases. | All 13 findings (`RUN-1..5`, `NAV-1..8`) fixed in C, `build_verify.sh`, and test suites while preserving zero-struct motor defaults & failsafe stub interfaces. | **`62/62` C++ (`1,197/1,197` cases)** + **`54/54` Python** + **`5` builds `build_verify.sh` `10/10`** + **`8/8` `SHA256SUMS`** verified; physical attached-gyro/ESC/warm-reset/stack bench checks remain pending user. |
 | **[E19](codebase_evaluations/19_EVAL_ARIES_DRIVERS_TELEMETRY_STORAGE_AUDIT.md)** | [Batch 2 driver audit](../logs/dev/phase_10_audit_batch_2_drivers_sensors_board_integration.md) · [Batch 4 telemetry audit](../logs/dev/phase_10_audit_batch_4_telemetry_configuration_logging.md) · [Implementation guide](../logs/dev/opt_phase_10_audit_batches_2_4_implementation_guide.md) · [Regression baseline](../logs/dev/phase_10_audit_batches_2_4_regression_tests.md) · [Remediation signoff](../logs/dev/opt_phase_10_audit_batches_2_4_remediation.md) | 5 scored (**Remediated & D5 Re-Verified: 9–10/10**) | Stale/failed ADC masked drops, shared I2C clients overwrote errors/pre-TX flags (and initial `DRV-7` pre-step timeout + `adcLastPollUs` throttle caused 344 ready-phase I2C2 aborts in `i2c_betaflight.log`), SPI0 ignored transfer failures, motor/EXTI/UART ops risked partial pin/ISR state, and SPI3 logger lacked deferral/budget/cursor/erase safety, mission truthfulness, MSP idle timeout, and same-board PG migration. | All 16 findings (`DRV-1..8`, `TEL-1..8`) + Step D5 `I2C2`/`ADC` late-poll fix implemented cleanly (`I2C_TIMEOUT_US` first, step attempt before `THEJAS32_I2C_STEP_TIMEOUT_US`, `adcLastPollValid`/`adcBackoffActive` active service before `1,500 us` gate). | **`74/74` C++ runs (`73` unique targets, `1,264/1,264` cases incl. `62/62` focused)** + **`54/54` Python** + **`6` builds `build_verify.sh` `10/10`** + **`8/8` `SHA256SUMS`** verified; post-D5 silicon confirmation, sensor fault, EEPROM migration, and armed SPI3 extraction runs remain pending user. |
 | **[ER8 receiver bench](../logs/dev/phase_10_er8_uart1_bench.md#10-timestamped-follow-up-capture)** | [Standalone UART1 capture](../src/platform/ARIES/bench/er8_uart1_capture.cpp) · [Host decoder](../scripts/er8_uart1_capture.py) | [9–10/10](../logs/dev/phase_10_er8_uart1_bench.md#7-decision-scoring-and-remaining-verification) | The first proxy run opened COM9 at 115200 baud and yielded zero valid records. | Open COM9 at 576000 baud for the standalone receiver image. Failsafe and the full Betaflight Receiver tab remain separate tests. | Four COM9 captures verified 17,009 RC frames and 692 link-statistics frames. The latest capture recorded changes on CH1–CH4. CH5–CH16 stayed fixed within the captured windows. |
+| **[USB MAVLink and Mission Planner](../logs/dev/phase_10_mavlink_usb_bench.md)** | [UART0 profile](../src/platform/ARIES/target/ARIESV3/target.h#L309) · [MAVLink dispatch](../src/main/telemetry/mavlink.c#L903) | 8–10/10 | Mission Planner repeatedly requested the parameter list. The dispatcher lacks the handler, and the UART0 MAVLink profile excludes MSP. | Use background parameter download for telemetry-only Mission Planner startup. USB Configurator uses the ER8/M10 BENCH build. | 117,996 B BIN, 151,706 B SRAM, zero compressed instructions, 78 host tests, 11 applicable ELF checks, and all 10 build audits pass. Three Mission Planner logs verify USB telemetry and command replies, with 57 list requests and zero parameter replies. Three Configurator API-version requests received zero MSP replies. |
+| **[Combined M10 and USB MAVLink](../logs/dev/phase_10_m10_mavlink_combined.md)** | [Target options](../src/platform/ARIES/mk/ARIES.mk#L61) · [Boot recovery](../src/main/config/config.c#L220) · [Serial validator](../src/main/io/serial.c#L470) | 9–10/10 | The original build rejected the pairing, and the serial validator required MSP even in an MSP-free build. | Enable the combined opt-ins and reuse the tested M10 defaults and UART assignments on warm uploads. | 179 C++ cases, 40 Python cases, 12 ELF checks, and all 10 build audits pass. 131,140 B BIN and 165,734 B SRAM with zero compressed instructions. The Dec 16 capture identified the older MSP probe from its build stamp. A combined-image capture is pending. |
+| **[Combined Configurator profiles](../logs/dev/phase_10_configurator_cli_profiles.md)** | [Build option](../src/platform/ARIES/mk/ARIES.mk#L63) · [Target CLI guard](../src/platform/ARIES/target/ARIESV3/target.h#L293) | 9–10/10 | Full BENCH previously required CLI. LEAN_MSP also trims MSP commands. | Add a BENCH CLI opt-out that preserves the drivers and MSP transport. | 60 C++ and 34 Python cases pass. Both binaries have zero compressed instructions and pass 10 build and 12 ELF checks. The [Configurator-only COM9 capture](../logs/dev/phase_10_configurator_cli_profiles.md#6-configurator-only-physical-capture-on-december-16) confirms the build stamp, MSP handshake, and save/reboot sequence. A subsequent GCS connection received zero board MAVLink packets, as expected for USB MSP. The CLI-enabled physical test remains pending. |
+| **[Concurrent Configurator and MAVLink bench](../logs/dev/phase_10_dual_usb_bench.md)** | [USB serial router](../src/main/io/serial_usb_mux.c) · [Host proxy](../scripts/com_proxy.py) · [MAVLink handler](../src/main/telemetry/mavlink.c) | 9–10/10 | Earlier profiles each allocated UART0 to one ground protocol. The GCS had no parameter-list response. | One firmware routes both framed protocols on the existing USB UART. Mission Planner receives three read-only build identifiers. The M10/GPS, ER8, IMU, compass, barometer, PWM, ADC, and logger remain on the current interfaces. | 166,884 B BIN, 204,218 B linked SRAM, zero RVC. The [physical capture](../logs/dev/phase_10_dual_usb_bench.md#8-physical-com9-result) verifies MSP replies alongside 28 vehicle heartbeats during Configurator use, followed by all three Mission Planner parameter replies. The two client sessions were sequential. Concurrent sockets passed the host check. |
 
 ---
 

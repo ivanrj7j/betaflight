@@ -22,6 +22,7 @@ from collections import deque
 from dataclasses import dataclass
 import hashlib
 import os
+from queue import Empty, Full, Queue
 import re
 import select
 import socket
@@ -92,6 +93,9 @@ MSP_CMD_NAMES = {
 MAVLINK_MSG_NAMES = {
     0: "HEARTBEAT",
     1: "SYS_STATUS",
+    20: "PARAM_REQUEST_READ",
+    21: "PARAM_REQUEST_LIST",
+    22: "PARAM_VALUE",
     24: "GPS_RAW_INT",
     30: "ATTITUDE",
     33: "GLOBAL_POSITION_INT",
@@ -766,15 +770,91 @@ def default_serial_opener(port, baud):
     return serial.Serial(port, baud, timeout=0.05, write_timeout=1.0)
 
 
+class ProtocolFrameStream:
+    """Separate complete MSP and MAVLink frames on one byte stream."""
+
+    def __init__(self):
+        self.pending = bytearray()
+        self.last_read = None
+
+    def feed(self, data):
+        now = time.monotonic()
+        if self.last_read is not None and now - self.last_read >= 0.1:
+            self.pending.clear()
+        self.last_read = now
+        self.pending.extend(data)
+        result = []
+        offset = 0
+        while offset < len(self.pending):
+            frame_size, protocol = self.frame_header(offset)
+            if frame_size is None or len(self.pending) - offset < frame_size:
+                break
+            if not frame_size:
+                offset += 1
+                continue
+            frame = bytes(self.pending[offset:offset + frame_size])
+            if protocol == "msp":
+                checksum = crc8_xor if frame[1] == ord("M") else crc8_dvb_s2
+                if checksum(frame[3:-1]) != frame[-1]:
+                    offset += frame_size
+                    continue
+            result.append((protocol, frame))
+            offset += frame_size
+        del self.pending[:offset]
+        return result
+
+    def frame_header(self, offset):
+        magic = self.pending[offset]
+        if magic not in (ord("$"), 0xFE, 0xFD):
+            return 0, None
+        available = len(self.pending) - offset
+        if magic == 0xFE:
+            return (8 + self.pending[offset + 1] if available >= 2 else None), "mavlink"
+        if magic == 0xFD:
+            if available < 3:
+                return None, "mavlink"
+            flags = self.pending[offset + 2]
+            if flags & ~1:
+                return 0, None
+            return 12 + self.pending[offset + 1] + (13 if flags & 1 else 0), "mavlink"
+
+        if available < 2:
+            return None, "msp"
+        version = self.pending[offset + 1]
+        if version not in (ord("M"), ord("X")):
+            return 0, None
+        if available < 3:
+            return None, "msp"
+        if self.pending[offset + 2] not in b"<>!":
+            return 0, None
+        if version == ord("X"):
+            if available < 8:
+                return None, "msp"
+            size = self.pending[offset + 6] | (self.pending[offset + 7] << 8)
+            return (9 + size if size <= 512 else 0), "msp"
+        if available < 5:
+            return None, "msp"
+        size = self.pending[offset + 3]
+        if size < 255:
+            return 6 + size, "msp"
+        if available < 7:
+            return None, "msp"
+        size = self.pending[offset + 5] | (self.pending[offset + 6] << 8)
+        return (8 + size if 255 <= size <= 518 else 0), "msp"
+
+
 class ClientSession:
     """Represents a connected Betaflight client (raw TCP or WebSocket)."""
 
-    def __init__(self, sock, addr, mode):
+    def __init__(self, sock, addr, mode, protocol=None):
         self.sock = sock
         self.addr = addr
         self.mode = mode  # "tcp" or "ws"
         self.send_lock = threading.Lock()
         self.closed = False
+        self.protocol = protocol
+        self.frames = ProtocolFrameStream() if protocol else None
+        self.outgoing = Queue(maxsize=128) if protocol else None
 
     def send_data(self, data):
         if self.closed or not data:
@@ -787,15 +867,33 @@ class ClientSession:
                     self.sock.sendall(data)
             return True
         except OSError:
-            self.closed = True
             return False
+
+    def queue_data(self, data):
+        try:
+            self.outgoing.put_nowait(data)
+            return True
+        except Full:
+            return False
+
+    def send_queued_data(self):
+        while not self.closed:
+            try:
+                data = self.outgoing.get(timeout=0.1)
+            except Empty:
+                continue
+            if not self.send_data(data):
+                self.close()
+                return
 
     def close(self):
         if self.closed:
             return
         self.closed = True
         try:
-            if self.mode == "ws":
+            if self.protocol:
+                self.sock.shutdown(socket.SHUT_RDWR)
+            elif self.mode == "ws":
                 with self.send_lock:
                     self.sock.sendall(build_ws_frame(0x8, b""))
         except OSError:
@@ -821,6 +919,7 @@ class SerialBetaflightProxy:
         serial_opener=None,
         port_lister=None,
         retry_interval=0.5,
+        dual_usb=False,
     ):
         self.target_port = normalize_serial_port(target_port) or DEFAULT_SERIAL_PORT
         self.target_baud = int(target_baud)
@@ -844,6 +943,8 @@ class SerialBetaflightProxy:
         self.active_baud = None
         self.reconnect_requested = True
         self.active_client = None
+        self.protocol_clients = {}
+        self.serial_frames = ProtocolFrameStream() if dual_usb else None
 
     def get_active_serial(self):
         with self.ser_state_lock:
@@ -947,17 +1048,49 @@ class SerialBetaflightProxy:
                 self.reconnect_requested = True
             return False
 
-    def set_client(self, session):
+    def set_client(self, session, protocol=None):
         with self.client_lock:
-            old = self.active_client
-            self.active_client = session
+            if protocol:
+                old = self.protocol_clients.get(protocol)
+                self.protocol_clients[protocol] = session
+            else:
+                old = self.active_client
+                self.active_client = session
         if old is not None:
             old.close()
 
     def clear_client(self, session):
         with self.client_lock:
-            if self.active_client is session:
+            if session.protocol:
+                if self.protocol_clients.get(session.protocol) is session:
+                    del self.protocol_clients[session.protocol]
+            elif self.active_client is session:
                 self.active_client = None
+
+    def forward_serial_data(self, data):
+        if self.serial_frames is not None:
+            for protocol, frame in self.serial_frames.feed(data):
+                with self.client_lock:
+                    client = self.protocol_clients.get(protocol)
+                if client is not None and not client.queue_data(frame):
+                    self.clear_client(client)
+                    client.close()
+            return
+
+        with self.client_lock:
+            client = self.active_client
+        if client is not None and not client.send_data(data):
+            self.clear_client(client)
+            client.close()
+
+    def forward_client_data(self, session, data):
+        source = session.mode.upper()
+        if session.frames is None:
+            self.write_serial(data, source_label=source)
+            return
+        for protocol, frame in session.frames.feed(data):
+            if protocol == session.protocol:
+                self.write_serial(frame, source_label=f"{source}/{protocol.upper()}")
 
     def _close_current_serial(self):
         with self.ser_state_lock:
@@ -1042,12 +1175,7 @@ class SerialBetaflightProxy:
                 data = bytes(buf)
                 self.log_traffic("RX", data)
 
-                with self.client_lock:
-                    client = self.active_client
-                if client is not None:
-                    if not client.send_data(data):
-                        self.clear_client(client)
-                        client.close()
+                self.forward_serial_data(data)
             except Exception as exc:
                 if not self.stop_event.is_set():
                     self.log_event(f"[SERIAL DISCONNECTED] {target_port} lost ({exc}); waiting to reconnect...")
@@ -1077,7 +1205,10 @@ class SerialBetaflightProxy:
             tgt_port, tgt_baud = self.get_target()
             state = f"CONNECTED ({act_port} @ {act_baud})" if ser else f"WAITING ({tgt_port} @ {tgt_baud})"
             with self.client_lock:
-                cli = f"{self.active_client.mode.upper()} {self.active_client.addr}" if self.active_client else "none"
+                clients = [self.active_client, *self.protocol_clients.values()]
+                cli = ", ".join(
+                    f"{client.protocol or client.mode} {client.addr}" for client in clients if client
+                ) or "none"
             self.log_event(f"[STATUS] Serial={state} | Client={cli} | {self.tracker.format_stats()}")
             return
 
@@ -1242,17 +1373,21 @@ class SerialBetaflightProxy:
             except Exception:
                 time.sleep(0.05)
 
-    def handle_client(self, conn, addr):
+    def handle_client(self, conn, addr, protocol=None):
         try:
             conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         except OSError:
             pass
 
-        try:
-            mode, header_bytes = read_http_header_block(conn, self.stop_event)
-        except OSError:
-            conn.close()
-            return
+        if protocol == "mavlink":
+            # A TCP client can wait for the vehicle heartbeat before sending anything.
+            mode, header_bytes = "tcp", b""
+        else:
+            try:
+                mode, header_bytes = read_http_header_block(conn, self.stop_event)
+            except OSError:
+                conn.close()
+                return
 
         if mode == "eof":
             conn.close()
@@ -1267,8 +1402,10 @@ class SerialBetaflightProxy:
                 return
             ws_note = f" {ws_info}"
 
-        session = ClientSession(conn, addr, mode)
-        self.set_client(session)
+        session = ClientSession(conn, addr, mode, protocol)
+        self.set_client(session, protocol)
+        if protocol:
+            threading.Thread(target=session.send_queued_data, daemon=True).start()
         ser, act_port, act_baud = self.get_active_serial()
         ser_note = f"{act_port} @ {act_baud}" if ser else "SERIAL NOT CONNECTED YET"
         self.log_event(f"[CLIENT CONNECTED] {addr[0]}:{addr[1]} via {mode.upper()}{ws_note} ({ser_note})")
@@ -1296,7 +1433,7 @@ class SerialBetaflightProxy:
                     if opcode == 0xA:
                         continue
                     if opcode in (0x0, 0x1, 0x2) and payload:
-                        self.write_serial(payload, source_label="WS")
+                            self.forward_client_data(session, payload)
                 else:
                     ready, _, _ = select.select([conn], [], [], 0.2)
                     if not ready:
@@ -1305,7 +1442,7 @@ class SerialBetaflightProxy:
                     if not data:
                         close_reason = " (EOF)"
                         break
-                    self.write_serial(data, source_label="TCP")
+                    self.forward_client_data(session, data)
         except OSError as exc:
             if not self.stop_event.is_set():
                 self.log_event(f"[CLIENT ERROR] {addr[0]}:{addr[1]}: {exc}")
@@ -1349,6 +1486,11 @@ def parse_args():
         type=int,
         default=DEFAULT_LISTEN_PORT,
         help=f"Proxy TCP/WebSocket port (default: {DEFAULT_LISTEN_PORT})",
+    )
+    p.add_argument(
+        "--mavlink-port",
+        type=int,
+        help="Also serve Mission Planner on a separate raw TCP port for shared MSP/MAVLink firmware",
     )
     p.add_argument(
         "--log-dir",
@@ -1409,11 +1551,17 @@ def main():
         raw_out=args.raw_out,
     )
 
-    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    srv.bind((args.listen_host, args.listen_port))
-    srv.listen(4)
-    srv.settimeout(0.5)
+    listeners = {}
+    with_mavlink = args.mavlink_port is not None
+    endpoints = [(args.listen_port, "msp" if with_mavlink else None)]
+    if with_mavlink:
+        endpoints.append((args.mavlink_port, "mavlink"))
+    for port, protocol in endpoints:
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind((args.listen_host, port))
+        listener.listen(4)
+        listeners[listener] = protocol
 
     raw_f = open(raw_path, "wb") if raw_path else None
     with open(log_path, "wb") as log_f:
@@ -1425,6 +1573,7 @@ def main():
             echo_stdout=True,
             quiet_hex=args.quiet_hex,
             stall_sec=args.stall_sec,
+            dual_usb=with_mavlink,
         )
         proxy.log_event(
             f"[PROXY READY] Target={initial_port} @ {args.baud} | Folder={session_dir} | Log={log_path}"
@@ -1435,6 +1584,8 @@ def main():
         proxy.log_event(
             f"[CONNECT URL] Betaflight Desktop (Manual):      tcp://{args.listen_host}:{args.listen_port}"
         )
+        if with_mavlink:
+            proxy.log_event(f"[CONNECT URL] Mission Planner (TCP): {args.listen_host}:{args.mavlink_port}")
         proxy.log_event(
             "[COMMANDS] :ports | :port COM5 / usb0 | :stats | :ring | :debug | :clear | Ctrl+C to quit"
         )
@@ -1448,22 +1599,20 @@ def main():
 
         try:
             while not proxy.stop_event.is_set():
-                try:
-                    conn, addr = srv.accept()
-                except socket.timeout:
-                    continue
-                t = threading.Thread(target=proxy.handle_client, args=(conn, addr), daemon=True)
-                t.start()
+                ready, _, _ = select.select(listeners, [], [], 0.5)
+                for listener in ready:
+                    conn, addr = listener.accept()
+                    threading.Thread(
+                        target=proxy.handle_client, args=(conn, addr, listeners[listener]), daemon=True,
+                    ).start()
         except KeyboardInterrupt:
             proxy.log_event("[STOPPING] Ctrl+C received, closing proxy...")
         finally:
             proxy.log_event(proxy.tracker.format_stats())
             proxy.stop_event.set()
-            proxy.set_client(None)
-            try:
-                srv.close()
-            except OSError:
-                pass
+            for listener, protocol in listeners.items():
+                proxy.set_client(None, protocol)
+                listener.close()
             rx_thread.join(timeout=1.5)
             wd_thread.join(timeout=1.0)
             if raw_f is not None:

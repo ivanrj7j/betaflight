@@ -32,6 +32,9 @@ extern "C" {
 #include "sensors/sensors.h"
 #include "telemetry/mavlink.h"
 #include "telemetry/telemetry.h"
+#ifdef ARIES_FLIGHT_MODE_BENCH_DUAL_USB
+#include "io/serial_usb_mux.h"
+#endif
 }
 
 namespace {
@@ -62,6 +65,9 @@ bool portAvailable;
 bool telemetryEnabled;
 size_t txAllowance;
 unsigned droppedTxBytes;
+#ifdef ARIES_FLIGHT_MODE_BENCH_DUAL_USB
+bool useUsbMux;
+#endif
 
 using Frames = std::vector<mavlink_message_t>;
 
@@ -69,6 +75,9 @@ class Phase8MavlinkTest : public testing::Test {
 protected:
     void SetUp() override
     {
+#ifdef ARIES_FLIGHT_MODE_BENCH_DUAL_USB
+        useUsbMux = false;
+#endif
         requestedPort = SERIAL_PORT_NONE;
         requestedBaud = 0;
         requestedMode = MODE_RX;
@@ -579,16 +588,37 @@ serialPort_t *openSerialPort(serialPortIdentifier_e id, serialPortFunction_e, se
     requestedPort = id;
     requestedBaud = baud;
     requestedMode = mode;
+#ifdef ARIES_FLIGHT_MODE_BENCH_DUAL_USB
+    if (portAvailable && useUsbMux) {
+        return ariesUsbMuxView(FUNCTION_TELEMETRY_MAVLINK);
+    }
+#endif
     return portAvailable ? &port : nullptr;
 }
 void closeSerialPort(serialPort_t *) {}
 void waitForSerialPortToFinishTransmitting(serialPort_t *) {}
-uint32_t serialRxBytesWaiting(const serialPort_t *) { return rx.size(); }
-uint8_t serialRead(serialPort_t *) { const uint8_t byte = rx.front(); rx.pop_front(); return byte; }
-uint32_t serialTxBytesFree(const serialPort_t *) {
+uint32_t serialRxBytesWaiting(const serialPort_t *instance) {
+    return instance == &port ? rx.size() : instance->vTable->serialTotalRxWaiting(instance);
+}
+uint8_t serialRead(serialPort_t *instance) {
+    if (instance != &port) {
+        return instance->vTable->serialRead(instance);
+    }
+    const uint8_t byte = rx.front();
+    rx.pop_front();
+    return byte;
+}
+uint32_t serialTxBytesFree(const serialPort_t *instance) {
+    if (instance != &port) {
+        return instance->vTable->serialTotalTxFree(instance);
+    }
     return static_cast<uint32_t>(std::min<size_t>(txAllowance, UINT32_MAX));
 }
-void serialWrite(serialPort_t *, uint8_t byte) {
+void serialWrite(serialPort_t *instance, uint8_t byte) {
+    if (instance != &port) {
+        instance->vTable->serialWrite(instance, byte);
+        return;
+    }
     if (txAllowance == 0) {
         ++droppedTxBytes;
         return;
@@ -596,4 +626,15 @@ void serialWrite(serialPort_t *, uint8_t byte) {
     --txAllowance;
     tx.push_back(byte);
 }
+#ifdef ARIES_FLIGHT_MODE_BENCH_DUAL_USB
+bool isSerialTransmitBufferEmpty(const serialPort_t *) { return tx.empty(); }
+void serialBeginWrite(serialPort_t *) {}
+void serialEndWrite(serialPort_t *) {}
+void serialWriteBufNoFlush(serialPort_t *instance, const uint8_t *data, int count)
+{
+    for (int i = 0; i < count; ++i) {
+        serialWrite(instance, data[i]);
+    }
+}
+#endif
 }
