@@ -42,6 +42,11 @@
 #include "pg/pg.h"
 #include "pg/pg_ids.h"
 
+#if defined(ARIES_INA219_VBAT) && ARIES_INA219_VBAT
+#include "drivers/time.h"
+#include "platform/ina219_aries.h"
+#endif
+
 #include "sensors/adcinternal.h"
 #include "sensors/battery.h"
 #include "sensors/esc_sensor.h"
@@ -117,6 +122,9 @@ typedef struct voltageMeterADCState_s {
     uint16_t voltageDisplayFiltered;         // battery voltage in 0.01V steps (filtered)
     uint16_t voltageUnfiltered;       // battery voltage in 0.01V steps (unfiltered)
     pt1Filter_t displayFilter;
+#if defined(ARIES_INA219_VBAT) && ARIES_INA219_VBAT
+    bool ina219Available;
+#endif
 #if defined(USE_BATTERY_VOLTAGE_SAG_COMPENSATION)
     uint16_t voltageSagFiltered;      // battery voltage in 0.01V steps (filtered for vbat sag compensation)
     pt1Filter_t sagFilter;            // filter for vbat sag compensation
@@ -165,10 +173,53 @@ STATIC_UNIT_TESTED uint16_t voltageAdcToVoltage(const uint16_t src, const voltag
     return ((((uint32_t)src * config->vbatscale * getVrefMv() / 10 + (0xFFF * 5)) / (0xFFF * config->vbatresdivval)) / config->vbatresdivmultiplier);
 }
 
+#if defined(ARIES_INA219_VBAT) && ARIES_INA219_VBAT
+static void voltageMeterIna219Refresh(voltageMeterADCState_t *state)
+{
+    const ariesIna219Sample_t sample = ariesIna219GetSample(micros());
+    if (sample.status != ARIES_INA219_READY) {
+        state->ina219Available = false;
+        state->voltageDisplayFiltered = 0;
+        state->voltageUnfiltered = 0;
+#if defined(USE_BATTERY_VOLTAGE_SAG_COMPENSATION)
+        state->voltageSagFiltered = 0;
+#endif
+        return;
+    }
+
+    const uint16_t centivolts = (sample.millivolts + 5U) / 10U;
+    if (!state->ina219Available || sample.millivolts == 0) {
+        state->displayFilter.state = centivolts;
+#if defined(USE_BATTERY_VOLTAGE_SAG_COMPENSATION)
+        state->sagFilter.state = centivolts;
+#endif
+    }
+    state->ina219Available = true;
+    state->voltageUnfiltered = centivolts;
+    state->voltageDisplayFiltered = pt1FilterApply(&state->displayFilter, centivolts) + 0.5f;
+#if defined(USE_BATTERY_VOLTAGE_SAG_COMPENSATION)
+    if (isSagCompensationConfigured()) {
+        state->voltageSagFiltered = pt1FilterApply(&state->sagFilter, centivolts) + 0.5f;
+    }
+#endif
+}
+
+bool voltageMeterIna219IsAvailable(void)
+{
+    return voltageMeterADCStates[VOLTAGE_SENSOR_ADC_VBAT].ina219Available;
+}
+#endif
+
 void voltageMeterADCRefresh(void)
 {
     for (uint8_t i = 0; i < MAX_VOLTAGE_SENSOR_ADC && i < ARRAYLEN(voltageMeterAdcChannelMap); i++) {
         voltageMeterADCState_t *state = &voltageMeterADCStates[i];
+#if defined(ARIES_INA219_VBAT) && ARIES_INA219_VBAT
+        if (i == VOLTAGE_SENSOR_ADC_VBAT) {
+            voltageMeterIna219Refresh(state);
+            continue;
+        }
+#endif
 #ifdef USE_ADC
         // store the battery voltage with some other recent battery voltage readings
 
@@ -213,6 +264,12 @@ void voltageMeterADCRefresh(void)
 
 void voltageMeterADCRead(voltageSensorADC_e adcChannel, voltageMeter_t *voltageMeter)
 {
+#if defined(ARIES_INA219_VBAT) && ARIES_INA219_VBAT
+    if (adcChannel == VOLTAGE_SENSOR_ADC_VBAT && batteryConfig()->voltageMeterSource != VOLTAGE_METER_ADC) {
+        voltageMeterReset(voltageMeter);
+        return;
+    }
+#endif
     voltageMeterADCState_t *state = &voltageMeterADCStates[adcChannel];
 
     voltageMeter->displayFiltered = state->voltageDisplayFiltered;

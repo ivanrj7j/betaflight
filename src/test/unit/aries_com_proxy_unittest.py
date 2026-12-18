@@ -8,6 +8,7 @@ References:
   - src/main/msp/msp.c (MSP_DEBUG cmd=254)
 """
 
+import contextlib
 import io
 import os
 from queue import Queue
@@ -259,6 +260,32 @@ class DualUsbProtocolFramesTest(unittest.TestCase):
     # Real GCS heartbeat and stream-request bytes from the COM9 pulse trace.
     heartbeat = bytes.fromhex("FE 09 29 FF BE 00 00 00 00 00 06 08 00 00 03 1E 76")
     stream_request = bytes.fromhex("FE 06 2A FF BE 42 02 00 00 00 02 01 1F 7D")
+
+    def test_ina219_probe_survives_mixed_binary_chunks_and_stays_off_protocol_clients(self):
+        msp = build_msp1(">", 1, b"\x00\x01\x31")
+        line = b"[INA219 config[0x00]=0x399F bus[0x02]=0x7E 0x92 | 16.20 V | 4S (estimated) | status=OK reads_ok=20 age_ms=9]"
+        tracker = com_proxy.StreamFrameTracker()
+        router = com_proxy.ProtocolFrameStream()
+
+        first = self.heartbeat + msp + b"\r\n" + line[:25]
+        second = line[25:] + b"\r\n" + self.heartbeat
+        first_events = tracker.feed("RX", first)
+        events = tracker.feed("RX", second)
+
+        self.assertFalse(any(event.kind == "INA219" for event in first_events))
+        self.assertEqual([event.summary for event in events if event.kind == "INA219"], [line.decode()])
+        self.assertEqual(router.feed(first) + router.feed(second), [
+            ("mavlink", self.heartbeat), ("msp", msp), ("mavlink", self.heartbeat)])
+
+        log = io.BytesIO()
+        console = io.StringIO()
+        proxy = com_proxy.SerialBetaflightProxy("COM10", 115200, log, quiet_hex=True, dual_usb=True)
+        with contextlib.redirect_stdout(console):
+            proxy.log_traffic("RX", first)
+            proxy.log_traffic("RX", second)
+            proxy.log_traffic("RX", b"\r\n" + line + b"\r\n")
+        self.assertEqual(console.getvalue().count(line.decode()), 2)
+        self.assertIn(line, log.getvalue())
 
     def test_fragmented_binary_frames_route_in_wire_order(self):
         msp = build_msp2(">", 0x3007, b"\x24\x4d\x3e\xfd\xfe\x02")

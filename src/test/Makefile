@@ -540,6 +540,24 @@ aries_adc_i2c_battery_unittest_DEFINES := \
 aries_adc_i2c_battery_unittest_INCLUDE_DIRS := \
 		$(ARIES_UNIT_INCLUDE_DIRS)
 
+aries_ina219_battery_unittest_SRC := \
+		$(USER_DIR)/build/debug.c \
+		$(ARIES_DIR)/ina219_aries.c \
+		$(USER_DIR)/sensors/voltage.c \
+		$(USER_DIR)/sensors/battery.c \
+		$(USER_DIR)/sensors/current.c \
+		$(USER_DIR)/config/feature.c \
+		$(USER_DIR)/fc/runtime_config.c \
+		$(USER_DIR)/common/filter.c \
+		$(USER_DIR)/common/maths.c \
+		$(USER_DIR)/pg/pg.c
+
+aries_ina219_battery_unittest_DEFINES := \
+		$(ARIES_UNIT_DEFINES) USE_ADC= ARIES_INA219_VBAT=1
+aries_ina219_battery_unittest_C_FLAGS := -ffunction-sections -fdata-sections
+aries_ina219_battery_unittest_LDFLAGS := -Wl,--gc-sections
+aries_ina219_battery_unittest_INCLUDE_DIRS := $(ARIES_UNIT_INCLUDE_DIRS)
+
 aries_msp_cli_full_protocol_unittest_SRC := \
 		$(ARIES_UNIT_COMMON_SRC) \
 		$(ARIES_DIR)/serial_uart_aries.c \
@@ -720,6 +738,7 @@ aries_msp_cli_protocol_edge_unittest_SRC := \
 
 aries_msp_cli_protocol_edge_unittest_DEFINES := \
 		$(ARIES_UNIT_DEFINES) \
+		ARIES_INA219_VBAT=1 \
 		USE_CLI= \
 		USE_IMMEDIATE_CLI= \
 		USE_MSP_CLI_COMMAND= \
@@ -803,6 +822,11 @@ aries_thin_probe_unittest_DEFINES := \
 
 aries_thin_probe_unittest_INCLUDE_DIRS := \
 		$(ARIES_UNIT_INCLUDE_DIRS)
+
+aries_ina219_serial_probe_unittest_SRC := $(aries_thin_probe_unittest_SRC)
+aries_ina219_serial_probe_unittest_DEFINES := \
+		$(ARIES_UNIT_DEFINES) ARIES_PROBE_DEBUG=1 ARIES_THIN_PROBE_HOST_TEST=1 ARIES_INA219_VBAT=1
+aries_ina219_serial_probe_unittest_INCLUDE_DIRS := $(ARIES_UNIT_INCLUDE_DIRS)
 
 aries_m10_gps_probe_unittest_SRC := $(aries_thin_probe_unittest_SRC)
 aries_m10_gps_probe_unittest_DEFINES := \

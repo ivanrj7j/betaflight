@@ -137,6 +137,9 @@
 #if defined(ARIES) && defined(USE_ADC) && !defined(UNIT_TEST)
 #include "platform/adc_aries.h"
 #endif
+#if defined(ARIES_INA219_VBAT) && ARIES_INA219_VBAT
+#include "platform/ina219_aries.h"
+#endif
 
 // taskUpdateRxMain() has occasional peaks in execution time so normal moving average duration estimation doesn't work
 // Decay the estimated max task duration by 1/(1 << RX_TASK_DECAY_SHIFT) on every invocation
@@ -170,6 +173,11 @@ static void taskMain(timeUs_t currentTimeUs)
 
 #if defined(ARIES) && defined(USE_ADC) && !defined(UNIT_TEST)
     ariesAdcUpdate(currentTimeUs);
+#endif
+#if defined(ARIES_INA219_VBAT) && ARIES_INA219_VBAT
+    if (batteryConfig()->voltageMeterSource == VOLTAGE_METER_ADC) {
+        ariesIna219Update(currentTimeUs);
+    }
 #endif
 
 #if defined(ARIES_PROBE_DEBUG) && (ARIES_PROBE_DEBUG > 0) && !defined(UNIT_TEST)
@@ -612,6 +620,9 @@ void tasksUpdateModeGatedEnables(void)
 void tasksInit(void)
 {
     schedulerInit();
+#if defined(ARIES_INA219_VBAT) && ARIES_INA219_VBAT
+    ariesIna219Init();
+#endif
 
     setTaskEnabled(TASK_MAIN, true);
 

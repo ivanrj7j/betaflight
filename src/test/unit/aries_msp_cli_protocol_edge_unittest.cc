@@ -17,6 +17,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
+#include <string>
 #include <vector>
 
 #include "unittest_macros.h"
@@ -75,6 +76,7 @@ extern "C" {
     #include "msp/msp_protocol_v2_common.h"
     #include "msp/msp_serial.h"
     #include "osd/osd.h"
+    #include "platform/ina219_aries.h"
     #include "pg/beeper.h"
     #include "pg/gyrodev.h"
     #include "pg/msp.h"
@@ -187,6 +189,14 @@ extern "C" {
     PG_REGISTER_ARRAY(motorMixer_t, MAX_SUPPORTED_MOTORS, customMotorMixer, PG_MOTOR_MIXER, 0);
     PG_REGISTER(gyroConfig_t, gyroConfig, PG_GYRO_CONFIG, 0);
     PG_REGISTER(batteryConfig_t, batteryConfig, PG_BATTERY_CONFIG, 0);
+    static ariesIna219Sample_t ina219ProbeSample;
+    static unsigned ina219ProbeQueries;
+
+    ariesIna219Sample_t ariesIna219GetSample(timeUs_t)
+    {
+        ++ina219ProbeQueries;
+        return ina219ProbeSample;
+    }
     PG_REGISTER(beeperConfig_t, beeperConfig, PG_BEEPER_CONFIG, 0);
     PG_REGISTER(barometerConfig_t, barometerConfig, PG_BAROMETER_CONFIG, 1);
     PG_REGISTER(compassConfig_t, compassConfig, PG_COMPASS_CONFIG, 4);
@@ -536,6 +546,8 @@ protected:
         s_customCmdCalls = 0U;
         s_lastCustomCmd = 0U;
         s_lastCustomSize = 0U;
+        ina219ProbeSample = {};
+        ina219ProbeQueries = 0;
         armingFlags = 0;
         cliMode = false;
 
@@ -1008,6 +1020,72 @@ TEST_F(AriesMspCliProtocolEdgeTest, Edge12_BoundedCliHelpTxFlush_DoesNotDeadlock
     EXPECT_NE(helpOut.find("save"), std::string::npos);
     EXPECT_NE(helpOut.find("help"), std::string::npos);
     EXPECT_TRUE(isSerialTransmitBufferEmpty(s_boundUart0));
+}
+
+TEST_F(AriesMspCliProtocolEdgeTest, Ina219ProbeShowsFreshRegisterDataAndValidZero)
+{
+    batteryConfigMutable()->voltageMeterSource = VOLTAGE_METER_ADC;
+    ina219ProbeSample = {micros(), 12, 0x7e92, 16200, ARIES_INA219_READY, 0, false};
+    thejas32_host_mcycle_advance(100ULL * 12000U);
+    char out[256] = {};
+
+    ASSERT_GT(cliExecuteCommand("i2c_probe ina219", out, sizeof(out)), 0);
+    const std::string pack(out);
+    EXPECT_NE(pack.find("I2C0 0x40 reg=0x02 status=OK reads_ok=12"), std::string::npos);
+    EXPECT_NE(pack.find("age_ms=12 raw=0x7E92 voltage_mV=16200"), std::string::npos);
+
+    ina219ProbeSample = {micros(), 13, 0x0002, 0, ARIES_INA219_READY, 0, false};
+    memset(out, 0, sizeof(out));
+    ASSERT_GT(cliExecuteCommand("i2c_probe ina219", out, sizeof(out)), 0);
+    const std::string zero(out);
+    EXPECT_NE(zero.find("status=OK reads_ok=13"), std::string::npos);
+    EXPECT_NE(zero.find("raw=0x0002 voltage_mV=0"), std::string::npos);
+    EXPECT_EQ(zero.find("unavailable"), std::string::npos);
+    EXPECT_EQ(ina219ProbeQueries, 2U);
+}
+
+TEST_F(AriesMspCliProtocolEdgeTest, Ina219ProbeOmitsVoltageForEveryUnavailableStatus)
+{
+    batteryConfigMutable()->voltageMeterSource = VOLTAGE_METER_ADC;
+    const struct {
+        ariesIna219Status_e status;
+        const char *label;
+    } states[] = {
+        {ARIES_INA219_WAITING, "WAITING"},
+        {ARIES_INA219_NOT_READY, "CONVERSION_PENDING"},
+        {ARIES_INA219_I2C_ERROR, "I2C_ERROR"},
+        {ARIES_INA219_INVALID, "INVALID_SAMPLE"},
+        {ARIES_INA219_STALE, "STALE"},
+    };
+
+    for (const auto &state : states) {
+        SCOPED_TRACE(state.label);
+        ina219ProbeSample = {micros(), 12, 0x7e92, 16200, state.status, 0, false};
+        char out[256] = {};
+        ASSERT_GT(cliExecuteCommand("i2c_probe ina219", out, sizeof(out)), 0);
+        const std::string result(out);
+        EXPECT_NE(result.find(std::string("status=") + state.label + " reads_ok=12"), std::string::npos);
+        EXPECT_NE(result.find("voltage=unavailable"), std::string::npos);
+        EXPECT_EQ(result.find("voltage_mV="), std::string::npos);
+        EXPECT_EQ(result.find("raw="), std::string::npos);
+    }
+}
+
+TEST_F(AriesMspCliProtocolEdgeTest, Ina219ProbeRejectsUnknownArgumentsAndHonorsDisabledMeter)
+{
+    batteryConfigMutable()->voltageMeterSource = VOLTAGE_METER_NONE;
+    char out[256] = {};
+
+    ASSERT_GT(cliExecuteCommand("i2c_probe", out, sizeof(out)), 0);
+    EXPECT_NE(std::string(out).find("usage: i2c_probe ina219"), std::string::npos);
+    memset(out, 0, sizeof(out));
+    ASSERT_GT(cliExecuteCommand("i2c_probe 0x40", out, sizeof(out)), 0);
+    EXPECT_NE(std::string(out).find("usage: i2c_probe ina219"), std::string::npos);
+    memset(out, 0, sizeof(out));
+    ASSERT_GT(cliExecuteCommand("i2c_probe ina219", out, sizeof(out)), 0);
+    EXPECT_NE(std::string(out).find("status=DISABLED"), std::string::npos);
+    EXPECT_EQ(ina219ProbeQueries, 0U);
+    EXPECT_EQ(batteryConfig()->voltageMeterSource, VOLTAGE_METER_NONE);
 }
 
 } // namespace

@@ -312,6 +312,10 @@ class StreamFrameTracker:
         if not line:
             return None
 
+        if line.startswith("[INA219 config[0x00]=") and line.endswith("]"):
+            self._record_history("RX", line)
+            return FrameEvent("INA219", "RX", line, alert=False)
+
         if line.startswith("[HBHEX ") and line.endswith("]"):
             fields = [x.strip() for x in line[7:-1].split(",")]
             if len(fields) >= 9:
@@ -984,8 +988,10 @@ class SerialBetaflightProxy:
                 sys.stdout.write(line)
                 sys.stdout.flush()
 
-    def _emit_events(self, events):
+    def _emit_events(self, events, raw_text=""):
         for ev in events:
+            if ev.kind == "INA219" and ev.summary not in raw_text:
+                self.log_event(ev.summary)
             if ev.alert or ev.kind in ("MSP_DEBUG", "HBHEX", "T2FRZ", "TRAP_PANIC"):
                 self.log_event(ev.summary)
 
@@ -994,6 +1000,7 @@ class SerialBetaflightProxy:
             return
         msp_info = describe_msp_packets(data)
         events = self.tracker.feed(direction, data)
+        raw_text = ""
 
         with self.log_lock:
             if direction == "RX" and self.raw_file is not None:
@@ -1002,6 +1009,7 @@ class SerialBetaflightProxy:
 
             if direction == "RX" and is_mostly_printable_text(data):
                 text = data.decode("utf-8", errors="replace")
+                raw_text = text
                 entry = f"[{now_ts()}] [RX <- {self.active_port or 'SERIAL'} {len(data)}B TEXT]\n{text}"
                 if not text.endswith("\n"):
                     entry += "\n"
@@ -1025,7 +1033,7 @@ class SerialBetaflightProxy:
                     sys.stdout.write(entry)
                     sys.stdout.flush()
 
-        self._emit_events(events)
+        self._emit_events(events, raw_text)
 
     def write_serial(self, data, source_label="PROXY"):
         if not data:
