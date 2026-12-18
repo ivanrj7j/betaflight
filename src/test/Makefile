@@ -928,6 +928,7 @@ aries_phase6_i2c_sensors_unittest_SRC := \
 		$(ARIES_UNIT_COMMON_SRC) \
 		$(ARIES_DIR)/bus_i2c_aries.c \
 		$(ARIES_DIR)/adc_aries.c \
+		$(ARIES_DIR)/ina219_aries.c \
 		$(ARIES_DIR)/io_aries.c \
 		$(ARIES_DIR)/system.c \
 		$(ARIES_DIR)/stub_drivers.c \

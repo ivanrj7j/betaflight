@@ -23,13 +23,17 @@ namespace {
 
 struct I2cFixture {
     bool busy = false;
+    bool busyReleaseOnPoll = false;
+    uint32_t busyPollsBeforeRelease = 0;
     bool complete = false;
     bool error = false;
     uint8_t *rx = nullptr;
     uint32_t submitted = 0;
     uint32_t completed = 0;
     uint32_t queried = 0;
+    unsigned readAttempts = 0;
     unsigned requests = 0;
+    unsigned polls = 0;
     uint8_t reg = 0;
 } bus;
 
@@ -104,6 +108,7 @@ bool i2cReadBuffer(i2cDevice_e device, uint8_t addr, uint8_t reg, uint8_t len, u
     EXPECT_EQ(addr, 0x40);
     EXPECT_TRUE(reg == 0x00 || reg == 0x02);
     EXPECT_EQ(len, 2);
+    ++bus.readAttempts;
     if (bus.busy) {
         return false;
     }
@@ -113,6 +118,23 @@ bool i2cReadBuffer(i2cDevice_e device, uint8_t addr, uint8_t reg, uint8_t len, u
     bus.rx = rx;
     bus.complete = false;
     return true;
+}
+
+bool i2cBusy(i2cDevice_e device, bool *error)
+{
+    EXPECT_EQ(device, I2CDEV_0);
+    ++bus.polls;
+    if (bus.busy && bus.busyReleaseOnPoll) {
+        if (bus.busyPollsBeforeRelease > 0) {
+            --bus.busyPollsBeforeRelease;
+        } else {
+            bus.busy = false;
+        }
+    }
+    if (error) {
+        *error = false;
+    }
+    return bus.busy;
 }
 
 uint32_t ariesI2cGetLastSeq(i2cDevice_e) { return bus.submitted; }
@@ -315,10 +337,13 @@ TEST_F(AriesIna219BatteryTest, SamplesAreRateLimitedEvenWithAResponsiveBus)
 {
     publish(0x7e92);
     ASSERT_EQ(bus.requests, 1U);
+    const unsigned initialPolls = bus.polls;
 
     while (now < 49999) {
         ariesIna219Update(++now);
     }
+    EXPECT_EQ(bus.polls, initialPolls);
+    EXPECT_EQ(bus.readAttempts, 1U);
     EXPECT_EQ(bus.requests, 1U);
     EXPECT_EQ(ariesIna219GetSample(now).reads, 1U);
 
@@ -382,4 +407,106 @@ TEST_F(AriesIna219BatteryTest, ProbeReadsLiveConfigurationWithoutReplacingVoltag
     finish(0xffff, true);
     EXPECT_FALSE(ariesIna219GetSample(now).configValid);
     EXPECT_EQ(ariesIna219GetSample(now).status, ARIES_INA219_READY);
+}
+
+TEST_F(AriesIna219BatteryTest, PollsSharedI2c0BusToRetireSiblingTransferAndAvoidStarvation)
+{
+    settle(0x7e92);
+    const auto previousSample = ariesIna219GetSample(now);
+    const unsigned initialPolls = bus.polls;
+    const unsigned initialAttempts = bus.readAttempts;
+    ASSERT_EQ(getBatteryVoltage(), 1620);
+    ASSERT_EQ(getBatteryCellCount(), 4);
+
+    // IST8310 finished on the wire, but the controller still owns its buffer until polled.
+    now += 50000;
+    bus.busy = true;
+    bus.busyReleaseOnPoll = true;
+
+    ariesIna219Update(now);
+    EXPECT_EQ(bus.polls, initialPolls + 1U);
+    EXPECT_EQ(bus.readAttempts, initialAttempts + 1U);
+    ASSERT_NE(bus.rx, nullptr);
+    EXPECT_EQ(bus.reg, ARIES_INA219_BUS_VOLTAGE_REG);
+    const uint32_t sequence = bus.submitted;
+    EXPECT_EQ(ariesIna219GetSample(now).sampledAt, previousSample.sampledAt);
+
+    finish(0x7e92);
+    batteryUpdateVoltage(now);
+
+    EXPECT_EQ(bus.queried, sequence);
+    EXPECT_EQ(ariesIna219GetSample(now).status, ARIES_INA219_READY);
+    EXPECT_EQ(ariesIna219GetSample(now).sampledAt, now);
+    EXPECT_EQ(ariesIna219GetSample(now).reads, previousSample.reads + 1U);
+    EXPECT_EQ(getBatteryVoltage(), 1620);
+    EXPECT_EQ(getBatteryState(), BATTERY_OK);
+}
+
+TEST_F(AriesIna219BatteryTest, DefersDueVoltageWithoutSubmittingWhileSiblingIsStillInFlight)
+{
+    publish(0x7e92);
+    const auto previousSample = ariesIna219GetSample(now);
+    const unsigned initialPolls = bus.polls;
+    const unsigned initialAttempts = bus.readAttempts;
+    now = 50000;
+    bus.busy = true;
+    bus.busyReleaseOnPoll = true;
+    bus.busyPollsBeforeRelease = 1;
+
+    ariesIna219Update(now);
+    EXPECT_EQ(bus.polls, initialPolls + 1U);
+    EXPECT_EQ(bus.readAttempts, initialAttempts);
+    EXPECT_EQ(bus.rx, nullptr);
+    EXPECT_EQ(ariesIna219GetSample(now).reads, previousSample.reads);
+    EXPECT_EQ(ariesIna219GetSample(now).sampledAt, previousSample.sampledAt);
+
+    // A deferred visit leaves voltage due on the very next visit.
+    ariesIna219Update(++now);
+    EXPECT_EQ(bus.polls, initialPolls + 2U);
+    EXPECT_EQ(bus.readAttempts, initialAttempts + 1U);
+    ASSERT_NE(bus.rx, nullptr);
+    EXPECT_EQ(bus.reg, ARIES_INA219_BUS_VOLTAGE_REG);
+    finish(0x6c7a);
+
+    EXPECT_EQ(ariesIna219GetSample(now).reads, previousSample.reads + 1U);
+    EXPECT_EQ(ariesIna219GetSample(now).millivolts, 13884);
+}
+
+TEST_F(AriesIna219BatteryTest, PreservesDeferredConfigRequestAndServicesDueVoltageFirst)
+{
+    publish(0x7e92);
+    const unsigned initialAttempts = bus.readAttempts;
+    now = 50000;
+    ariesIna219RequestConfig();
+    bus.busy = true;
+    bus.busyReleaseOnPoll = true;
+    bus.busyPollsBeforeRelease = 1;
+
+    ariesIna219Update(now);
+    EXPECT_EQ(bus.readAttempts, initialAttempts);
+    ariesIna219Update(++now);
+    ASSERT_NE(bus.rx, nullptr);
+    ASSERT_EQ(bus.reg, ARIES_INA219_BUS_VOLTAGE_REG);
+    finish(0x6c7a);
+    ASSERT_FALSE(ariesIna219GetSample(now).configValid);
+    const auto voltage = ariesIna219GetSample(now);
+
+    // Config remains due when another compass transfer delays it between voltage reads.
+    bus.busy = true;
+    bus.busyPollsBeforeRelease = 1;
+    ariesIna219Update(++now);
+    EXPECT_EQ(bus.readAttempts, initialAttempts + 1U);
+    EXPECT_FALSE(ariesIna219GetSample(now).configValid);
+    ariesIna219Update(++now);
+    EXPECT_EQ(bus.readAttempts, initialAttempts + 2U);
+    ASSERT_NE(bus.rx, nullptr);
+    ASSERT_EQ(bus.reg, ARIES_INA219_CONFIG_REG);
+    finish(0x399f);
+
+    const auto sample = ariesIna219GetSample(now);
+    EXPECT_TRUE(sample.configValid);
+    EXPECT_EQ(sample.configWord, 0x399f);
+    EXPECT_EQ(sample.millivolts, voltage.millivolts);
+    EXPECT_EQ(sample.reads, voltage.reads);
+    EXPECT_EQ(sample.sampledAt, voltage.sampledAt);
 }

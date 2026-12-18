@@ -57,6 +57,7 @@ extern "C" {
     #include "pg/pg_ids.h"
     #include "pg/pilot.h"
     #include "platform/i2c_aries.h"
+    #include "platform/ina219_aries.h"
     #include "sensors/adcinternal.h"
     #include "sensors/barometer.h"
     #include "sensors/battery.h"
@@ -643,6 +644,72 @@ TEST_F(AriesPhase6I2cSensorsTest, AuditI2c2Probe_AdcServicesLiveTransferOnNextMa
     EXPECT_TRUE(adcIsChannelValid(ADC_BATTERY));
     EXPECT_NEAR(static_cast<double>(adcGetValue(ADC_BATTERY)), 1422.0, 3.0);
     EXPECT_EQ(bus.readBurstCount, 1U);
+}
+
+TEST_F(AriesPhase6I2cSensorsTest, Ina219AndCompassShareI2c0AcrossRepeatedReadsAndSiblingTimeout)
+{
+    i2cPinConfigure(i2cConfig(0));
+    i2cInit(I2CDEV_0);
+    auto &bus = g_i2cSim[0];
+    auto &hw = THEJAS32_I2C(0);
+    constexpr uint8_t compassDataReg = 0x03;
+    bus.enabled = true;
+    bus.slaveCount = 2;
+    auto &compass = bus.slaves[0];
+    compass.addr7 = 0x0e; // IST8310
+    compass.regs[compassDataReg] = 0x34;
+    compass.regs[compassDataReg + 1U] = 0x12;
+    auto &battery = bus.slaves[1];
+    battery.addr7 = ARIES_INA219_ADDRESS;
+    battery.regs[ARIES_INA219_BUS_VOLTAGE_REG] = 0x7e;
+    battery.regs[ARIES_INA219_BUS_VOLTAGE_REG + 1U] = 0x92;
+
+    ariesIna219Init();
+    ariesIna219Update(micros());
+    ariesIna219Update(micros());
+    ASSERT_EQ(ariesIna219GetSample(micros()).reads, 1U);
+    const auto errors = i2cGetErrorCounter();
+
+    for (unsigned cycle = 0; cycle < 4; ++cycle) {
+        SCOPED_TRACE(cycle);
+        const bool compassTimesOut = cycle == 2;
+        thejas32_host_mcycle_advance(100ULL * 50000U);
+        uint8_t compassData[6] = {};
+        bus.holdReadAddressTxc = true;
+        ASSERT_TRUE(i2cReadBuffer(I2CDEV_0, compass.addr7, compassDataReg, sizeof(compassData), compassData));
+        const uint32_t compassSequence = ariesI2cGetLastSeq(I2CDEV_0);
+        ASSERT_TRUE(i2cDevice[I2CDEV_0].state.busy);
+        ASSERT_EQ(hw.SR0 & THEJAS32_I2C_SR0_TxC, 0U);
+
+        ariesIna219Update(micros());
+        EXPECT_EQ(ariesI2cGetLastSeq(I2CDEV_0), compassSequence);
+        EXPECT_EQ(ariesIna219GetSample(micros()).reads, cycle + 1U);
+
+        // INA219 must retire this transfer even if the compass task has yet to run again.
+        bus.holdReadAddressTxc = false;
+        if (compassTimesOut) {
+            thejas32_host_mcycle_advance(100ULL * THEJAS32_I2C_STEP_TIMEOUT_US);
+        } else {
+            hw.SR0 |= THEJAS32_I2C_SR0_TxC;
+        }
+        ariesIna219Update(micros());
+        const uint32_t batterySequence = ariesI2cGetLastSeq(I2CDEV_0);
+        ASSERT_NE(batterySequence, compassSequence);
+        EXPECT_EQ(ariesIna219GetSample(micros()).reads, cycle + 1U);
+
+        bool error = !compassTimesOut;
+        EXPECT_FALSE(ariesI2cQuerySeq(I2CDEV_0, compassSequence, &error));
+        EXPECT_EQ(error, compassTimesOut);
+        EXPECT_EQ(compassData[0], compassTimesOut ? 0x00 : 0x34);
+        EXPECT_EQ(compassData[1], compassTimesOut ? 0x00 : 0x12);
+        EXPECT_EQ(i2cGetErrorCounter(), errors + (cycle >= 2 ? 1U : 0U));
+
+        ariesIna219Update(micros());
+        const auto sample = ariesIna219GetSample(micros());
+        EXPECT_EQ(sample.status, ARIES_INA219_READY);
+        EXPECT_EQ(sample.reads, cycle + 2U);
+        EXPECT_EQ(sample.millivolts, 16200);
+    }
 }
 
 TEST_F(AriesPhase6I2cSensorsTest, AuditDrv7_ProgressCannotExtendTheTransactionDeadline)

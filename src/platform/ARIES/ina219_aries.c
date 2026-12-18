@@ -85,6 +85,11 @@ void ariesIna219Update(timeUs_t now)
         return;
     }
 
+    // Poll I2C0 so a completed transfer from another client can release the bus.
+    if (i2cBusy(I2CDEV_0, NULL)) {
+        return;
+    }
+
     // Service a due voltage sample first and read the configuration between samples.
     const uint8_t reg = voltageDue ? ARIES_INA219_BUS_VOLTAGE_REG : ARIES_INA219_CONFIG_REG;
     if (i2cReadBuffer(I2CDEV_0, ARIES_INA219_ADDRESS, reg, sizeof(rx), rx)) {
