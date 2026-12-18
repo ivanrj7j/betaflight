@@ -148,6 +148,17 @@ PG_RESET_TEMPLATE(batteryConfig_t, batteryConfig,
     .vbatDurationForCritical = 0,
 );
 
+static void batteryDisconnect(void)
+{
+    consumptionState = voltageState = BATTERY_NOT_PRESENT;
+    batteryCellCount = 0;
+    batteryWarningVoltage = 0;
+    batteryCriticalVoltage = 0;
+    batteryWarningHysteresisVoltage = 0;
+    batteryCriticalHysteresisVoltage = 0;
+    wattHoursDrawn = 0.0f;
+}
+
 void batteryUpdateVoltage(timeUs_t currentTimeUs)
 {
     UNUSED(currentTimeUs);
@@ -164,6 +175,15 @@ void batteryUpdateVoltage(timeUs_t currentTimeUs)
         case VOLTAGE_METER_ADC:
             voltageMeterADCRefresh();
             voltageMeterADCRead(VOLTAGE_SENSOR_ADC_VBAT, &voltageMeter);
+#if defined(ARIES_INA219_VBAT) && ARIES_INA219_VBAT
+            if (!voltageMeterIna219IsAvailable() || (!voltageMeter.unfiltered && !ARMING_FLAG(ARMED))) {
+                if (voltageState != BATTERY_NOT_PRESENT) {
+                    batteryDisconnect();
+                }
+                batteryState = BATTERY_NOT_PRESENT;
+                voltageMeterReset(&voltageMeter);
+            }
+#endif
             break;
 
         default:
@@ -260,14 +280,7 @@ void batteryUpdatePresence(void)
                && voltageIsStable(&voltageMeter)
                && !isVoltageFromBattery()) {
         /* battery has been disconnected - can take a while for filter cap to disharge so we use a threshold of batteryConfig()->vbatnotpresentcellvoltage */
-        consumptionState = voltageState = BATTERY_NOT_PRESENT;
-
-        batteryCellCount = 0;
-        batteryWarningVoltage = 0;
-        batteryCriticalVoltage = 0;
-        batteryWarningHysteresisVoltage = 0;
-        batteryCriticalHysteresisVoltage = 0;
-        wattHoursDrawn = 0.0f;
+        batteryDisconnect();
     }
 }
 

@@ -414,7 +414,7 @@ graph LR
         L25["25_ESP32_Linker_RISCV"]
     end
 
-    subgraph RetroLogs ["Retrospective Audit Logs (01 - 15)"]
+    subgraph RetroLogs ["Retrospective Audit Logs (01 - 16)"]
         R01["01_Debug_Session (THRE Storm, Wire Pollution)"]
         R02["02_HAL_Progress (Hurdles H1-H22, No-XIP SRAM)"]
         R04["04_Test_Logs (0-RVC Audit, micros Reciprocal)"]
@@ -425,6 +425,7 @@ graph LR
         R10["10_Renode_Changes (Simulation Trap)"]
         R12["12_Run_Simulation (Fallback Falsification)"]
         R15["15_M10_GNSS_Bench (UART2 Divisor 27, Indoor/Outdoor, LED Assumption)"]
+        R16["16_INA219_Battery_Bench (Vin- vs GND Reference, 3.3V Test, Scaling)"]
     end
 
     subgraph BenchRecords ["Temporary Hardware Bench Records"]
@@ -432,7 +433,7 @@ graph LR
         B_M10_PROFILE["M10 Configurator Bench: UART2 UBX to MSP + Readable Probe; Physical Bench Pass"]
         B_M10_MAG["M10 SKU12040 IST8310: ELF and Physical MAG Pass; GPS RX Dropout Open"]
         B_M10_SIZE["M10 size follow-up: 184464 B BIN, 8 KiB config and stack"]
-        B_M10_VBAT["M10 battery bench: 16.2 V pack absent from reported VBAT"]
+        B_M10_VBAT["M10 battery bench: U9 ADS1015 divider open; standalone INA219 I2C0 working"]
         B_ER8["ER8 receiver bench: UART1 CRSF; 17,009 RC frames verified on silicon"]
         B_MAV_USB["USB MAVLink: Mission Planner telemetry verified, parameter download unresolved"]
         B_M10_MAV_USB["Combined USB MAVLink and M10: verified build, board capture pending"]
@@ -569,6 +570,8 @@ graph LR
     B_M10_MAG --> M4
     B_M10_MAG --> B_M10_SIZE
     B_M10_MAG --> B_M10_VBAT
+    R16 --> B_M10_VBAT
+    R16 --> M9
     B_M10_VBAT --> M4 & M7 & M9
     E20 --> B_M10_SIZE
     B_M10_SIZE --> M1 & M4 & M5

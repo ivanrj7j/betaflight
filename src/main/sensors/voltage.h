@@ -112,6 +112,9 @@ void voltageMeterGenericInit(void);
 void voltageMeterADCInit(void);
 void voltageMeterADCRefresh(void);
 void voltageMeterADCRead(voltageSensorADC_e adcChannel, voltageMeter_t *voltageMeter);
+#if defined(ARIES_INA219_VBAT) && ARIES_INA219_VBAT
+bool voltageMeterIna219IsAvailable(void);
+#endif
 
 void voltageMeterESCInit(void);
 void voltageMeterESCRefresh(void);

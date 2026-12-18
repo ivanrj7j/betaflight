@@ -173,6 +173,9 @@ bool cliMode = false;
 #include "sensors/adcinternal.h"
 #include "sensors/barometer.h"
 #include "sensors/battery.h"
+#if defined(ARIES_INA219_VBAT) && ARIES_INA219_VBAT
+#include "platform/ina219_aries.h"
+#endif
 #include "sensors/boardalignment.h"
 #include "sensors/compass.h"
 #include "sensors/gyro.h"
@@ -6155,6 +6158,41 @@ static const char * const nodeHealthNames[] = { "OK", "WARNING", "ERROR", "CRITI
 static const char * const nodeModeNames[] = { "OPERATIONAL", "INITIALISING", "MAINTENANCE", "UPDATING", "?", "?", "?", "OFFLINE" };
 #endif
 
+#if defined(ARIES_INA219_VBAT) && ARIES_INA219_VBAT
+static void cliI2cProbe(const char *cmdName, char *cmdline)
+{
+    if (strcasecmp(cmdline, "ina219")) {
+        cliPrintErrorLinef(cmdName, "usage: i2c_probe ina219");
+        return;
+    }
+
+    if (batteryConfig()->voltageMeterSource != VOLTAGE_METER_ADC) {
+        cliPrintLinef("INA219 I2C0 0x40 status=DISABLED");
+        return;
+    }
+
+    const timeUs_t now = micros();
+    const ariesIna219Sample_t sample = ariesIna219GetSample(now);
+    static const char * const statusNames[] = {
+        [ARIES_INA219_WAITING] = "WAITING",
+        [ARIES_INA219_READY] = "OK",
+        [ARIES_INA219_NOT_READY] = "CONVERSION_PENDING",
+        [ARIES_INA219_I2C_ERROR] = "I2C_ERROR",
+        [ARIES_INA219_INVALID] = "INVALID_SAMPLE",
+        [ARIES_INA219_STALE] = "STALE",
+    };
+    cliPrintf("INA219 I2C0 0x%02X reg=0x%02X status=%s reads_ok=%u",
+        ARIES_INA219_ADDRESS, ARIES_INA219_BUS_VOLTAGE_REG, statusNames[sample.status], (unsigned)sample.reads);
+    if (sample.reads) {
+        cliPrintf(" age_ms=%u", (unsigned)((now - sample.sampledAt) / 1000U));
+    }
+    if (sample.status == ARIES_INA219_READY) {
+        cliPrintf(" raw=0x%04X voltage_mV=%u", (unsigned)sample.raw, (unsigned)sample.millivolts);
+    }
+    cliPrintLinef("%s", sample.status == ARIES_INA219_READY ? "" : " voltage=unavailable");
+}
+#endif
+
 RAM_CODE static void cliStatus(const char *cmdName, char *cmdline)
 {
     UNUSED(cmdName);
@@ -8725,6 +8763,9 @@ const clicmd_t cmdTable[] = {
     CLI_COMMAND_DEF("gyroregisters", "dump gyro config registers contents", NULL, cliDumpGyroRegisters),
 #endif
     CLI_COMMAND_DEF("help", "display command help", "[search string]", cliHelp),
+#if defined(ARIES_INA219_VBAT) && ARIES_INA219_VBAT
+    CLI_COMMAND_DEF("i2c_probe", "show ARIES INA219 register reads", "ina219", cliI2cProbe),
+#endif
 #if ENABLE_LCD_CONSOLE
     CLI_COMMAND_DEF("lcd", "show LCD console grid contents (debug aid)", NULL, cliLcd),
 #endif

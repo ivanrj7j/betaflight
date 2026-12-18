@@ -18,6 +18,9 @@
 #include "drivers/serial_uart_impl.h"
 #include "drivers/time.h"
 #include "platform/bsp_thejas32.h"
+#if defined(ARIES_INA219_VBAT) && ARIES_INA219_VBAT
+#include "platform/ina219_aries.h"
+#endif
 #if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
 #include "fc/runtime_config.h"
 #include "io/gps.h"
@@ -31,6 +34,9 @@ extern uint32_t _sstack[];
 extern uint32_t _estack[];
 
 static thinProbe_t gThinProbe;
+#if defined(ARIES_INA219_VBAT) && ARIES_INA219_VBAT
+static uint32_t lastIna219ReportMs;
+#endif
 
 #if defined(ARIES_I2C_DIAG_PROBE) && (ARIES_I2C_DIAG_PROBE > 0)
 ariesI2c2Diag_t gAriesI2c2Diag;
@@ -70,6 +76,9 @@ void ariesProbeInit(void)
     const uint32_t nowMs = millis();
     gThinProbe.lastMainMs = nowMs;
     gThinProbe.lastHbMs = nowMs;
+#if defined(ARIES_INA219_VBAT) && ARIES_INA219_VBAT
+    lastIna219ReportMs = nowMs;
+#endif
 
     THEJAS32_TIMER(2).Control = 0U;
     (void)THEJAS32_TIMER(2).EOI;
@@ -134,15 +143,28 @@ static void ariesProbeFormatCoordinate(char *out, int32_t degreesE7)
 }
 #endif
 
-static bool ariesProbeQueueHeartbeat(uint32_t nowMs, bool memOk)
+static serialPort_t *ariesProbeUart0IdlePort(void)
 {
 #if defined(USE_UART) && defined(USE_UART0)
     serialPort_t *port = &uartDevice[UARTDEV_0].port.port;
     if ((THEJAS32_UART(0).UART_LSR & 0x60U) != 0x60U) {
-        return false;
+        return NULL;
     }
     // Wait for a configured, idle port so a probe record cannot split a reply.
     if (!port->vTable || !port->txBuffer || !(port->mode & MODE_TX) || port->txBufferTail != port->txBufferHead) {
+        return NULL;
+    }
+    return port;
+#else
+    return NULL;
+#endif
+}
+
+static bool ariesProbeQueueHeartbeat(uint32_t nowMs, bool memOk)
+{
+#if defined(USE_UART) && defined(USE_UART0)
+    serialPort_t *port = ariesProbeUart0IdlePort();
+    if (!port) {
         return false;
     }
 
@@ -198,6 +220,67 @@ static bool ariesProbeQueueHeartbeat(uint32_t nowMs, bool memOk)
 #endif
 }
 
+#if defined(ARIES_INA219_VBAT) && ARIES_INA219_VBAT
+static void ariesProbeQueueIna219(uint32_t nowMs, timeUs_t nowUs)
+{
+    if (nowMs - lastIna219ReportMs < 1000U) {
+        return;
+    }
+    serialPort_t *port = ariesProbeUart0IdlePort();
+    if (!port) {
+        return;
+    }
+
+    const ariesIna219Sample_t sample = ariesIna219GetSample(nowUs);
+    static const char * const names[] = {
+        [ARIES_INA219_WAITING] = "WAITING",
+        [ARIES_INA219_READY] = "OK",
+        [ARIES_INA219_NOT_READY] = "CONVERSION_PENDING",
+        [ARIES_INA219_I2C_ERROR] = "I2C_ERROR",
+        [ARIES_INA219_INVALID] = "INVALID_SAMPLE",
+        [ARIES_INA219_STALE] = "STALE",
+    };
+
+    // Use the standalone v3 probe's voltage scale and cell estimate on the bench.
+    char line[160];
+    int len = sample.configValid
+        ? tfp_sprintf(line, "\r\n[INA219 config[0x00]=0x%04X", (unsigned)sample.configWord)
+        : tfp_sprintf(line, "\r\n[INA219 config[0x00]=unavailable");
+    switch (sample.status) {
+    case ARIES_INA219_READY:
+    case ARIES_INA219_NOT_READY:
+    case ARIES_INA219_INVALID:
+        len += tfp_sprintf(line + len, " bus[0x02]=0x%02X 0x%02X | ", (unsigned)(sample.raw >> 8), (unsigned)(sample.raw & 0xffU));
+        if (sample.status == ARIES_INA219_READY) {
+            const unsigned centivolts = (sample.millivolts + 5U) / 10U;
+            const unsigned cells = sample.millivolts / 4300U + 1U;
+            len += tfp_sprintf(line + len, "%u.%02u V | ", centivolts / 100U, centivolts % 100U);
+            len += sample.millivolts >= 3000U && cells <= 6U
+                ? tfp_sprintf(line + len, "%uS (estimated)", cells)
+                : tfp_sprintf(line + len, "cell count unknown");
+        } else {
+            len += tfp_sprintf(line + len, "%s", sample.status == ARIES_INA219_NOT_READY
+                ? "conversion pending" : "above INA219 input rating");
+        }
+        break;
+    default:
+        len += tfp_sprintf(line + len, " bus[0x02]=unavailable | voltage=unavailable");
+        break;
+    }
+    len += tfp_sprintf(line + len, " | status=%s reads_ok=%u", names[sample.status], (unsigned)sample.reads);
+    if (sample.reads) {
+        len += tfp_sprintf(line + len, " age_ms=%u", (unsigned)((nowUs - sample.sampledAt) / 1000U));
+    }
+    len += tfp_sprintf(line + len, "]\r\n");
+
+    if (port->vTable->serialTotalTxFree(port) >= (uint32_t)len) {
+        port->vTable->writeBuf(port, line, len);
+        lastIna219ReportMs = nowMs;
+        ariesIna219RequestConfig();
+    }
+}
+#endif
+
 void ariesProbeTickMain(uint32_t currentTimeUs)
 {
     const uint32_t nowMs = millis();
@@ -241,6 +324,9 @@ void ariesProbeTickMain(uint32_t currentTimeUs)
     if ((uint32_t)(nowMs - gThinProbe.lastHbMs) >= reportIntervalMs && ariesProbeQueueHeartbeat(nowMs, memOk)) {
         gThinProbe.lastHbMs = nowMs;
     }
+#if defined(ARIES_INA219_VBAT) && ARIES_INA219_VBAT
+    ariesProbeQueueIna219(nowMs, currentTimeUs);
+#endif
 }
 
 void ariesProbeDeadmanEval(uint32_t epc, uint32_t ra, uint32_t sp)
