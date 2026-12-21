@@ -21,6 +21,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "platform.h"
 
@@ -176,6 +177,9 @@ bool sbusInit(const rxConfig_t *rxConfig, rxRuntimeState_t *rxRuntimeState)
     static uint16_t sbusChannelData[SBUS_MAX_CHANNEL];
     static sbusFrameData_t sbusFrameData;
     static uint32_t sbusBaudRate;
+
+    // BEHAVIOR_FIX(HD3-03/B3-NEW-01): was retaining stale position, done, frame bytes, and lastByteAtUs across reopen; revert this commit to restore
+    memset(&sbusFrameData, 0, sizeof(sbusFrameData));
 
     rxRuntimeState->channelData = sbusChannelData;
     rxRuntimeState->frameData = &sbusFrameData;
