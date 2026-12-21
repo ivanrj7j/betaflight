@@ -176,7 +176,8 @@ void batteryUpdateVoltage(timeUs_t currentTimeUs)
             voltageMeterADCRefresh();
             voltageMeterADCRead(VOLTAGE_SENSOR_ADC_VBAT, &voltageMeter);
 #if defined(ARIES_INA219_VBAT) && ARIES_INA219_VBAT
-            if (!voltageMeterIna219IsAvailable() || (!voltageMeter.unfiltered && !ARMING_FLAG(ARMED))) {
+            // BEHAVIOR_FIX(HD4-05): do not call batteryDisconnect() on transient INA219 fault while ARMED; was clearing batteryCellCount to 0 until disarm; revert this commit to restore
+            if ((!voltageMeterIna219IsAvailable() || !voltageMeter.unfiltered) && !ARMING_FLAG(ARMED)) {
                 if (voltageState != BATTERY_NOT_PRESENT) {
                     batteryDisconnect();
                 }
