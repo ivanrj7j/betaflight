@@ -142,6 +142,11 @@ bool i2cBusBusy(const extDevice_t *dev, bool *error)
         }
         return busStillBusy;
     }
+    if (error != NULL) {
+        // BEHAVIOR_FIX(B1-NEW-01): was falling through to shared controller error when asyncSeq==0; revert this commit to restore
+        *error = false;
+        return i2cBusy(busDev, NULL);
+    }
 #endif
     return i2cBusy(busDev, error);
 }
