@@ -445,6 +445,9 @@ void changeBatteryProfile(uint8_t profileIndex)
     }
 }
 
+static uint32_t ibatLastServiced = 0;
+static bool ibatLastServicedValid = false;
+
 void batteryInit(void)
 {
     loadBatteryProfile();
@@ -493,6 +496,8 @@ void batteryInit(void)
     //
     // current
     //
+    ibatLastServiced = 0;
+    ibatLastServicedValid = false;
     consumptionState = BATTERY_OK;
     currentMeterReset(&currentMeter);
     switch (batteryConfig()->currentMeterSource) {
@@ -524,14 +529,17 @@ void batteryInit(void)
 
 void batteryUpdateCurrentMeter(timeUs_t currentTimeUs)
 {
+    // BEHAVIOR_FIX(B4-NEW-01): reset ibatLastServiced across batteryInit() and batteryCellCount==0 so pack reacquisition never integrates the disconnected gap; revert this commit to restore
     if (batteryCellCount == 0) {
+        ibatLastServiced = currentTimeUs;
+        ibatLastServicedValid = false;
         currentMeterReset(&currentMeter);
         return;
     }
 
-    static uint32_t ibatLastServiced = 0;
-    const int32_t lastUpdateAt = cmp32(currentTimeUs, ibatLastServiced);
+    const int32_t lastUpdateAt = ibatLastServicedValid ? cmp32(currentTimeUs, ibatLastServiced) : 0;
     ibatLastServiced = currentTimeUs;
+    ibatLastServicedValid = true;
 
     switch (batteryConfig()->currentMeterSource) {
         case CURRENT_METER_ADC:
