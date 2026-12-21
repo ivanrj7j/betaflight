@@ -282,9 +282,10 @@ bool bmp388Detect(const bmp388Config_t *config, baroDev_t *baro)
         sensor_data = sensor_data_buffer + 1;
     }
 
-    bmp388ReadRegisterBuffer(dev, BMP388_CHIP_ID_REG, &bmp388_chip_id, 1);
-
-    if (bmp388_chip_id != BMP388_CHIP_ID_BMP3 && bmp388_chip_id != BMP388_CHIP_ID_BMP390) {
+    // BEHAVIOR_FIX(HD2-05): was reusing stale bmp388_chip_id and ignoring ID/trim/OSR/trigger bus failures; revert this commit to restore
+    bmp388_chip_id = 0;
+    if (!bmp388ReadRegisterBuffer(dev, BMP388_CHIP_ID_REG, &bmp388_chip_id, 1) ||
+        (bmp388_chip_id != BMP388_CHIP_ID_BMP3 && bmp388_chip_id != BMP388_CHIP_ID_BMP390)) {
         bmp388BusDeinit(dev);
         if (defaultAddressApplied) {
             dev->busType_u.i2c.address = 0;
@@ -301,19 +302,43 @@ bool bmp388Detect(const bmp388Config_t *config, baroDev_t *baro)
                                0 << BMP388_INT_LATCH_BIT |
                                1 << BMP388_INT_LEVEL_BIT |
                                0 << BMP388_INT_OD_BIT;
-        busWriteRegister(dev, BMP388_INT_CTRL_REG, intCtrlValue);
+        if (!busWriteRegister(dev, BMP388_INT_CTRL_REG, intCtrlValue)) {
+            bmp388BusDeinit(dev);
+            if (defaultAddressApplied) {
+                dev->busType_u.i2c.address = 0;
+            }
+            return false;
+        }
     }
 
     // read calibration
-    bmp388ReadRegisterBuffer(dev, BMP388_TRIMMING_NVM_PAR_T1_LSB_REG, (uint8_t *)&bmp388_cal, sizeof(bmp388_calib_param_t));
+    if (!bmp388ReadRegisterBuffer(dev, BMP388_TRIMMING_NVM_PAR_T1_LSB_REG, (uint8_t *)&bmp388_cal, sizeof(bmp388_calib_param_t))) {
+        bmp388BusDeinit(dev);
+        if (defaultAddressApplied) {
+            dev->busType_u.i2c.address = 0;
+        }
+        return false;
+    }
 
     // set oversampling
-    busWriteRegister(dev, BMP388_OSR_REG,
+    if (!busWriteRegister(dev, BMP388_OSR_REG,
         ((BMP388_PRESSURE_OSR << BMP388_OSR_P_BIT) & BMP388_OSR_P_MASK) |
         ((BMP388_TEMPERATURE_OSR << BMP388_OSR4_T_BIT) & BMP388_OSR4_T_MASK)
-    );
+    )) {
+        bmp388BusDeinit(dev);
+        if (defaultAddressApplied) {
+            dev->busType_u.i2c.address = 0;
+        }
+        return false;
+    }
 
-    bmp388BeginForcedMeasurement(dev);
+    if (!bmp388BeginForcedMeasurement(dev)) {
+        bmp388BusDeinit(dev);
+        if (defaultAddressApplied) {
+            dev->busType_u.i2c.address = 0;
+        }
+        return false;
+    }
 
     // these are dummy as temperature is measured as part of pressure
     baro->ut_delay = 0;
@@ -332,7 +357,17 @@ bool bmp388Detect(const bmp388Config_t *config, baroDev_t *baro)
 
     baro->calculate = bmp388Calculate;
 
-    while (busBusy(&baro->dev, NULL));
+    bool busError = false;
+    while (busBusy(&baro->dev, &busError));
+    if (busError) {
+        bmp388ConversionStarted = false;
+        bmp388LastCycleFailed = true;
+        bmp388BusDeinit(dev);
+        if (defaultAddressApplied) {
+            dev->busType_u.i2c.address = 0;
+        }
+        return false;
+    }
 
     return true;
 }
