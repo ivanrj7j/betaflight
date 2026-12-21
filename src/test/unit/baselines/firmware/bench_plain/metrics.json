@@ -1,0 +1,33 @@
+{
+  "profile": "bench_plain",
+  "make_flags": "ARIES_FLIGHT_MODE=BENCH ARIES_INA219_VBAT=0 ARIES_M10_GPS_BENCH=0 ARIES_BENCH_CLI=0 ARIES_PROBE_DEBUG=0 ARIES_DEV_LOGGING=0",
+  "bin_bytes": 131232,
+  "bin_sha256": "247a8363f9136f355dc63ba72ac2580dfa9e074148941beedef6d209d0906ff7",
+  "text_bytes": 130570,
+  "data_bytes": 660,
+  "bss_bytes": 32572,
+  "total_sram_bytes": 163802,
+  "limit_bytes": 247808,
+  "headroom_bytes": 84006,
+  "pg_registry_bytes": 1120,
+  "eeprom_data_bytes": 8192,
+  "stack_size_bytes": 8192,
+  "sram_end_hex": "0x00229fe0",
+  "defined_symbol_count": 1042,
+  "build_verify_rc": 0,
+  "elf_invariants_rc": 0,
+  "key_symbols_present": {
+    "gpsUpdate": false,
+    "ist8310Detect": false,
+    "lis3mdlDetect": false,
+    "icm426xxSpiDetect": true,
+    "bmp388BeginForcedMeasurement": true,
+    "crsfDataReceive": true,
+    "mavlinkSendHeartbeat": false,
+    "ariesUsbMuxSetPhysicalPort": false,
+    "thejas32_pwm_timer1_isr": true,
+    "ariesIna219GetSample": false,
+    "adcState": true,
+    "ariesProbeTickMain": false
+  }
+}

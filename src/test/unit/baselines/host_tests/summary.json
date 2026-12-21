@@ -1,0 +1,632 @@
+{
+  "totals": {
+    "batch": "all",
+    "jobs": 6,
+    "ccache": true,
+    "coverage": true,
+    "shuffle": false,
+    "build_s": 182.89,
+    "exec_s": 5.22,
+    "wall_s": 188.11,
+    "make_rc": 0,
+    "cpp_suites_total": 61,
+    "cpp_suites_pass": 61,
+    "cpp_suites_fail": 0,
+    "cpp_tests_pass": 869,
+    "cpp_tests_fail": 0,
+    "cpp_tests_skip": 0,
+    "py_suites_total": 6,
+    "py_suites_pass": 5,
+    "py_suites_fail": 1,
+    "py_tests_pass": 70,
+    "py_tests_fail": 16,
+    "py_tests_skip": 0
+  },
+  "cpp": [
+    {
+      "suite": "aries_adc_i2c_battery_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 7,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.09
+    },
+    {
+      "suite": "aries_atomics_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 14,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.052
+    },
+    {
+      "suite": "aries_bus_gpio_trap_edge_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 12,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.059
+    },
+    {
+      "suite": "aries_cli_entry_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 20,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.037
+    },
+    {
+      "suite": "aries_config_flash_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 26,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.079
+    },
+    {
+      "suite": "aries_dual_usb_boot_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 5,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.07
+    },
+    {
+      "suite": "aries_dual_usb_mavlink_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 20,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.035
+    },
+    {
+      "suite": "aries_er8_uart1_bench_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 5,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.019
+    },
+    {
+      "suite": "aries_exti_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 24,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.027
+    },
+    {
+      "suite": "aries_fc_flight_safety_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 12,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.053
+    },
+    {
+      "suite": "aries_icm42688p_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 22,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.019
+    },
+    {
+      "suite": "aries_imu_pipeline_integration_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 6,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.07
+    },
+    {
+      "suite": "aries_ina219_battery_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 15,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.046
+    },
+    {
+      "suite": "aries_ina219_serial_probe_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 3,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.041
+    },
+    {
+      "suite": "aries_integration_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 19,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.019
+    },
+    {
+      "suite": "aries_io_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 20,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.029
+    },
+    {
+      "suite": "aries_linker_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 13,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.027
+    },
+    {
+      "suite": "aries_m10_configurator_only_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 13,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.042
+    },
+    {
+      "suite": "aries_m10_gps_bench_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 5,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.019
+    },
+    {
+      "suite": "aries_m10_gps_msp_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 13,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.043
+    },
+    {
+      "suite": "aries_m10_gps_probe_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.035
+    },
+    {
+      "suite": "aries_m10_gps_startup_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 3,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.033
+    },
+    {
+      "suite": "aries_m10_mavlink_boot_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 9,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.062
+    },
+    {
+      "suite": "aries_mcu_excludes_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 5,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.015
+    },
+    {
+      "suite": "aries_msp_cli_full_protocol_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 10,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.058
+    },
+    {
+      "suite": "aries_msp_cli_protocol_edge_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 16,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.063
+    },
+    {
+      "suite": "aries_msp_handshake_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 18,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.028
+    },
+    {
+      "suite": "aries_pg_bounds_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 14,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.042
+    },
+    {
+      "suite": "aries_pg_eeprom_migration_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 13,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.045
+    },
+    {
+      "suite": "aries_phase10_integration_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 21,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.682
+    },
+    {
+      "suite": "aries_phase10_logger_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 29,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.204
+    },
+    {
+      "suite": "aries_phase3_opt_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 6,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.053
+    },
+    {
+      "suite": "aries_phase4_opt_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 6,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.074
+    },
+    {
+      "suite": "aries_phase5_opt_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 6,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.079
+    },
+    {
+      "suite": "aries_phase6_i2c_sensors_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 18,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.08
+    },
+    {
+      "suite": "aries_phase7_nav_pvt_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 9,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.045
+    },
+    {
+      "suite": "aries_phase7_ppm_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 5,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.034
+    },
+    {
+      "suite": "aries_phase8_mavlink_boot_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 6,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.071
+    },
+    {
+      "suite": "aries_phase8_mavlink_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 17,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.049
+    },
+    {
+      "suite": "aries_phase9_rate_and_nav_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 3,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.087
+    },
+    {
+      "suite": "aries_preflight_uart_msp_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 21,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.069
+    },
+    {
+      "suite": "aries_pwm_motor_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 37,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.049
+    },
+    {
+      "suite": "aries_replay_loader_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 6,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.365
+    },
+    {
+      "suite": "aries_rx_crsf_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 48,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.093
+    },
+    {
+      "suite": "aries_rx_link_failsafe_edge_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 14,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.057
+    },
+    {
+      "suite": "aries_rx_no_gyro_scheduler_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 7,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.094
+    },
+    {
+      "suite": "aries_scheduler_integration_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 16,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.19
+    },
+    {
+      "suite": "aries_silicon_runtime_edge_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 13,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.019
+    },
+    {
+      "suite": "aries_spi_hw_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 32,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.042
+    },
+    {
+      "suite": "aries_startup_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 9,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.043
+    },
+    {
+      "suite": "aries_system_time_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 25,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.08
+    },
+    {
+      "suite": "aries_target_config_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 14,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.021
+    },
+    {
+      "suite": "aries_thin_probe_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 14,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.09
+    },
+    {
+      "suite": "aries_uart_hw_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 21,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.048
+    },
+    {
+      "suite": "aries_uart_rx_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 29,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.16
+    },
+    {
+      "suite": "aries_uart_tx_drain_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 30,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.191
+    },
+    {
+      "suite": "scheduler_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 20,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.025
+    },
+    {
+      "suite": "gps_conversion_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.097
+    },
+    {
+      "suite": "compass_ist8310_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 12,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.103
+    },
+    {
+      "suite": "baro_bmp388_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.027
+    },
+    {
+      "suite": "baro_bmp280_unittest",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 7,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.03
+    }
+  ],
+  "python": [
+    {
+      "suite": "src/test/unit/aries_build_verify_script_unittest.py",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 6,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 3.578
+    },
+    {
+      "suite": "src/test/unit/aries_com_proxy_unittest.py",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 14,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.221
+    },
+    {
+      "suite": "src/test/unit/aries_er8_capture_unittest.py",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 10,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.27
+    },
+    {
+      "suite": "src/test/unit/aries_phase10_artifact_unittest.py",
+      "status": "FAIL",
+      "rc": 1,
+      "passed": 0,
+      "failed": 16,
+      "skipped": 0,
+      "duration_s": 0.221
+    },
+    {
+      "suite": "src/test/unit/aries_phase8_bench_unittest.py",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 31,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 4.428
+    },
+    {
+      "suite": "src/test/unit/aries_replay_fake_bytes_unittest.py",
+      "status": "PASS",
+      "rc": 0,
+      "passed": 9,
+      "failed": 0,
+      "skipped": 0,
+      "duration_s": 0.245
+    }
+  ]
+}

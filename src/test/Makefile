@@ -283,6 +283,8 @@ aries_m10_gps_startup_unittest_C_FLAGS := $(aries_phase7_nav_pvt_unittest_C_FLAG
 aries_m10_gps_startup_unittest_LDFLAGS := $(aries_phase7_nav_pvt_unittest_LDFLAGS)
 aries_m10_gps_startup_unittest_INCLUDE_DIRS := $(ARIES_DIR)/include
 
+aries_replay_loader_unittest_SRC :=
+
 aries_phase7_ppm_unittest_SRC := $(USER_DIR)/drivers/rx/rx_pwm.c
 aries_phase7_ppm_unittest_DEFINES := USE_RX_PPM= USE_TIMER_AF=
 

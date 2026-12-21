@@ -1,0 +1,27 @@
+[19:40:19.595] [PROXY READY] Target=COM10 @ 115200 | Folder=D:\temp work folder\proxy_logs | Log=D:\temp work folder\proxy_logs\com10_20261218_194019_proxy.log
+[19:40:19.595] [CONNECT URL] Betaflight Web App (Manual Mode): ws://127.0.0.1:5761
+[19:40:19.595] [CONNECT URL] Betaflight Desktop (Manual):      tcp://127.0.0.1:5761
+[19:40:19.595] [COMMANDS] :ports | :port COM5 / usb0 | :stats | :ring | :debug | :clear | Ctrl+C to quit
+[19:40:19.600] [SERIAL CONNECTED] COM10 @ 115200
+[19:40:20.349] [RX <- COM10 75B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x6C 0x7A | 13.88 V | 4S (estimated)
+[19:40:21.348] [RX <- COM10 75B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x6C 0x5A | 13.87 V | 4S (estimated)
+[19:40:22.349] [RX <- COM10 75B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x6C 0xAA | 13.91 V | 4S (estimated)
+[19:40:23.348] [RX <- COM10 75B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x6C 0xAA | 13.91 V | 4S (estimated)
+[19:40:24.349] [RX <- COM10 75B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x6C 0xAA | 13.91 V | 4S (estimated)
+[19:40:25.349] [RX <- COM10 75B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0xBA 0xB2 | 23.90 V | 6S (estimated)
+[19:40:26.348] [RX <- COM10 75B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0xB2 0xEA | 22.90 V | 6S (estimated)
+[19:40:27.348] [RX <- COM10 75B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0xAB 0x12 | 21.90 V | 6S (estimated)
+[19:40:28.349] [RX <- COM10 75B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x7C 0x4A | 15.91 V | 4S (estimated)
+[19:40:29.349] [RX <- COM10 75B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x7C 0x4A | 15.91 V | 4S (estimated)
+[19:40:30.348] [RX <- COM10 75B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x7C 0x42 | 15.90 V | 4S (estimated)

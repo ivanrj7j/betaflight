@@ -1,0 +1,16 @@
+======================================================================
+ Starting 10-Point Silicon Invariant Audit: obj/main/betaflight_ARIESV3.elf
+======================================================================
+[Audit 1/10] Git Branch Check: PASS (optimization/hardware-decoupling)
+[Audit 2/10] Target ELF File Existence: PASS (obj/main/betaflight_ARIESV3.elf found)
+[Audit 3/10] Total Binary Footprint Audit: PASS (163802 / 247808 bytes, Headroom: 84006 bytes)
+[Audit 4/10] Execution Origin Address Audit: PASS (0x00202000 matches physical SRAM origin)
+[Audit 5/10] Compressed Opcode (RVC) Audit: PASS (Strictly 0 compressed, M-extension, or FPU instructions detected)
+[Audit 6/10] Float Math Precision Audit: PASS (Zero double-precision float helpers found)
+[Audit 7/10] Trap Vector Address Alignment: PASS (0x00202140 is 64-byte aligned)
+[Audit 8/10] Parameter Group Registry Bounds: PASS (PG registry size: 1120 bytes)
+[Audit 9/10] SRAM Upper Bound Ceiling Audit: PASS (_end 0x00229fe0 <= 0x0023E800)
+[Audit 10/10] Binary Output (.bin) Check: PASS (obj/main/betaflight_ARIESV3.bin verified against ELF, 131232 bytes ready for XMODEM SRAM upload)
+======================================================================
+ 10-Point Silicon Audit Passed Successfully.
+======================================================================

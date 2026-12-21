@@ -1,0 +1,33 @@
+{
+  "profile": "combined_dual_usb_full",
+  "make_flags": "ARIES_FLIGHT_MODE=BENCH_DUAL_USB ARIES_INA219_VBAT=1 ARIES_M10_GPS_BENCH=1 ARIES_BENCH_CLI=0 ARIES_PROBE_DEBUG=1 ARIES_DEV_LOGGING=0",
+  "bin_bytes": 175232,
+  "bin_sha256": "8247a018cec7783dfe748eb60e2e2e54c73c4dfc6bf3557c8a0c89a8a2d39e65",
+  "text_bytes": 174178,
+  "data_bytes": 1052,
+  "bss_bytes": 37884,
+  "total_sram_bytes": 213114,
+  "limit_bytes": 247808,
+  "headroom_bytes": 34694,
+  "pg_registry_bytes": 1176,
+  "eeprom_data_bytes": 8192,
+  "stack_size_bytes": 8192,
+  "sram_end_hex": "0x00236080",
+  "defined_symbol_count": 1293,
+  "build_verify_rc": 0,
+  "elf_invariants_rc": 0,
+  "key_symbols_present": {
+    "gpsUpdate": true,
+    "ist8310Detect": false,
+    "lis3mdlDetect": false,
+    "icm426xxSpiDetect": true,
+    "bmp388BeginForcedMeasurement": true,
+    "crsfDataReceive": true,
+    "mavlinkSendHeartbeat": true,
+    "ariesUsbMuxSetPhysicalPort": true,
+    "thejas32_pwm_timer1_isr": true,
+    "ariesIna219GetSample": true,
+    "adcState": true,
+    "ariesProbeTickMain": false
+  }
+}

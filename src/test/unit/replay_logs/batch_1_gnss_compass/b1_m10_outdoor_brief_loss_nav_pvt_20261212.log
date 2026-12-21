@@ -1,0 +1,1095 @@
+[20:54:38.067] [PROXY READY] Target=COM9 @ 115200 | Folder=D:\temp work folder\proxy_logs | Log=D:\temp work folder\proxy_logs\com9_20261212_205438_proxy.log
+[20:54:38.067] [CONNECT URL] Betaflight Web App (Manual Mode): ws://127.0.0.1:5761
+[20:54:38.068] [CONNECT URL] Betaflight Desktop (Manual):      tcp://127.0.0.1:5761
+[20:54:38.068] [COMMANDS] :ports | :port COM5 / usb0 | :stats | :ring | :debug | :clear | Ctrl+C to quit
+[20:54:38.074] [SERIAL CONNECTED] COM9 @ 115200
+[20:54:38.084] [RX <- COM9 64B TEXT]
+=3 VALID sats_used=6 utc=2026-12-12 15:24:38
+  lat=10.0572564 l
+[20:54:38.099] [RX <- COM9 77B TEXT]
+on=76.6208026 alt_msl_m=22.940 h_accuracy_m=2.949 speed_m_s=0.463 pdop=2.89
+[20:54:38.286] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:38
+  lat
+[20:54:38.303] [RX <- COM9 90B TEXT]
+=10.0572566 lon=76.6208007 alt_msl_m=22.725 h_accuracy_m=2.942 speed_m_s=0.208 pdop=2.89
+[20:54:38.443] [RX <- COM9 64B TEXT]
+[STATUS] rx_bytes=975 ubx_ok=10 nmea_ok=0 checksum_errors=0 over
+[20:54:38.458] [RX <- COM9 192B TEXT]
+run=0 parity=0 framing=0 break=0 fix_current=YES fix_within_5s=YES
+[RAW] first 128 of 975 bytes: 5D B5 62 01 07 5C 00 20 F2 34 22 EA 07 0C 0C 0F 18 25 37 1F 00 00 00 10 FC E4 0B 03 01 AA 06 6
+[20:54:38.473] [RX <- COM9 192B TEXT]
+5 68 AB 2D 56 9D FE 05 B5 F0 FE FF 78 60 00 00 FD 0B 00 00 AC 1D 00 00 42 FE FF FF F8 FE FF FF 74 00 00 00 07 02 00 00 CC 03 22 02 69 02 00 00 BD 3E 2F 00 21 01 00 00 5C 40 56 2F 00 00 00 00 0
+[20:54:38.490] [RX <- COM9 100B TEXT]
+0 00 00 00 86 A0 86 B5 62 01 07 5C 00 E8 F2 34 22 EA 07 0C 0C 0F 18 25 37 1F 00 00 00 15 BE D0 17 
+[20:54:38.506] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:39
+  lat
+[20:54:38.521] [RX <- COM9 90B TEXT]
+=10.0572574 lon=76.6207995 alt_msl_m=22.313 h_accuracy_m=2.926 speed_m_s=0.242 pdop=2.89
+[20:54:38.693] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:39
+  lat=10.0572584 lon=76.6207981 alt_msl_m=22.095 h_accuracy_m=2.911 speed_m_s=0.172 pdop=2.89
+[20:54:38.896] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:39
+  lat=10.0572593 lon=76.6207969 alt_msl_m=21.874 h_accuracy_m=2.896 speed_m_s=0.091 pdop=2.89
+[20:54:39.084] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:39
+  lat
+[20:54:39.099] [RX <- COM9 90B TEXT]
+=10.0572597 lon=76.6207954 alt_msl_m=21.450 h_accuracy_m=2.880 speed_m_s=0.613 pdop=2.89
+[20:54:39.287] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:39
+  lat
+[20:54:39.302] [RX <- COM9 90B TEXT]
+=10.0572598 lon=76.6207937 alt_msl_m=21.008 h_accuracy_m=2.869 speed_m_s=0.538 pdop=2.89
+[20:54:39.522] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:40
+  lat=10.0572597 lon=76.6207919 alt_msl_m=20.750 h_accuracy_m=2.867 speed_m_s=0.661 pdop=2.89
+[20:54:39.694] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:40
+  lat=10.0572599 lon=76.6207903 alt_msl_m=20.480 h_accuracy_m=2.862 speed_m_s=0.452 pdop=2.89
+[20:54:39.895] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:40
+  lat=10.0572603 lon=76.6207888 alt_msl_m=20.371 h_accuracy_m=2.856 speed_m_s=0.347 pdop=2.89
+[20:54:40.083] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:40
+  lat
+[20:54:40.100] [RX <- COM9 90B TEXT]
+=10.0572600 lon=76.6207871 alt_msl_m=20.321 h_accuracy_m=2.853 speed_m_s=0.744 pdop=2.89
+[20:54:40.287] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:40
+  lat
+[20:54:40.303] [RX <- COM9 90B TEXT]
+=10.0572598 lon=76.6207858 alt_msl_m=20.076 h_accuracy_m=2.858 speed_m_s=0.737 pdop=2.89
+[20:54:40.428] [RX <- COM9 128B TEXT]
+[STATUS] rx_bytes=1010 ubx_ok=10 nmea_ok=0 checksum_errors=0 overrun=0 parity=0 framing=0 break=0 fix_current=YES fix_within_5s=
+[20:54:40.443] [RX <- COM9 192B TEXT]
+YES
+[RAW] first 128 of 1010 bytes: B5 62 01 07 5C 00 28 F9 34 22 EA 07 0C 0C 0F 18 27 37 1F 00 00 00 42 3A F9 FF 03 01 AA 06 FB 67 AB 2D 9E 9D FE 05 67 E7 FE FF 29 57 00 00 6E 0B 00 00 81 1A 
+[20:54:40.459] [RX <- COM9 192B TEXT]
+00 00 00 00 00 00 0E FF FF FF 49 FD FF FF F2 00 00 00 CC 03 22 02 9E 05 00 00 04 4D 2F 00 21 01 00 00 5C 40 56 2F 00 00 00 00 00 00 00 00 A1 DB 8D B5 62 01 07 5C 00 F0 F9 34 22 EA 07 0C 0C 0F 
+[20:54:40.474] [RX <- COM9 38B TEXT]
+18 27 37 1E 00 00 00 46 FC E4 0B 03 
+[20:54:40.506] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:41
+  lat
+[20:54:40.522] [RX <- COM9 90B TEXT]
+=10.0572599 lon=76.6207851 alt_msl_m=19.643 h_accuracy_m=2.857 speed_m_s=0.562 pdop=2.89
+[20:54:40.693] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:41
+  lat
+[20:54:40.709] [RX <- COM9 90B TEXT]
+=10.0572603 lon=76.6207844 alt_msl_m=19.394 h_accuracy_m=2.857 speed_m_s=0.164 pdop=2.89
+[20:54:40.896] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:41
+  lat=10.0572612 lon=76.6207845 alt_msl_m=19.086 h_accuracy_m=2.857 speed_m_s=0.201 pdop=2.89
+[20:54:41.084] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:41
+  lat
+[20:54:41.100] [RX <- COM9 90B TEXT]
+=10.0572621 lon=76.6207844 alt_msl_m=18.919 h_accuracy_m=2.859 speed_m_s=0.111 pdop=2.89
+[20:54:41.287] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:41
+  lat
+[20:54:41.303] [RX <- COM9 90B TEXT]
+=10.0572632 lon=76.6207846 alt_msl_m=18.746 h_accuracy_m=2.858 speed_m_s=0.176 pdop=2.89
+[20:54:41.505] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:42
+  lat
+[20:54:41.521] [RX <- COM9 90B TEXT]
+=10.0572645 lon=76.6207850 alt_msl_m=18.360 h_accuracy_m=2.854 speed_m_s=0.248 pdop=2.89
+[20:54:41.708] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:42
+  lat=10.0572652 lon=76.6207848 alt_msl_m=17.991 h_accuracy_m=2.849 speed_m_s=0.414 pdop=2.89
+[20:54:41.897] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:42
+  lat=10.0572668 lon=76.6207852 alt_msl_m=17.542 h_accuracy_m=2.832 speed_m_s=0.292 pdop=2.89
+[20:54:42.052] [RX <- COM9 27B TEXT]
+[UBX] class=A id=9 len=56
+[20:54:42.083] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:42
+  lat
+[20:54:42.099] [RX <- COM9 90B TEXT]
+=10.0572677 lon=76.6207846 alt_msl_m=17.574 h_accuracy_m=2.823 speed_m_s=0.182 pdop=2.89
+[20:54:42.287] [RX <- COM9 128B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:42
+  lat=10.0572682 lon=76.6207843 alt_msl_m=17.518 h_accuracy_m=2.818 s
+[20:54:42.302] [RX <- COM9 26B TEXT]
+peed_m_s=0.254 pdop=2.89
+[20:54:42.412] [RX <- COM9 192B TEXT]
+[STATUS] rx_bytes=1075 ubx_ok=11 nmea_ok=0 checksum_errors=0 overrun=0 parity=0 framing=0 break=0 fix_current=YES fix_within_5s=YES
+[RAW] first 128 of 1075 bytes: B5 62 01 07 5C 00 F8 00 35 2
+[20:54:42.428] [RX <- COM9 192B TEXT]
+2 EA 07 0C 0C 0F 18 29 37 1E 00 00 00 77 3A F9 FF 03 01 AA 06 6B 67 AB 2D B7 9D FE 05 F9 DC FE FF BB 4C 00 00 29 0B 00 00 3F 17 00 00 A5 FE FF FF 46 FE FF FF 4E FE FF FF 32 02 00 00 38 01 5B 0
+[20:54:42.444] [RX <- COM9 128B TEXT]
+1 E2 03 00 00 9B CA 32 00 21 01 00 00 5C 40 56 2F 00 00 00 00 00 00 00 00 D7 FA B4 B5 62 01 07 5C 00 C0 01 35 22 EA 07 0C 0C 0F 
+[20:54:42.458] [RX <- COM9 38B TEXT]
+18 29 37 1E 00 00 00 7C FC E4 0B 03 
+[20:54:42.506] [RX <- COM9 128B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:43
+  lat=10.0572680 lon=76.6207831 alt_msl_m=17.840 h_accuracy_m=2.822 s
+[20:54:42.521] [RX <- COM9 26B TEXT]
+peed_m_s=0.234 pdop=2.89
+[20:54:42.694] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:43
+  lat=10.0572680 lon=76.6207818 alt_msl_m=18.127 h_accuracy_m=2.840 speed_m_s=0.326 pdop=2.89
+[20:54:42.897] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:43
+  lat=10.0572679 lon=76.6207810 alt_msl_m=18.254 h_accuracy_m=2.851 speed_m_s=0.301 pdop=2.89
+[20:54:43.084] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:43
+  lat
+[20:54:43.099] [RX <- COM9 90B TEXT]
+=10.0572676 lon=76.6207800 alt_msl_m=18.486 h_accuracy_m=2.863 speed_m_s=0.272 pdop=2.89
+[20:54:43.287] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:43
+  lat
+[20:54:43.303] [RX <- COM9 90B TEXT]
+=10.0572671 lon=76.6207789 alt_msl_m=18.688 h_accuracy_m=2.874 speed_m_s=0.487 pdop=2.89
+[20:54:43.506] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:44
+  lat
+[20:54:43.520] [RX <- COM9 90B TEXT]
+=10.0572666 lon=76.6207777 alt_msl_m=18.918 h_accuracy_m=2.888 speed_m_s=0.397 pdop=2.89
+[20:54:43.692] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:44
+  lat=10.0572661 lon=76.6207762 alt_msl_m=19.295 h_accuracy_m=2.901 speed_m_s=0.377 pdop=2.89
+[20:54:43.896] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:44
+  lat=10.0572657 lon=76.6207750 alt_msl_m=19.652 h_accuracy_m=2.912 speed_m_s=0.516 pdop=2.89
+[20:54:44.083] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:44
+  lat
+[20:54:44.098] [RX <- COM9 90B TEXT]
+=10.0572646 lon=76.6207727 alt_msl_m=20.092 h_accuracy_m=2.920 speed_m_s=0.680 pdop=2.89
+[20:54:44.287] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:44
+  lat
+[20:54:44.302] [RX <- COM9 90B TEXT]
+=10.0572637 lon=76.6207708 alt_msl_m=20.547 h_accuracy_m=2.929 speed_m_s=0.539 pdop=2.89
+[20:54:44.381] [RX <- COM9 64B TEXT]
+[STATUS] rx_bytes=1010 ubx_ok=10 nmea_ok=0 checksum_errors=0 ove
+[20:54:44.397] [RX <- COM9 128B TEXT]
+rrun=0 parity=0 framing=0 break=0 fix_current=YES fix_within_5s=YES
+[RAW] first 128 of 1010 bytes: B5 62 01 07 5C 00 C8 08 35 2
+[20:54:44.411] [RX <- COM9 192B TEXT]
+2 EA 07 0C 0C 0F 18 2B 37 1D 00 00 00 AE 3A F9 FF 03 01 AA 06 57 67 AB 2D 08 9E FE 05 EE D5 FE FF B0 45 00 00 06 0B 00 00 76 15 00 00 B5 00 00 00 6B FF FF FF 14 FC FF FF EA 00 00 00 84 47 58 0
+[20:54:44.428] [RX <- COM9 166B TEXT]
+1 A4 05 00 00 DB 70 38 00 21 01 00 00 5C 40 56 2F 00 00 00 00 00 00 00 00 06 51 DC B5 62 01 07 5C 00 90 09 35 22 EA 07 0C 0C 0F 18 2B 37 1E 00 00 00 B1 FC E4 0B 03 
+[20:54:44.505] [RX <- COM9 128B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:45
+  lat=10.0572641 lon=76.6207707 alt_msl_m=20.658 h_accuracy_m=2.943 s
+[20:54:44.522] [RX <- COM9 26B TEXT]
+peed_m_s=0.482 pdop=2.89
+[20:54:44.693] [RX <- COM9 128B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:45
+  lat=10.0572643 lon=76.6207699 alt_msl_m=21.007 h_accuracy_m=2.955 s
+[20:54:44.708] [RX <- COM9 26B TEXT]
+peed_m_s=0.284 pdop=2.89
+[20:54:44.882] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:45
+  lat
+[20:54:44.896] [RX <- COM9 90B TEXT]
+=10.0572644 lon=76.6207695 alt_msl_m=21.320 h_accuracy_m=2.968 speed_m_s=0.329 pdop=2.89
+[20:54:45.083] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:45
+  lat
+[20:54:45.100] [RX <- COM9 90B TEXT]
+=10.0572642 lon=76.6207684 alt_msl_m=21.709 h_accuracy_m=2.979 speed_m_s=0.525 pdop=2.89
+[20:54:45.286] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:45
+  lat
+[20:54:45.303] [RX <- COM9 90B TEXT]
+=10.0572644 lon=76.6207670 alt_msl_m=21.971 h_accuracy_m=2.990 speed_m_s=0.987 pdop=2.89
+[20:54:45.505] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:46
+  lat
+[20:54:45.521] [RX <- COM9 90B TEXT]
+=10.0572641 lon=76.6207653 alt_msl_m=22.262 h_accuracy_m=3.007 speed_m_s=0.492 pdop=2.89
+[20:54:45.693] [RX <- COM9 128B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:46
+  lat=10.0572634 lon=76.6207642 alt_msl_m=22.679 h_accuracy_m=3.025 s
+[20:54:45.709] [RX <- COM9 26B TEXT]
+peed_m_s=0.386 pdop=2.89
+[20:54:45.896] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:46
+  lat=10.0572628 lon=76.6207631 alt_msl_m=23.106 h_accuracy_m=3.043 speed_m_s=0.523 pdop=2.89
+[20:54:46.084] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:24:46
+  lat
+[20:54:46.099] [RX <- COM9 90B TEXT]
+=10.0572628 lon=76.6207623 alt_msl_m=23.334 h_accuracy_m=3.064 speed_m_s=0.470 pdop=4.41
+[20:54:46.286] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:24:46
+  lat
+[20:54:46.302] [RX <- COM9 90B TEXT]
+=10.0572632 lon=76.6207623 alt_msl_m=23.468 h_accuracy_m=3.081 speed_m_s=0.364 pdop=4.41
+[20:54:46.366] [RX <- COM9 64B TEXT]
+[STATUS] rx_bytes=1010 ubx_ok=10 nmea_ok=0 checksum_errors=0 ove
+[20:54:46.380] [RX <- COM9 192B TEXT]
+rrun=0 parity=0 framing=0 break=0 fix_current=YES fix_within_5s=YES
+[RAW] first 128 of 1010 bytes: B5 62 01 07 5C 00 98 10 35 22 EA 07 0C 0C 0F 18 2D 37 1E 00 00 00 DA 3A F9 FF 03 01 AA 06 DB
+[20:54:46.397] [RX <- COM9 192B TEXT]
+ 66 AB 2D E1 9D FE 05 F0 E0 FE FF B2 50 00 00 7F 0B 00 00 2C 15 00 00 74 FF FF FF 33 FE FF FF 91 FC FF FF E2 01 00 00 9C 9D 60 01 7A 05 00 00 80 FB 2E 00 21 01 00 00 5C 40 56 2F 00 00 00 00 00
+[20:54:46.412] [RX <- COM9 102B TEXT]
+ 00 00 00 1C 72 04 B5 62 01 07 5C 00 60 11 35 22 EA 07 0C 0C 0F 18 2D 37 1E 00 00 00 DE FC E4 0B 03 
+[20:54:46.521] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:24:47
+  lat=10.0572631 lon=76.6207619 alt_msl_m=23.635 h_accuracy_m=3.096 speed_m_s=0.475 pdop=4.41
+[20:54:46.709] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:24:47
+  lat=10.0572641 lon=76.6207628 alt_msl_m=23.462 h_accuracy_m=3.107 speed_m_s=0.257 pdop=4.41
+[20:54:46.896] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:24:47
+  lat=10.0572652 lon=76.6207641 alt_msl_m=23.178 h_accuracy_m=3.116 speed_m_s=0.397 pdop=4.41
+[20:54:47.054] [RX <- COM9 27B TEXT]
+[UBX] class=A id=9 len=56
+[20:54:47.083] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:24:47
+  lat
+[20:54:47.100] [RX <- COM9 90B TEXT]
+=10.0572650 lon=76.6207635 alt_msl_m=23.232 h_accuracy_m=3.132 speed_m_s=0.510 pdop=4.41
+[20:54:47.287] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:24:47
+  lat
+[20:54:47.303] [RX <- COM9 90B TEXT]
+=10.0572659 lon=76.6207644 alt_msl_m=22.896 h_accuracy_m=3.154 speed_m_s=0.491 pdop=4.41
+[20:54:47.522] [RX <- COM9 128B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:24:48
+  lat=10.0572659 lon=76.6207642 alt_msl_m=22.835 h_accuracy_m=3.181 s
+[20:54:47.549] [RX <- COM9 26B TEXT]
+peed_m_s=0.594 pdop=4.41
+[20:54:47.694] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:24:48
+  lat=10.0572670 lon=76.6207658 alt_msl_m=22.421 h_accuracy_m=3.201 speed_m_s=0.237 pdop=4.41
+[20:54:47.896] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:24:48
+  lat=10.0572679 lon=76.6207669 alt_msl_m=22.097 h_accuracy_m=3.236 speed_m_s=0.318 pdop=4.41
+[20:54:48.100] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:24:48
+  lat=10.0572688 lon=76.6207681 alt_msl_m=21.724 h_accuracy_m=3.269 speed_m_s=0.286 pdop=4.41
+[20:54:48.287] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:24:48
+  lat
+[20:54:48.302] [RX <- COM9 90B TEXT]
+=10.0572697 lon=76.6207696 alt_msl_m=21.229 h_accuracy_m=3.300 speed_m_s=0.216 pdop=4.41
+[20:54:48.349] [RX <- COM9 128B TEXT]
+[STATUS] rx_bytes=1075 ubx_ok=11 nmea_ok=0 checksum_errors=0 overrun=0 parity=0 framing=0 break=0 fix_current=YES fix_within_5s=
+[20:54:48.365] [RX <- COM9 192B TEXT]
+YES
+[RAW] first 128 of 1075 bytes: B5 62 01 07 5C 00 68 18 35 22 EA 07 0C 0C 0F 18 2F 37 1E 00 00 00 08 3B F9 FF 03 01 AA 05 83 66 AB 2D D7 9D FE 05 91 EC FE FF 53 5C 00 00 18 0C 00 00 FB 14 
+[20:54:48.380] [RX <- COM9 192B TEXT]
+00 00 F5 FE FF FF 77 FE FF FF 7D FD FF FF DB 01 00 00 98 2C 7D 01 0C 04 00 00 EB CA 2E 00 B9 01 00 00 5C 40 56 2F 00 00 00 00 00 00 00 00 39 2D 53 B5 62 01 07 5C 00 30 19 35 22 EA 07 0C 0C 0F 
+[20:54:48.396] [RX <- COM9 38B TEXT]
+18 2F 37 1E 00 00 00 0D FD E4 0B 03 
+[20:54:48.505] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:24:49
+  lat
+[20:54:48.520] [RX <- COM9 90B TEXT]
+=10.0572699 lon=76.6207706 alt_msl_m=20.843 h_accuracy_m=3.330 speed_m_s=0.425 pdop=4.41
+[20:54:48.692] [RX <- COM9 128B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:49
+  lat=10.0572707 lon=76.6207721 alt_msl_m=20.340 h_accuracy_m=3.359 s
+[20:54:48.708] [RX <- COM9 26B TEXT]
+peed_m_s=0.250 pdop=2.89
+[20:54:48.896] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:24:49
+  lat=10.0572718 lon=76.6207741 alt_msl_m=19.866 h_accuracy_m=3.395 speed_m_s=0.049 pdop=4.41
+[20:54:49.084] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:24:49
+  lat
+[20:54:49.099] [RX <- COM9 90B TEXT]
+=10.0572724 lon=76.6207754 alt_msl_m=19.624 h_accuracy_m=3.432 speed_m_s=0.119 pdop=4.41
+[20:54:49.286] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:24:49
+  lat
+[20:54:49.303] [RX <- COM9 90B TEXT]
+=10.0572735 lon=76.6207773 alt_msl_m=19.268 h_accuracy_m=3.466 speed_m_s=0.184 pdop=4.41
+[20:54:49.506] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:24:50
+  lat
+[20:54:49.521] [RX <- COM9 90B TEXT]
+=10.0572748 lon=76.6207796 alt_msl_m=18.744 h_accuracy_m=3.499 speed_m_s=0.173 pdop=4.41
+[20:54:49.692] [RX <- COM9 128B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:24:50
+  lat=10.0572755 lon=76.6207810 alt_msl_m=18.437 h_accuracy_m=3.534 s
+[20:54:49.708] [RX <- COM9 26B TEXT]
+peed_m_s=0.224 pdop=4.41
+[20:54:49.896] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:24:50
+  lat=10.0572761 lon=76.6207821 alt_msl_m=18.228 h_accuracy_m=3.569 speed_m_s=0.214 pdop=4.41
+[20:54:50.083] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:24:50
+  lat
+[20:54:50.100] [RX <- COM9 90B TEXT]
+=10.0572767 lon=76.6207831 alt_msl_m=18.063 h_accuracy_m=3.599 speed_m_s=0.270 pdop=4.41
+[20:54:50.287] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:50
+  lat
+[20:54:50.302] [RX <- COM9 90B TEXT]
+=10.0572770 lon=76.6207833 alt_msl_m=18.050 h_accuracy_m=3.602 speed_m_s=0.400 pdop=2.89
+[20:54:50.334] [RX <- COM9 192B TEXT]
+[STATUS] rx_bytes=1010 ubx_ok=10 nmea_ok=0 checksum_errors=0 overrun=0 parity=0 framing=0 break=0 fix_current=YES fix_within_5s=YES
+[RAW] first 128 of 1010 bytes: B5 62 01 07 5C 00 38 20 35 2
+[20:54:50.350] [RX <- COM9 192B TEXT]
+2 EA 07 0C 0C 0F 18 31 37 1F 00 00 00 42 3B F9 FF 03 01 AA 05 DA 66 AB 2D 1B 9E FE 05 A8 E1 FE FF 6B 51 00 00 02 0D 00 00 CB 14 00 00 E0 FE FF FF C7 FE FF FF 6F 00 00 00 A9 01 00 00 D8 5B 66 0
+[20:54:50.364] [RX <- COM9 128B TEXT]
+1 94 02 00 00 BA 9D 42 00 B9 01 00 00 5C 40 56 2F 00 00 00 00 00 00 00 00 52 8B 7B B5 62 01 07 5C 00 00 21 35 22 EA 07 0C 0C 0F 
+[20:54:50.380] [RX <- COM9 38B TEXT]
+18 31 37 1F 00 00 00 47 FD E4 0B 03 
+[20:54:50.521] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:51
+  lat=10.0572773 lon=76.6207831 alt_msl_m=18.272 h_accuracy_m=3.600 speed_m_s=0.747 pdop=2.89
+[20:54:50.693] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:51
+  lat=10.0572779 lon=76.6207834 alt_msl_m=18.309 h_accuracy_m=3.629 speed_m_s=0.137 pdop=2.89
+[20:54:50.897] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:51
+  lat=10.0572775 lon=76.6207835 alt_msl_m=18.183 h_accuracy_m=3.664 speed_m_s=0.235 pdop=2.89
+[20:54:51.083] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:51
+  lat
+[20:54:51.098] [RX <- COM9 90B TEXT]
+=10.0572782 lon=76.6207844 alt_msl_m=18.148 h_accuracy_m=3.710 speed_m_s=0.502 pdop=2.89
+[20:54:51.286] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:51
+  lat
+[20:54:51.302] [RX <- COM9 90B TEXT]
+=10.0572783 lon=76.6207846 alt_msl_m=18.242 h_accuracy_m=3.755 speed_m_s=0.327 pdop=2.89
+[20:54:51.521] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:24:52
+  lat=10.0572778 lon=76.6207847 alt_msl_m=18.215 h_accuracy_m=3.794 speed_m_s=0.232 pdop=4.41
+[20:54:51.694] [RX <- COM9 128B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:52
+  lat=10.0572774 lon=76.6207846 alt_msl_m=18.169 h_accuracy_m=3.824 s
+[20:54:51.709] [RX <- COM9 26B TEXT]
+peed_m_s=0.157 pdop=2.89
+[20:54:51.897] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:52
+  lat=10.0572767 lon=76.6207840 alt_msl_m=18.165 h_accuracy_m=3.850 speed_m_s=0.139 pdop=2.89
+[20:54:52.068] [RX <- COM9 27B TEXT]
+[UBX] class=A id=9 len=56
+[20:54:52.084] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:52
+  lat
+[20:54:52.099] [RX <- COM9 90B TEXT]
+=10.0572783 lon=76.6207863 alt_msl_m=17.608 h_accuracy_m=3.852 speed_m_s=0.424 pdop=2.89
+[20:54:52.286] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:52
+  lat
+[20:54:52.303] [RX <- COM9 154B TEXT]
+=10.0572801 lon=76.6207887 alt_msl_m=17.073 h_accuracy_m=3.844 speed_m_s=0.391 pdop=2.89
+[STATUS] rx_bytes=1075 ubx_ok=11 nmea_ok=0 checksum_errors=0 ove
+[20:54:52.317] [RX <- COM9 128B TEXT]
+rrun=0 parity=0 framing=0 break=0 fix_current=YES fix_within_5s=YES
+[RAW] first 128 of 1075 bytes: B5 62 01 07 5C 00 08 28 35 2
+[20:54:52.339] [RX <- COM9 192B TEXT]
+2 EA 07 0C 0C 0F 18 33 37 1F 00 00 00 7B 3B F9 FF 03 01 AA 06 57 67 AB 2D 65 9E FE 05 9E D7 FE FF 60 47 00 00 10 0E 00 00 34 16 00 00 95 02 00 00 5C 01 00 00 B9 FD FF FF EB 02 00 00 48 B1 14 0
+[20:54:52.349] [RX <- COM9 166B TEXT]
+2 E0 05 00 00 88 C3 26 00 21 01 00 00 5C 40 56 2F 00 00 00 00 00 00 00 00 60 00 7C B5 62 01 07 5C 00 D0 28 35 22 EA 07 0C 0C 0F 18 33 37 1F 00 00 00 7F FD E4 0B 03 
+[20:54:52.521] [RX <- COM9 128B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:53
+  lat=10.0572807 lon=76.6207897 alt_msl_m=16.943 h_accuracy_m=3.834 s
+[20:54:52.537] [RX <- COM9 26B TEXT]
+peed_m_s=0.658 pdop=2.89
+[20:54:52.693] [RX <- COM9 128B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:53
+  lat=10.0572802 lon=76.6207891 alt_msl_m=17.147 h_accuracy_m=3.837 s
+[20:54:52.708] [RX <- COM9 26B TEXT]
+peed_m_s=0.548 pdop=2.89
+[20:54:52.896] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:53
+  lat=10.0572804 lon=76.6207889 alt_msl_m=17.357 h_accuracy_m=3.838 speed_m_s=0.735 pdop=2.89
+[20:54:53.099] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:53
+  lat=10.0572803 lon=76.6207883 alt_msl_m=17.686 h_accuracy_m=3.839 speed_m_s=0.519 pdop=2.89
+[20:54:53.286] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:53
+  lat
+[20:54:53.303] [RX <- COM9 90B TEXT]
+=10.0572790 lon=76.6207862 alt_msl_m=18.286 h_accuracy_m=3.838 speed_m_s=0.124 pdop=2.89
+[20:54:53.522] [RX <- COM9 128B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:54
+  lat=10.0572786 lon=76.6207861 alt_msl_m=18.321 h_accuracy_m=3.850 s
+[20:54:53.536] [RX <- COM9 26B TEXT]
+peed_m_s=0.298 pdop=2.89
+[20:54:53.692] [RX <- COM9 128B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:54
+  lat=10.0572769 lon=76.6207844 alt_msl_m=18.748 h_accuracy_m=3.845 s
+[20:54:53.708] [RX <- COM9 26B TEXT]
+peed_m_s=0.036 pdop=2.89
+[20:54:53.896] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:54
+  lat=10.0572744 lon=76.6207806 alt_msl_m=19.612 h_accuracy_m=3.823 speed_m_s=0.125 pdop=2.89
+[20:54:54.099] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:54
+  lat=10.0572734 lon=76.6207793 alt_msl_m=19.827 h_accuracy_m=3.805 speed_m_s=0.102 pdop=2.89
+[20:54:54.287] [RX <- COM9 128B TEXT]
+[STATUS] rx_bytes=914 ubx_ok=9 nmea_ok=0 checksum_errors=0 overrun=0 parity=0 framing=0 break=0 fix_current=YES fix_within_5s=YE
+[20:54:54.302] [RX <- COM9 128B TEXT]
+S
+[RAW] first 128 of 914 bytes: B5 62 01 07 5C 00 D8 2F 35 22 EA 07 0C 0C 0F 18 35 37 20 00 00 00 B0 3B F9 FF 03 01 AA 06 99 67
+[20:54:54.317] [RX <- COM9 192B TEXT]
+ AB 2D 87 9E FE 05 6D D2 FE FF 2F 42 00 00 FA 0E 00 00 0D 18 00 00 C9 01 00 00 D9 01 00 00 69 01 00 00 92 02 00 00 92 35 2C 00 87 03 00 00 1D 71 2F 00 21 01 00 00 5C 40 56 2F 00 00 00 00 00 00
+[20:54:54.333] [RX <- COM9 99B TEXT]
+ 00 00 0E C5 93 B5 62 01 07 5C 00 A0 30 35 22 EA 07 0C 0C 0F 18 35 37 20 00 00 00 B3 FD E4 0B 03 
+[20:54:54.520] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:55
+  lat=10.0572716 lon=76.6207773 alt_msl_m=19.976 h_accuracy_m=3.739 speed_m_s=0.153 pdop=2.89
+[20:54:54.693] [RX <- COM9 128B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:55
+  lat=10.0572717 lon=76.6207774 alt_msl_m=19.841 h_accuracy_m=3.707 s
+[20:54:54.708] [RX <- COM9 26B TEXT]
+peed_m_s=0.325 pdop=2.89
+[20:54:54.895] [RX <- COM9 128B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:55
+  lat=10.0572718 lon=76.6207771 alt_msl_m=19.895 h_accuracy_m=3.670 s
+[20:54:54.912] [RX <- COM9 26B TEXT]
+peed_m_s=0.239 pdop=2.89
+[20:54:55.084] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:55
+  lat
+[20:54:55.098] [RX <- COM9 90B TEXT]
+=10.0572721 lon=76.6207775 alt_msl_m=19.690 h_accuracy_m=3.626 speed_m_s=0.155 pdop=2.89
+[20:54:55.287] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:55
+  lat
+[20:54:55.303] [RX <- COM9 90B TEXT]
+=10.0572715 lon=76.6207764 alt_msl_m=19.908 h_accuracy_m=3.589 speed_m_s=0.145 pdop=2.89
+[20:54:55.521] [RX <- COM9 128B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:56
+  lat=10.0572716 lon=76.6207758 alt_msl_m=20.144 h_accuracy_m=3.546 s
+[20:54:55.537] [RX <- COM9 26B TEXT]
+peed_m_s=0.381 pdop=2.89
+[20:54:55.694] [RX <- COM9 128B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:56
+  lat=10.0572719 lon=76.6207754 alt_msl_m=20.353 h_accuracy_m=3.507 s
+[20:54:55.709] [RX <- COM9 26B TEXT]
+peed_m_s=0.374 pdop=2.89
+[20:54:55.896] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:56
+  lat=10.0572717 lon=76.6207745 alt_msl_m=20.433 h_accuracy_m=3.470 speed_m_s=0.377 pdop=2.89
+[20:54:56.099] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:56
+  lat
+[20:54:56.114] [RX <- COM9 90B TEXT]
+=10.0572709 lon=76.6207726 alt_msl_m=20.768 h_accuracy_m=3.435 speed_m_s=0.083 pdop=2.89
+[20:54:56.272] [RX <- COM9 128B TEXT]
+[STATUS] rx_bytes=910 ubx_ok=9 nmea_ok=0 checksum_errors=0 overrun=0 parity=0 framing=0 break=0 fix_current=YES fix_within_5s=YE
+[20:54:56.286] [RX <- COM9 192B TEXT]
+S
+[RAW] first 128 of 910 bytes: 96 B5 62 01 07 5C 00 A8 37 35 22 EA 07 0C 0C 0F 18 37 37 20 00 00 00 DB 3B F9 FF 03 01 AA 06 1D 67 AB 2D 2C 9E FE 05 46 DE FE FF 08 4E 00 00 9B 0E 00 00 3A 19 
+[20:54:56.303] [RX <- COM9 192B TEXT]
+00 00 68 FF FF FF F1 FF FF FF 25 02 00 00 99 00 00 00 ED 65 31 00 A1 05 00 00 8A D0 35 00 21 01 00 00 5C 40 56 2F 00 00 00 00 00 00 00 00 C4 3C B7 B5 62 01 07 5C 00 70 38 35 22 EA 07 0C 0C 0F 
+[20:54:56.323] [RX <- COM9 35B TEXT]
+18 37 37 20 00 00 00 DF FD E4 0B 
+[20:54:56.521] [RX <- COM9 128B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:57
+  lat=10.0572690 lon=76.6207686 alt_msl_m=21.571 h_accuracy_m=3.411 s
+[20:54:56.536] [RX <- COM9 26B TEXT]
+peed_m_s=0.147 pdop=2.89
+[20:54:56.694] [RX <- COM9 128B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:57
+  lat=10.0572685 lon=76.6207675 alt_msl_m=21.805 h_accuracy_m=3.383 s
+[20:54:56.709] [RX <- COM9 26B TEXT]
+peed_m_s=0.292 pdop=2.89
+[20:54:56.896] [RX <- COM9 128B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:57
+  lat=10.0572682 lon=76.6207663 alt_msl_m=22.129 h_accuracy_m=3.351 s
+[20:54:56.913] [RX <- COM9 26B TEXT]
+peed_m_s=0.141 pdop=2.89
+[20:54:57.052] [RX <- COM9 27B TEXT]
+[UBX] class=A id=9 len=56
+[20:54:57.099] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:57
+  lat=10.0572677 lon=76.6207644 alt_msl_m=22.570 h_accuracy_m=3.323 speed_m_s=0.384 pdop=2.89
+[20:54:57.286] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:57
+  lat
+[20:54:57.303] [RX <- COM9 90B TEXT]
+=10.0572674 lon=76.6207627 alt_msl_m=22.924 h_accuracy_m=3.303 speed_m_s=0.351 pdop=2.89
+[20:54:57.521] [RX <- COM9 128B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:58
+  lat=10.0572671 lon=76.6207606 alt_msl_m=23.505 h_accuracy_m=3.280 s
+[20:54:57.537] [RX <- COM9 26B TEXT]
+peed_m_s=0.325 pdop=2.89
+[20:54:57.693] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:58
+  lat=10.0572666 lon=76.6207585 alt_msl_m=24.189 h_accuracy_m=3.258 speed_m_s=0.078 pdop=2.89
+[20:54:57.896] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:58
+  lat=10.0572662 lon=76.6207564 alt_msl_m=24.837 h_accuracy_m=3.237 speed_m_s=0.348 pdop=2.89
+[20:54:58.084] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:58
+  lat
+[20:54:58.099] [RX <- COM9 90B TEXT]
+=10.0572659 lon=76.6207546 alt_msl_m=25.445 h_accuracy_m=3.231 speed_m_s=0.148 pdop=2.89
+[20:54:58.256] [RX <- COM9 192B TEXT]
+[STATUS] rx_bytes=975 ubx_ok=10 nmea_ok=0 checksum_errors=0 overrun=0 parity=0 framing=0 break=0 fix_current=YES fix_within_5s=YES
+[RAW] first 128 of 975 bytes: BE B5 62 01 07 5C 00 78 3F 35 
+[20:54:58.270] [RX <- COM9 192B TEXT]
+22 EA 07 0C 0C 0F 18 39 37 20 00 00 00 0A 3C F9 FF 03 01 AA 06 C6 66 AB 2D 12 9E FE 05 81 E4 FE FF 43 54 00 00 53 0D 00 00 10 1A 00 00 00 00 00 00 93 00 00 00 48 FE FF FF 93 00 00 00 64 7D 34 
+[20:54:58.286] [RX <- COM9 164B TEXT]
+00 0C 06 00 00 02 51 43 00 21 01 00 00 5C 40 56 2F 00 00 00 00 00 00 00 00 C8 61 DF B5 62 01 07 5C 00 40 40 35 22 EA 07 0C 0C 0F 18 39 37 1F 00 00 00 0D FE E4 0B 
+[20:54:58.506] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:59
+  lat
+[20:54:58.522] [RX <- COM9 90B TEXT]
+=10.0572658 lon=76.6207531 alt_msl_m=26.002 h_accuracy_m=3.215 speed_m_s=0.134 pdop=2.89
+[20:54:58.695] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:59
+  lat=10.0572662 lon=76.6207527 alt_msl_m=26.144 h_accuracy_m=3.203 speed_m_s=0.222 pdop=2.89
+[20:54:58.905] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:59
+  lat
+[20:54:58.911] [RX <- COM9 90B TEXT]
+=10.0572662 lon=76.6207516 alt_msl_m=26.519 h_accuracy_m=3.182 speed_m_s=0.226 pdop=2.89
+[20:54:59.090] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:59
+  lat
+[20:54:59.099] [RX <- COM9 90B TEXT]
+=10.0572660 lon=76.6207505 alt_msl_m=26.861 h_accuracy_m=3.161 speed_m_s=0.143 pdop=2.89
+[20:54:59.287] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:24:59
+  lat
+[20:54:59.302] [RX <- COM9 90B TEXT]
+=10.0572657 lon=76.6207496 alt_msl_m=27.063 h_accuracy_m=3.165 speed_m_s=0.267 pdop=2.89
+[20:54:59.506] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:0
+  lat=
+[20:54:59.521] [RX <- COM9 89B TEXT]
+10.0572665 lon=76.6207505 alt_msl_m=26.942 h_accuracy_m=3.171 speed_m_s=0.136 pdop=2.89
+[20:54:59.693] [RX <- COM9 153B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:0
+  lat=10.0572666 lon=76.6207504 alt_msl_m=27.122 h_accuracy_m=3.190 speed_m_s=0.100 pdop=2.89
+[20:54:59.896] [RX <- COM9 153B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:0
+  lat=10.0572666 lon=76.6207504 alt_msl_m=27.064 h_accuracy_m=3.210 speed_m_s=0.362 pdop=2.89
+[20:55:00.084] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:0
+  lat=
+[20:55:00.099] [RX <- COM9 89B TEXT]
+10.0572663 lon=76.6207504 alt_msl_m=26.907 h_accuracy_m=3.229 speed_m_s=0.338 pdop=2.89
+[20:55:00.225] [RX <- COM9 64B TEXT]
+[STATUS] rx_bytes=910 ubx_ok=9 nmea_ok=0 checksum_errors=0 overr
+[20:55:00.240] [RX <- COM9 192B TEXT]
+un=0 parity=0 framing=0 break=0 fix_current=YES fix_within_5s=YES
+[RAW] first 128 of 910 bytes: E6 B5 62 01 07 5C 00 48 47 35 22 EA 07 0C 0C 0F 18 3B 37 1F 00 00 00 34 3C F9 FF 03 01 AA 06 2B
+[20:55:00.255] [RX <- COM9 192B TEXT]
+ 66 AB 2D F2 9D FE 05 D0 F5 FE FF 92 65 00 00 8F 0C 00 00 32 1B 00 00 4E 00 00 00 94 FF FF FF E1 FD FF FF 86 00 00 00 64 7D 34 00 8D 06 00 00 A1 5C 43 00 21 01 00 00 5C 40 56 2F 00 00 00 00 00
+[20:55:00.271] [RX <- COM9 99B TEXT]
+ 00 00 00 2F 78 07 B5 62 01 07 5C 00 10 48 35 22 EA 07 0C 0C 0F 18 3B 37 1F 00 00 00 37 FE E4 0B 
+[20:55:00.286] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:0
+  lat=
+[20:55:00.302] [RX <- COM9 89B TEXT]
+10.0572663 lon=76.6207505 alt_msl_m=26.787 h_accuracy_m=3.239 speed_m_s=0.106 pdop=2.89
+[20:55:00.521] [RX <- COM9 153B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:1
+  lat=10.0572669 lon=76.6207511 alt_msl_m=26.602 h_accuracy_m=3.241 speed_m_s=0.167 pdop=2.89
+[20:55:00.694] [RX <- COM9 153B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:1
+  lat=10.0572676 lon=76.6207524 alt_msl_m=26.160 h_accuracy_m=3.256 speed_m_s=0.086 pdop=2.89
+[20:55:00.896] [RX <- COM9 153B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:1
+  lat=10.0572686 lon=76.6207538 alt_msl_m=25.786 h_accuracy_m=3.269 speed_m_s=0.230 pdop=2.89
+[20:55:01.084] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:1
+  lat=
+[20:55:01.099] [RX <- COM9 89B TEXT]
+10.0572700 lon=76.6207556 alt_msl_m=25.373 h_accuracy_m=3.286 speed_m_s=0.141 pdop=2.89
+[20:55:01.287] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:1
+  lat=
+[20:55:01.302] [RX <- COM9 90B TEXT]
+10.0572704 lon=76.6207557 alt_msl_m=25.448 h_accuracy_m=3.313 speed_m_s=0.033 pdop=13.69
+[20:55:01.521] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:2
+  lat=10.0572713 lon=76.6207567 alt_msl_m=25.296 h_accuracy_m=3.340 speed_m_s=0.375 pdop=13.69
+[20:55:01.692] [RX <- COM9 128B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:2
+  lat=10.0572727 lon=76.6207585 alt_msl_m=24.819 h_accuracy_m=3.371 sp
+[20:55:01.709] [RX <- COM9 26B TEXT]
+eed_m_s=0.111 pdop=13.69
+[20:55:01.897] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:2
+  lat=10.0572732 lon=76.6207590 alt_msl_m=24.862 h_accuracy_m=3.408 speed_m_s=0.497 pdop=13.69
+[20:55:02.052] [RX <- COM9 27B TEXT]
+[UBX] class=A id=9 len=56
+[20:55:02.084] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:2
+  lat=
+[20:55:02.098] [RX <- COM9 90B TEXT]
+10.0572734 lon=76.6207584 alt_msl_m=25.370 h_accuracy_m=3.451 speed_m_s=0.460 pdop=13.69
+[20:55:02.208] [RX <- COM9 128B TEXT]
+[STATUS] rx_bytes=1075 ubx_ok=11 nmea_ok=0 checksum_errors=0 overrun=0 parity=0 framing=0 break=0 fix_current=YES fix_within_5s=
+[20:55:02.224] [RX <- COM9 128B TEXT]
+YES
+[RAW] first 128 of 1075 bytes: B5 62 01 07 5C 00 50 4E 35 22 EA 07 0C 0C 0F 19 00 37 20 00 00 00 5D 44 A8 2F 03 01 AA 06 11
+[20:55:02.240] [RX <- COM9 192B TEXT]
+ 66 AB 2D F7 9D FE 05 E0 F8 FE FF A3 68 00 00 A7 0C 00 00 53 1D 00 00 C7 FF FF FF A7 FF FF FF AC FF FF FF 6A 00 00 00 64 7D 34 00 9E 04 00 00 92 66 43 00 21 01 00 00 5C 40 56 2F 00 00 00 00 00
+[20:55:02.255] [RX <- COM9 102B TEXT]
+ 00 00 00 A6 84 0E B5 62 01 07 5C 00 18 4F 35 22 EA 07 0C 0C 0F 19 01 37 20 00 00 00 63 3C F9 FF 03 
+[20:55:02.287] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:2
+  lat=
+[20:55:02.302] [RX <- COM9 90B TEXT]
+10.0572733 lon=76.6207581 alt_msl_m=25.455 h_accuracy_m=3.497 speed_m_s=0.327 pdop=13.69
+[20:55:02.506] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:3
+  lat=
+[20:55:02.522] [RX <- COM9 90B TEXT]
+10.0572733 lon=76.6207578 alt_msl_m=25.588 h_accuracy_m=3.544 speed_m_s=0.476 pdop=13.69
+[20:55:02.694] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:3
+  lat=10.0572739 lon=76.6207584 alt_msl_m=25.543 h_accuracy_m=3.588 speed_m_s=0.133 pdop=13.69
+[20:55:02.895] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:3
+  lat=10.0572744 lon=76.6207583 alt_msl_m=25.801 h_accuracy_m=3.633 speed_m_s=0.537 pdop=13.69
+[20:55:03.083] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:3
+  lat=
+[20:55:03.099] [RX <- COM9 90B TEXT]
+10.0572750 lon=76.6207589 alt_msl_m=25.799 h_accuracy_m=3.680 speed_m_s=0.104 pdop=13.69
+[20:55:03.286] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:3
+  lat=
+[20:55:03.303] [RX <- COM9 90B TEXT]
+10.0572747 lon=76.6207585 alt_msl_m=26.020 h_accuracy_m=3.728 speed_m_s=0.260 pdop=13.69
+[20:55:03.522] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:4
+  lat=10.0572752 lon=76.6207597 alt_msl_m=25.675 h_accuracy_m=3.784 speed_m_s=0.069 pdop=13.69
+[20:55:03.694] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:4
+  lat=10.0572760 lon=76.6207603 alt_msl_m=25.590 h_accuracy_m=3.841 speed_m_s=0.419 pdop=13.69
+[20:55:03.897] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:4
+  lat=10.0572773 lon=76.6207616 alt_msl_m=25.126 h_accuracy_m=3.899 speed_m_s=0.416 pdop=13.69
+[20:55:04.084] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:4
+  lat=
+[20:55:04.100] [RX <- COM9 90B TEXT]
+10.0572777 lon=76.6207611 alt_msl_m=25.145 h_accuracy_m=3.968 speed_m_s=0.190 pdop=13.69
+[20:55:04.192] [RX <- COM9 128B TEXT]
+[STATUS] rx_bytes=1010 ubx_ok=10 nmea_ok=0 checksum_errors=0 overrun=0 parity=0 framing=0 break=0 fix_current=YES fix_within_5s=
+[20:55:04.208] [RX <- COM9 192B TEXT]
+YES
+[RAW] first 128 of 1010 bytes: B5 62 01 07 5C 00 20 56 35 22 EA 07 0C 0C 0F 19 02 37 21 00 00 00 93 44 A8 2F 03 01 AA 05 5D 66 AB 2D 3D 9E FE 05 AD F3 FE FF 6F 63 00 00 A9 0D 00 00 4E 22 
+[20:55:04.225] [RX <- COM9 192B TEXT]
+00 00 DA FE FF FF 72 FF FF FF F3 03 00 00 47 01 00 00 64 7D 34 00 BE 06 00 00 A7 72 43 00 59 05 00 00 5C 40 56 2F 00 00 00 00 00 00 00 00 62 97 FB B5 62 01 07 5C 00 E8 56 35 22 EA 07 0C 0C 0F 
+[20:55:04.241] [RX <- COM9 38B TEXT]
+19 03 37 21 00 00 00 98 3C F9 FF 03 
+[20:55:04.287] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:4
+  lat=
+[20:55:04.302] [RX <- COM9 90B TEXT]
+10.0572785 lon=76.6207615 alt_msl_m=24.978 h_accuracy_m=4.039 speed_m_s=0.319 pdop=13.69
+[20:55:04.505] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:5
+  lat=
+[20:55:04.521] [RX <- COM9 90B TEXT]
+10.0572801 lon=76.6207618 alt_msl_m=24.941 h_accuracy_m=4.119 speed_m_s=0.871 pdop=13.69
+[20:55:04.693] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:5
+  lat=10.0572821 lon=76.6207624 alt_msl_m=24.810 h_accuracy_m=4.204 speed_m_s=0.710 pdop=13.69
+[20:55:04.896] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:5
+  lat=10.0572830 lon=76.6207629 alt_msl_m=24.525 h_accuracy_m=4.296 speed_m_s=0.479 pdop=13.69
+[20:55:05.084] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:5
+  lat=
+[20:55:05.099] [RX <- COM9 90B TEXT]
+10.0572842 lon=76.6207633 alt_msl_m=24.350 h_accuracy_m=4.386 speed_m_s=0.462 pdop=13.69
+[20:55:05.287] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:5
+  lat=
+[20:55:05.302] [RX <- COM9 90B TEXT]
+10.0572853 lon=76.6207649 alt_msl_m=24.013 h_accuracy_m=4.454 speed_m_s=0.324 pdop=13.69
+[20:55:05.506] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:6
+  lat=
+[20:55:05.521] [RX <- COM9 90B TEXT]
+10.0572853 lon=76.6207660 alt_msl_m=23.884 h_accuracy_m=4.520 speed_m_s=0.827 pdop=13.69
+[20:55:05.692] [RX <- COM9 128B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:6
+  lat=10.0572863 lon=76.6207663 alt_msl_m=23.973 h_accuracy_m=4.597 sp
+[20:55:05.709] [RX <- COM9 26B TEXT]
+eed_m_s=0.517 pdop=13.69
+[20:55:05.896] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:6
+  lat=10.0572869 lon=76.6207670 alt_msl_m=23.816 h_accuracy_m=4.674 speed_m_s=0.249 pdop=13.69
+[20:55:06.084] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:6
+  lat=
+[20:55:06.099] [RX <- COM9 90B TEXT]
+10.0572873 lon=76.6207664 alt_msl_m=24.047 h_accuracy_m=4.758 speed_m_s=0.202 pdop=13.68
+[20:55:06.162] [RX <- COM9 64B TEXT]
+[STATUS] rx_bytes=1010 ubx_ok=10 nmea_ok=0 checksum_errors=0 ove
+[20:55:06.178] [RX <- COM9 128B TEXT]
+rrun=0 parity=0 framing=0 break=0 fix_current=YES fix_within_5s=YES
+[RAW] first 128 of 1010 bytes: B5 62 01 07 5C 00 F0 5D 35 2
+[20:55:06.192] [RX <- COM9 192B TEXT]
+2 EA 07 0C 0C 0F 19 04 37 24 00 00 00 C7 44 A8 2F 03 01 AA 05 7F 66 AB 2D 71 9E FE 05 D0 F1 FE FF 92 61 00 00 C7 0F 00 00 52 29 00 00 37 01 00 00 B9 FF FF FF 07 00 00 00 3F 01 00 00 64 7D 34 0
+[20:55:06.209] [RX <- COM9 166B TEXT]
+0 1A 03 00 00 32 7E 43 00 59 05 00 00 5C 40 56 2F 00 00 00 00 00 00 00 00 D7 C9 12 B5 62 01 07 5C 00 B8 5E 35 22 EA 07 0C 0C 0F 19 05 37 24 00 00 00 CD 3C F9 FF 03 
+[20:55:06.287] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:6
+  lat=
+[20:55:06.303] [RX <- COM9 90B TEXT]
+10.0572872 lon=76.6207652 alt_msl_m=24.385 h_accuracy_m=4.863 speed_m_s=0.231 pdop=13.68
+[20:55:06.506] [RX <- COM9 128B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:7
+  lat=10.0572866 lon=76.6207642 alt_msl_m=24.792 h_accuracy_m=4.966 sp
+[20:55:06.522] [RX <- COM9 26B TEXT]
+eed_m_s=0.394 pdop=13.68
+[20:55:06.694] [RX <- COM9 153B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:7
+  lat=10.0572875 lon=76.6207640 alt_msl_m=24.811 h_accuracy_m=5.081 speed_m_s=0.472 pdop=3.15
+[20:55:06.897] [RX <- COM9 153B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:7
+  lat=10.0572885 lon=76.6207640 alt_msl_m=24.829 h_accuracy_m=5.195 speed_m_s=0.508 pdop=3.15
+[20:55:07.068] [RX <- COM9 27B TEXT]
+[UBX] class=A id=9 len=56
+[20:55:07.084] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:7
+  lat=
+[20:55:07.099] [RX <- COM9 89B TEXT]
+10.0572885 lon=76.6207645 alt_msl_m=24.809 h_accuracy_m=5.310 speed_m_s=0.470 pdop=3.15
+[20:55:07.286] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:7
+  lat=
+[20:55:07.302] [RX <- COM9 89B TEXT]
+10.0572884 lon=76.6207645 alt_msl_m=24.804 h_accuracy_m=5.424 speed_m_s=0.105 pdop=3.15
+[20:55:07.506] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:8
+  lat=
+[20:55:07.521] [RX <- COM9 89B TEXT]
+10.0572886 lon=76.6207618 alt_msl_m=25.464 h_accuracy_m=5.517 speed_m_s=0.401 pdop=2.89
+[20:55:07.694] [RX <- COM9 153B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:8
+  lat=10.0572881 lon=76.6207592 alt_msl_m=26.107 h_accuracy_m=5.605 speed_m_s=0.121 pdop=2.89
+[20:55:07.896] [RX <- COM9 153B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:8
+  lat=10.0572863 lon=76.6207592 alt_msl_m=26.083 h_accuracy_m=5.693 speed_m_s=1.173 pdop=2.89
+[20:55:08.084] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:8
+  lat=
+[20:55:08.099] [RX <- COM9 90B TEXT]
+10.0572857 lon=76.6207597 alt_msl_m=25.946 h_accuracy_m=5.775 speed_m_s=0.589 pdop=13.68
+[20:55:08.146] [RX <- COM9 64B TEXT]
+[STATUS] rx_bytes=1075 ubx_ok=11 nmea_ok=0 checksum_errors=0 ove
+[20:55:08.162] [RX <- COM9 192B TEXT]
+rrun=0 parity=0 framing=0 break=0 fix_current=YES fix_within_5s=YES
+[RAW] first 128 of 1075 bytes: B5 62 01 07 5C 00 C0 65 35 22 EA 07 0C 0C 0F 19 06 37 26 00 00 00 FC 44 A8 2F 03 01 AA 05 A4
+[20:55:08.177] [RX <- COM9 192B TEXT]
+ 66 AB 2D C8 9E FE 05 7F EF FE FF 41 5F 00 00 FF 12 00 00 4F 32 00 00 A3 00 00 00 A4 00 00 00 30 02 00 00 E7 00 00 00 64 7D 34 00 5F 0B 00 00 9F 90 43 00 58 05 00 00 5C 40 56 2F 00 00 00 00 00
+[20:55:08.194] [RX <- COM9 102B TEXT]
+ 00 00 00 F5 E1 2E B5 62 01 07 5C 00 88 66 35 22 EA 07 0C 0C 0F 19 07 37 27 00 00 00 01 3D F9 FF 03 
+[20:55:08.287] [RX <- COM9 128B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:8
+  lat=10.0572873 lon=76.6207587 alt_msl_m=26.199 h_accuracy_m=5.876 sp
+[20:55:08.302] [RX <- COM9 26B TEXT]
+eed_m_s=0.936 pdop=13.68
+[20:55:08.506] [RX <- COM9 128B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:9
+  lat=10.0572886 lon=76.6207603 alt_msl_m=25.760 h_accuracy_m=5.976 sp
+[20:55:08.521] [RX <- COM9 26B TEXT]
+eed_m_s=0.433 pdop=13.68
+[20:55:08.693] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:9
+  lat=10.0572899 lon=76.6207598 alt_msl_m=26.041 h_accuracy_m=6.073 speed_m_s=0.680 pdop=13.68
+[20:55:08.896] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:9
+  lat=10.0572908 lon=76.6207608 alt_msl_m=25.697 h_accuracy_m=6.164 speed_m_s=0.159 pdop=13.68
+[20:55:09.084] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:9
+  lat=
+[20:55:09.100] [RX <- COM9 90B TEXT]
+10.0572905 lon=76.6207618 alt_msl_m=25.456 h_accuracy_m=6.253 speed_m_s=0.587 pdop=13.68
+[20:55:09.287] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:9
+  lat=
+[20:55:09.303] [RX <- COM9 90B TEXT]
+10.0572908 lon=76.6207633 alt_msl_m=25.032 h_accuracy_m=6.332 speed_m_s=0.210 pdop=13.68
+[20:55:09.505] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:10
+  lat
+[20:55:09.521] [RX <- COM9 91B TEXT]
+=10.0572919 lon=76.6207645 alt_msl_m=24.765 h_accuracy_m=6.410 speed_m_s=0.318 pdop=13.68
+[20:55:09.692] [RX <- COM9 155B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:10
+  lat=10.0572929 lon=76.6207666 alt_msl_m=24.309 h_accuracy_m=6.478 speed_m_s=0.283 pdop=13.68
+[20:55:09.895] [RX <- COM9 61B TEXT]
+[NAV-PVT] fix=3 INVALID sats_used=4 utc=2026-12-12 15:25:10
+[20:55:10.084] [RX <- COM9 61B TEXT]
+[NAV-PVT] fix=3 INVALID sats_used=4 utc=2026-12-12 15:25:10
+[20:55:10.131] [RX <- COM9 128B TEXT]
+[STATUS] rx_bytes=1010 ubx_ok=10 nmea_ok=0 checksum_errors=0 overrun=0 parity=0 framing=0 break=0 fix_current=NO fix_within_5s=Y
+[20:55:10.146] [RX <- COM9 192B TEXT]
+ES
+[RAW] first 128 of 1010 bytes: B5 62 01 07 5C 00 90 6D 35 22 EA 07 0C 0C 0F 19 08 37 2A 00 00 00 2B 45 A8 2F 03 01 AA 05 63 66 AB 2D C9 9E FE 05 95 F6 FE FF 57 66 00 00 F4 16 00 00 C3 3B 0
+[20:55:10.161] [RX <- COM9 128B TEXT]
+0 00 C9 02 00 00 A2 FD FF FF 5C FB FF FF A8 03 00 00 B1 9A 43 00 AF 0C 00 00 0D E1 43 00 58 05 00 00 5C 40 56 2F 00 00 00 00 00 
+[20:55:10.177] [RX <- COM9 101B TEXT]
+00 00 00 04 1B 52 B5 62 01 07 5C 00 58 6E 35 22 EA 07 0C 0C 0F 19 09 37 2A 00 00 00 32 3D F9 FF 03 
+[20:55:10.287] [RX <- COM9 61B TEXT]
+[NAV-PVT] fix=3 INVALID sats_used=4 utc=2026-12-12 15:25:10
+[20:55:10.506] [RX <- COM9 61B TEXT]
+[NAV-PVT] fix=3 INVALID sats_used=4 utc=2026-12-12 15:25:11
+[20:55:10.693] [RX <- COM9 61B TEXT]
+[NAV-PVT] fix=3 INVALID sats_used=4 utc=2026-12-12 15:25:11
+[20:55:10.895] [RX <- COM9 61B TEXT]
+[NAV-PVT] fix=3 INVALID sats_used=4 utc=2026-12-12 15:25:11
+[20:55:11.083] [RX <- COM9 61B TEXT]
+[NAV-PVT] fix=3 INVALID sats_used=4 utc=2026-12-12 15:25:11
+[20:55:11.286] [RX <- COM9 61B TEXT]
+[NAV-PVT] fix=3 INVALID sats_used=4 utc=2026-12-12 15:25:11
+[20:55:11.506] [RX <- COM9 61B TEXT]
+[NAV-PVT] fix=3 INVALID sats_used=4 utc=2026-12-12 15:25:12
+[20:55:11.692] [RX <- COM9 61B TEXT]
+[NAV-PVT] fix=3 INVALID sats_used=4 utc=2026-12-12 15:25:12
+[20:55:11.895] [RX <- COM9 61B TEXT]
+[NAV-PVT] fix=3 INVALID sats_used=4 utc=2026-12-12 15:25:12
+[20:55:12.053] [RX <- COM9 27B TEXT]
+[UBX] class=A id=9 len=56
+[20:55:12.084] [RX <- COM9 61B TEXT]
+[NAV-PVT] fix=3 INVALID sats_used=4 utc=2026-12-12 15:25:12
+[20:55:12.114] [RX <- COM9 192B TEXT]
+[STATUS] rx_bytes=1075 ubx_ok=11 nmea_ok=0 checksum_errors=0 overrun=0 parity=0 framing=0 break=0 fix_current=NO fix_within_5s=YES
+[RAW] first 128 of 1075 bytes: B5 62 01 07 5C 00 60 75 35 22
+[20:55:12.130] [RX <- COM9 128B TEXT]
+ EA 07 0C 0C 0F 19 0A 37 2D 00 00 00 61 45 A8 2F 03 00 AA 04 B5 66 AB 2D 0A 9F FE 05 73 EF FE FF 35 5F 00 00 13 1A 00 00 2F 45 0
+[20:55:12.147] [RX <- COM9 229B TEXT]
+0 00 7E FF FF FF E0 00 00 00 BB 03 00 00 03 01 00 00 B1 9A 43 00 A4 0B 00 00 B4 F2 43 00 6E 0C 00 00 5C 40 56 2F 00 00 00 00 00 00 00 00 6E 3C 7D B5 62 01 07 5C 00 28 76 35 22 EA 07 0C 0C 0F 19 0B 37 2D 00 00 00 67 3D F9 FF 03 
+[20:55:12.286] [RX <- COM9 61B TEXT]
+[NAV-PVT] fix=3 INVALID sats_used=4 utc=2026-12-12 15:25:12
+[20:55:12.505] [RX <- COM9 128B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=5 utc=2026-12-12 15:25:13
+  lat=10.0573029 lon=76.6207784 alt_msl_m=21.545 h_accuracy_m=7.106 s
+[20:55:12.520] [RX <- COM9 27B TEXT]
+peed_m_s=0.260 pdop=13.68
+[20:55:12.693] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:13
+  lat=10.0573038 lon=76.6207845 alt_msl_m=19.618 h_accuracy_m=6.977 speed_m_s=0.718 pdop=2.89
+[20:55:12.895] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:13
+  lat=10.0573031 lon=76.6207860 alt_msl_m=19.133 h_accuracy_m=6.825 speed_m_s=0.270 pdop=2.89
+[20:55:13.084] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:13
+  lat
+[20:55:13.100] [RX <- COM9 90B TEXT]
+=10.0573037 lon=76.6207883 alt_msl_m=18.353 h_accuracy_m=6.728 speed_m_s=0.598 pdop=2.89
+[20:55:13.287] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:13
+  lat
+[20:55:13.303] [RX <- COM9 90B TEXT]
+=10.0573033 lon=76.6207879 alt_msl_m=18.430 h_accuracy_m=6.602 speed_m_s=0.361 pdop=2.89
+[20:55:13.505] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:14
+  lat
+[20:55:13.521] [RX <- COM9 90B TEXT]
+=10.0573026 lon=76.6207880 alt_msl_m=18.120 h_accuracy_m=6.410 speed_m_s=0.220 pdop=2.89
+[20:55:13.693] [RX <- COM9 128B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:14
+  lat=10.0573033 lon=76.6207941 alt_msl_m=15.888 h_accuracy_m=6.208 s
+[20:55:13.709] [RX <- COM9 26B TEXT]
+peed_m_s=0.355 pdop=2.89
+[20:55:13.882] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:14
+  lat
+[20:55:13.897] [RX <- COM9 90B TEXT]
+=10.0573039 lon=76.6207995 alt_msl_m=13.906 h_accuracy_m=6.042 speed_m_s=0.357 pdop=2.89
+[20:55:14.084] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:14
+  lat
+[20:55:14.098] [RX <- COM9 192B TEXT]
+=10.0573038 lon=76.6208026 alt_msl_m=12.635 h_accuracy_m=5.840 speed_m_s=0.649 pdop=2.89
+[STATUS] rx_bytes=1010 ubx_ok=10 nmea_ok=0 checksum_errors=0 overrun=0 parity=0 framing=0 break=0 fix_
+[20:55:14.116] [RX <- COM9 192B TEXT]
+current=YES fix_within_5s=YES
+[RAW] first 128 of 1010 bytes: B5 62 01 07 5C 00 30 7D 35 22 EA 07 0C 0C 0F 19 0C 37 2F 00 00 00 99 45 A8 2F 03 00 AA 04 20 67 AB 2D 64 9F FE 05 5F E5 FE FF 21 5
+[20:55:14.130] [RX <- COM9 128B TEXT]
+5 00 00 D2 1B 00 00 12 4C 00 00 93 00 00 00 B9 FF FF FF D3 02 00 00 A3 00 00 00 B1 9A 43 00 72 08 00 00 73 06 44 00 5B 0C 00 00 
+[20:55:14.145] [RX <- COM9 128B TEXT]
+5C 40 56 2F 00 00 00 00 00 00 00 00 E6 3E 81 B5 62 01 07 5C 00 F8 7D 35 22 EA 07 0C 0C 0F 19 0D 37 2F 00 00 00 A0 3D F9 FF 03 
+[20:55:14.287] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:14
+  lat
+[20:55:14.302] [RX <- COM9 90B TEXT]
+=10.0573029 lon=76.6208029 alt_msl_m=12.220 h_accuracy_m=5.663 speed_m_s=0.403 pdop=2.89
+[20:55:14.506] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:15
+  lat
+[20:55:14.522] [RX <- COM9 89B TEXT]
+=10.0573037 lon=76.6208096 alt_msl_m=9.668 h_accuracy_m=5.465 speed_m_s=0.391 pdop=2.89
+[20:55:14.692] [RX <- COM9 153B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:15
+  lat=10.0573053 lon=76.6208201 alt_msl_m=5.834 h_accuracy_m=5.254 speed_m_s=0.318 pdop=2.89
+[20:55:14.896] [RX <- COM9 153B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:15
+  lat=10.0573052 lon=76.6208257 alt_msl_m=3.560 h_accuracy_m=5.071 speed_m_s=0.341 pdop=2.89
+[20:55:15.084] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:15
+  lat
+[20:55:15.100] [RX <- COM9 89B TEXT]
+=10.0573059 lon=76.6208319 alt_msl_m=1.057 h_accuracy_m=4.909 speed_m_s=0.294 pdop=2.89
+[20:55:15.287] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:15
+  lat
+[20:55:15.302] [RX <- COM9 90B TEXT]
+=10.0573075 lon=76.6208407 alt_msl_m=-2.401 h_accuracy_m=4.717 speed_m_s=0.619 pdop=2.89
+[20:55:15.506] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:16
+  lat
+[20:55:15.521] [RX <- COM9 90B TEXT]
+=10.0573089 lon=76.6208486 alt_msl_m=-5.549 h_accuracy_m=4.545 speed_m_s=0.248 pdop=2.89
+[20:55:15.692] [RX <- COM9 154B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:16
+  lat=10.0573096 lon=76.6208546 alt_msl_m=-8.161 h_accuracy_m=4.389 speed_m_s=0.394 pdop=2.89
+[20:55:15.897] [RX <- COM9 155B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:16
+  lat=10.0573108 lon=76.6208622 alt_msl_m=-11.271 h_accuracy_m=4.214 speed_m_s=0.472 pdop=2.89
+[20:55:16.083] [RX <- COM9 128B TEXT]
+[STATUS] rx_bytes=909 ubx_ok=9 nmea_ok=0 checksum_errors=0 overrun=0 parity=0 framing=0 break=0 fix_current=YES fix_within_5s=YE
+[20:55:16.100] [RX <- COM9 192B TEXT]
+S
+[RAW] first 128 of 909 bytes: B5 62 01 07 5C 00 00 85 35 22 EA 07 0C 0C 0F 19 0E 37 29 00 00 00 D8 45 A8 2F 03 01 EA 06 1D 68 AB 2D 65 9F FE 05 FA BF FE FF BC 2F 00 00 1F 16 00 00 F9 3A 00 
+[20:55:16.115] [RX <- COM9 192B TEXT]
+00 EA 00 00 00 48 01 00 00 F5 01 00 00 93 01 00 00 01 29 2E 00 5A 05 00 00 92 9C 40 00 21 01 00 00 5C 40 56 2F 00 00 00 00 00 00 00 00 59 25 07 B5 62 01 07 5C 00 C8 85 35 22 EA 07 0C 0C 0F 19 
+[20:55:16.130] [RX <- COM9 35B TEXT]
+0F 37 29 00 00 00 E1 3D F9 FF 03 
+[20:55:16.286] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:16
+  lat
+[20:55:16.301] [RX <- COM9 91B TEXT]
+=10.0573131 lon=76.6208750 alt_msl_m=-16.482 h_accuracy_m=3.958 speed_m_s=0.522 pdop=2.89
+[20:55:16.506] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:17
+  lat
+[20:55:16.521] [RX <- COM9 91B TEXT]
+=10.0573142 lon=76.6208799 alt_msl_m=-18.455 h_accuracy_m=3.849 speed_m_s=0.491 pdop=2.89
+[20:55:16.692] [RX <- COM9 128B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:17
+  lat=10.0573168 lon=76.6208852 alt_msl_m=-20.419 h_accuracy_m=3.731 
+[20:55:16.708] [RX <- COM9 27B TEXT]
+speed_m_s=0.566 pdop=2.89
+[20:55:16.896] [RX <- COM9 155B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:17
+  lat=10.0573196 lon=76.6208914 alt_msl_m=-22.652 h_accuracy_m=3.592 speed_m_s=0.675 pdop=2.89
+[20:55:17.054] [RX <- COM9 27B TEXT]
+[UBX] class=A id=9 len=56
+[20:55:17.084] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:17
+  lat
+[20:55:17.099] [RX <- COM9 91B TEXT]
+=10.0573226 lon=76.6208976 alt_msl_m=-24.900 h_accuracy_m=3.457 speed_m_s=0.509 pdop=2.89
+[20:55:17.287] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:17
+  lat
+[20:55:17.302] [RX <- COM9 91B TEXT]
+=10.0573258 lon=76.6209025 alt_msl_m=-26.628 h_accuracy_m=3.329 speed_m_s=0.647 pdop=2.89
+[20:55:17.505] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:18
+  lat
+[20:55:17.521] [RX <- COM9 91B TEXT]
+=10.0573283 lon=76.6209057 alt_msl_m=-27.783 h_accuracy_m=3.228 speed_m_s=0.644 pdop=2.89
+[20:55:17.692] [RX <- COM9 128B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:18
+  lat=10.0573302 lon=76.6209071 alt_msl_m=-28.427 h_accuracy_m=3.193 
+[20:55:17.709] [RX <- COM9 27B TEXT]
+speed_m_s=0.621 pdop=2.89
+[20:55:17.896] [RX <- COM9 155B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:18
+  lat=10.0573320 lon=76.6209075 alt_msl_m=-28.750 h_accuracy_m=3.164 speed_m_s=0.540 pdop=2.89
+[20:55:18.068] [RX <- COM9 192B TEXT]
+[STATUS] rx_bytes=975 ubx_ok=10 nmea_ok=0 checksum_errors=0 overrun=0 parity=0 framing=0 break=0 fix_current=YES fix_within_5s=YES
+[RAW] first 128 of 975 bytes: B9 B5 62 01 07 5C 00 D0 8C 35 
+[20:55:18.084] [RX <- COM9 192B TEXT]
+22 EA 07 0C 0C 0F 19 10 37 22 00 00 00 32 46 A8 2F 03 01 EA 06 EE 6A AB 2D CB 9F FE 05 DC 4F FE FF 9E BF FF FF 76 0F 00 00 51 24 00 00 26 00 00 00 08 02 00 00 A7 05 00 00 0A 02 00 00 99 5B 63 
+[20:55:18.099] [RX <- COM9 164B TEXT]
+00 4B 05 00 00 24 75 44 00 21 01 00 00 5C 40 56 2F 00 00 00 00 00 00 00 00 BD F2 1E B5 62 01 07 5C 00 98 8D 35 22 EA 07 0C 0C 0F 19 11 37 22 00 00 00 3B 3E F9 FF 
+[20:55:18.287] [RX <- COM9 128B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:18
+  lat=10.0573346 lon=76.6209078 alt_msl_m=-29.058 h_accuracy_m=3.114 
+[20:55:18.303] [RX <- COM9 27B TEXT]
+speed_m_s=0.455 pdop=2.89
+[20:55:18.506] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:19
+  lat
+[20:55:18.521] [RX <- COM9 91B TEXT]
+=10.0573367 lon=76.6209089 alt_msl_m=-29.428 h_accuracy_m=3.087 speed_m_s=0.390 pdop=2.89
+[20:55:18.694] [RX <- COM9 155B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:19
+  lat=10.0573387 lon=76.6209099 alt_msl_m=-29.801 h_accuracy_m=3.069 speed_m_s=0.263 pdop=2.89
+[20:55:18.896] [RX <- COM9 155B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:19
+  lat=10.0573405 lon=76.6209105 alt_msl_m=-30.083 h_accuracy_m=3.046 speed_m_s=0.259 pdop=2.89
+[20:55:19.084] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:19
+  lat
+[20:55:19.099] [RX <- COM9 91B TEXT]
+=10.0573420 lon=76.6209098 alt_msl_m=-30.001 h_accuracy_m=3.079 speed_m_s=0.350 pdop=2.89
+[20:55:19.286] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:19
+  lat
+[20:55:19.303] [RX <- COM9 91B TEXT]
+=10.0573433 lon=76.6209084 alt_msl_m=-29.656 h_accuracy_m=3.147 speed_m_s=0.188 pdop=2.89
+[20:55:19.506] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:20
+  lat
+[20:55:19.522] [RX <- COM9 91B TEXT]
+=10.0573455 lon=76.6209087 alt_msl_m=-29.780 h_accuracy_m=3.182 speed_m_s=0.264 pdop=2.89
+[20:55:19.692] [RX <- COM9 128B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:20
+  lat=10.0573479 lon=76.6209101 alt_msl_m=-30.087 h_accuracy_m=3.171 
+[20:55:19.709] [RX <- COM9 27B TEXT]
+speed_m_s=0.299 pdop=2.89
+[20:55:19.897] [RX <- COM9 155B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:20
+  lat=10.0573502 lon=76.6209109 alt_msl_m=-30.309 h_accuracy_m=3.199 speed_m_s=0.397 pdop=2.89
+[20:55:20.037] [RX <- COM9 64B TEXT]
+[STATUS] rx_bytes=910 ubx_ok=9 nmea_ok=0 checksum_errors=0 overr
+[20:55:20.052] [RX <- COM9 192B TEXT]
+un=0 parity=0 framing=0 break=0 fix_current=YES fix_within_5s=YES
+[RAW] first 128 of 910 bytes: 96 B5 62 01 07 5C 00 A0 94 35 22 EA 07 0C 0C 0F 19 12 37 1F 00 00 00 7A 46 A8 2F 03 01 EA 06 36
+[20:55:20.068] [RX <- COM9 128B TEXT]
+ 6C AB 2D A2 A0 FE 05 BB 1E FE FF 7E 8E FF FF 2A 0C 00 00 4E 1B 00 00 13 01 00 00 6B 01 00 00 FE 02 00 00 C7 01 00 00 D2 F9 5B 0
+[20:55:20.083] [RX <- COM9 128B TEXT]
+0 85 04 00 00 13 F1 3B 00 21 01 00 00 5C 40 56 2F 00 00 00 00 00 00 00 00 CA AE 46 B5 62 01 07 5C 00 68 95 35 22 EA 07 0C 0C 0F 
+[20:55:20.100] [RX <- COM9 62B TEXT]
+19 13 37 1F 00 00 00 81 3E F9 FF 
+[UBX] class=1 id=4 len=18
+[20:55:20.287] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:20
+  lat
+[20:55:20.303] [RX <- COM9 91B TEXT]
+=10.0573543 lon=76.6209126 alt_msl_m=-30.410 h_accuracy_m=3.171 speed_m_s=0.279 pdop=2.89
+[20:55:20.506] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:21
+  lat
+[20:55:20.521] [RX <- COM9 91B TEXT]
+=10.0573561 lon=76.6209129 alt_msl_m=-30.340 h_accuracy_m=3.165 speed_m_s=0.314 pdop=2.89
+[20:55:20.692] [RX <- COM9 128B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:21
+  lat=10.0573577 lon=76.6209120 alt_msl_m=-29.888 h_accuracy_m=3.191 
+[20:55:20.708] [RX <- COM9 27B TEXT]
+speed_m_s=0.283 pdop=2.89
+[20:55:20.896] [RX <- COM9 155B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:21
+  lat=10.0573597 lon=76.6209122 alt_msl_m=-29.762 h_accuracy_m=3.213 speed_m_s=0.221 pdop=2.89
+[20:55:21.083] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:21
+  lat
+[20:55:21.099] [RX <- COM9 91B TEXT]
+=10.0573611 lon=76.6209117 alt_msl_m=-29.443 h_accuracy_m=3.213 speed_m_s=0.212 pdop=2.89
+[20:55:21.287] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:21
+  lat
+[20:55:21.302] [RX <- COM9 91B TEXT]
+=10.0573626 lon=76.6209115 alt_msl_m=-29.260 h_accuracy_m=3.220 speed_m_s=0.092 pdop=2.89
+[20:55:21.505] [RX <- COM9 64B TEXT]
+[NAV-PVT] fix=3 VALID sats_used=6 utc=2026-12-12 15:25:22
+  lat
+[20:55:21.521] [RX <- COM9 91B TEXT]
+=10.0573644 lon=76.6209114 alt_msl_m=-29.126 h_accuracy_m=3.231 speed_m_s=0.077 pdop=2.89

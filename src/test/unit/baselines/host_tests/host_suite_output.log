@@ -1,0 +1,257 @@
+=== ARIES Fast Host Run (batch=all, jobs=6, ccache=True, cov=True) ===
+build_s=182.89 exec_s=5.22 wall_s=188.11 make_rc=0
+
+--- C++ aries_adc_i2c_battery_unittest: PASS (pass=7 fail=0 skip=0, 0.09s) ---
+--- C++ aries_atomics_unittest: PASS (pass=14 fail=0 skip=0, 0.052s) ---
+--- C++ aries_bus_gpio_trap_edge_unittest: PASS (pass=12 fail=0 skip=0, 0.059s) ---
+--- C++ aries_cli_entry_unittest: PASS (pass=20 fail=0 skip=0, 0.037s) ---
+--- C++ aries_config_flash_unittest: PASS (pass=26 fail=0 skip=0, 0.079s) ---
+--- C++ aries_dual_usb_boot_unittest: PASS (pass=5 fail=0 skip=0, 0.07s) ---
+--- C++ aries_dual_usb_mavlink_unittest: PASS (pass=20 fail=0 skip=0, 0.035s) ---
+--- C++ aries_er8_uart1_bench_unittest: PASS (pass=5 fail=0 skip=0, 0.019s) ---
+--- C++ aries_exti_unittest: PASS (pass=24 fail=0 skip=0, 0.027s) ---
+--- C++ aries_fc_flight_safety_unittest: PASS (pass=12 fail=0 skip=0, 0.053s) ---
+--- C++ aries_icm42688p_unittest: PASS (pass=22 fail=0 skip=0, 0.019s) ---
+--- C++ aries_imu_pipeline_integration_unittest: PASS (pass=6 fail=0 skip=0, 0.07s) ---
+--- C++ aries_ina219_battery_unittest: PASS (pass=15 fail=0 skip=0, 0.046s) ---
+--- C++ aries_ina219_serial_probe_unittest: PASS (pass=3 fail=0 skip=0, 0.041s) ---
+--- C++ aries_integration_unittest: PASS (pass=19 fail=0 skip=0, 0.019s) ---
+--- C++ aries_io_unittest: PASS (pass=20 fail=0 skip=0, 0.029s) ---
+--- C++ aries_linker_unittest: PASS (pass=13 fail=0 skip=0, 0.027s) ---
+--- C++ aries_m10_configurator_only_unittest: PASS (pass=13 fail=0 skip=0, 0.042s) ---
+--- C++ aries_m10_gps_bench_unittest: PASS (pass=5 fail=0 skip=0, 0.019s) ---
+--- C++ aries_m10_gps_msp_unittest: PASS (pass=13 fail=0 skip=0, 0.043s) ---
+--- C++ aries_m10_gps_probe_unittest: PASS (pass=2 fail=0 skip=0, 0.035s) ---
+--- C++ aries_m10_gps_startup_unittest: PASS (pass=3 fail=0 skip=0, 0.033s) ---
+--- C++ aries_m10_mavlink_boot_unittest: PASS (pass=9 fail=0 skip=0, 0.062s) ---
+--- C++ aries_mcu_excludes_unittest: PASS (pass=5 fail=0 skip=0, 0.015s) ---
+--- C++ aries_msp_cli_full_protocol_unittest: PASS (pass=10 fail=0 skip=0, 0.058s) ---
+--- C++ aries_msp_cli_protocol_edge_unittest: PASS (pass=16 fail=0 skip=0, 0.063s) ---
+--- C++ aries_msp_handshake_unittest: PASS (pass=18 fail=0 skip=0, 0.028s) ---
+--- C++ aries_pg_bounds_unittest: PASS (pass=14 fail=0 skip=0, 0.042s) ---
+--- C++ aries_pg_eeprom_migration_unittest: PASS (pass=13 fail=0 skip=0, 0.045s) ---
+--- C++ aries_phase10_integration_unittest: PASS (pass=21 fail=0 skip=0, 0.682s) ---
+--- C++ aries_phase10_logger_unittest: PASS (pass=29 fail=0 skip=0, 0.204s) ---
+--- C++ aries_phase3_opt_unittest: PASS (pass=6 fail=0 skip=0, 0.053s) ---
+--- C++ aries_phase4_opt_unittest: PASS (pass=6 fail=0 skip=0, 0.074s) ---
+--- C++ aries_phase5_opt_unittest: PASS (pass=6 fail=0 skip=0, 0.079s) ---
+--- C++ aries_phase6_i2c_sensors_unittest: PASS (pass=18 fail=0 skip=0, 0.08s) ---
+--- C++ aries_phase7_nav_pvt_unittest: PASS (pass=9 fail=0 skip=0, 0.045s) ---
+--- C++ aries_phase7_ppm_unittest: PASS (pass=5 fail=0 skip=0, 0.034s) ---
+--- C++ aries_phase8_mavlink_boot_unittest: PASS (pass=6 fail=0 skip=0, 0.071s) ---
+--- C++ aries_phase8_mavlink_unittest: PASS (pass=17 fail=0 skip=0, 0.049s) ---
+--- C++ aries_phase9_rate_and_nav_unittest: PASS (pass=3 fail=0 skip=0, 0.087s) ---
+--- C++ aries_preflight_uart_msp_unittest: PASS (pass=21 fail=0 skip=0, 0.069s) ---
+--- C++ aries_pwm_motor_unittest: PASS (pass=37 fail=0 skip=0, 0.049s) ---
+--- C++ aries_replay_loader_unittest: PASS (pass=6 fail=0 skip=0, 0.365s) ---
+--- C++ aries_rx_crsf_unittest: PASS (pass=48 fail=0 skip=0, 0.093s) ---
+--- C++ aries_rx_link_failsafe_edge_unittest: PASS (pass=14 fail=0 skip=0, 0.057s) ---
+--- C++ aries_rx_no_gyro_scheduler_unittest: PASS (pass=7 fail=0 skip=0, 0.094s) ---
+--- C++ aries_scheduler_integration_unittest: PASS (pass=16 fail=0 skip=0, 0.19s) ---
+--- C++ aries_silicon_runtime_edge_unittest: PASS (pass=13 fail=0 skip=0, 0.019s) ---
+--- C++ aries_spi_hw_unittest: PASS (pass=32 fail=0 skip=0, 0.042s) ---
+--- C++ aries_startup_unittest: PASS (pass=9 fail=0 skip=0, 0.043s) ---
+--- C++ aries_system_time_unittest: PASS (pass=25 fail=0 skip=0, 0.08s) ---
+--- C++ aries_target_config_unittest: PASS (pass=14 fail=0 skip=0, 0.021s) ---
+--- C++ aries_thin_probe_unittest: PASS (pass=14 fail=0 skip=0, 0.09s) ---
+--- C++ aries_uart_hw_unittest: PASS (pass=21 fail=0 skip=0, 0.048s) ---
+--- C++ aries_uart_rx_unittest: PASS (pass=29 fail=0 skip=0, 0.16s) ---
+--- C++ aries_uart_tx_drain_unittest: PASS (pass=30 fail=0 skip=0, 0.191s) ---
+--- C++ scheduler_unittest: PASS (pass=20 fail=0 skip=0, 0.025s) ---
+--- C++ gps_conversion_unittest: PASS (pass=2 fail=0 skip=0, 0.097s) ---
+--- C++ compass_ist8310_unittest: PASS (pass=12 fail=0 skip=0, 0.103s) ---
+--- C++ baro_bmp388_unittest: PASS (pass=2 fail=0 skip=0, 0.027s) ---
+--- C++ baro_bmp280_unittest: PASS (pass=7 fail=0 skip=0, 0.03s) ---
+--- PY src/test/unit/aries_build_verify_script_unittest.py: PASS (pass=6 fail=0 skip=0, 3.578s) ---
+--- PY src/test/unit/aries_com_proxy_unittest.py: PASS (pass=14 fail=0 skip=0, 0.221s) ---
+--- PY src/test/unit/aries_er8_capture_unittest.py: PASS (pass=10 fail=0 skip=0, 0.27s) ---
+--- PY src/test/unit/aries_phase10_artifact_unittest.py: FAIL (pass=0 fail=16 skip=0, 0.221s) ---
+
+test_all_four_variants_have_explicitly_named_pairs (src.test.unit.aries_phase10_artifact_unittest.Phase10ArtifactTest) ... test_each_bin_matches_loadable_bytes_from_its_paired_elf (src.test.unit.aries_phase10_artifact_unittest.Phase10ArtifactTest) ... FAIL
+test_flashable_names_always_identify_the_protocol_profile (src.test.unit.aries_phase10_artifact_unittest.Phase10ArtifactTest) ... test_handoff_manifest_lists_the_sha256_of_every_pair (src.test.unit.aries_phase10_artifact_unittest.Phase10ArtifactTest) ... FAIL
+test_linked_protocol_and_probe_symbols_match_each_artifact_name (src.test.unit.aries_phase10_artifact_unittest.Phase10ArtifactTest) ... FAIL
+test_scheduled_stack_check_has_a_body_in_every_firmware_profile (src.test.unit.aries_phase10_artifact_unittest.Phase10ArtifactTest) ... 
+======================================================================
+FAIL: test_all_four_variants_have_explicitly_named_pairs (src.test.unit.aries_phase10_artifact_unittest.Phase10ArtifactTest) (variant='bench', suffix='bin')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/ivan/Desktop/betaflight/src/test/unit/aries_phase10_artifact_unittest.py", line 40, in test_all_four_variants_have_explicitly_named_pairs
+    self.artifact(variant, suffix)
+  File "/home/ivan/Desktop/betaflight/src/test/unit/aries_phase10_artifact_unittest.py", line 33, in artifact
+    self.assertTrue(path.is_file(), f"Missing Phase 10 artifact: {path}")
+AssertionError: False is not true : Missing Phase 10 artifact: /home/ivan/Desktop/betaflight/tempfiles/phase_10/betaflight_ARIESV3_bench.bin
+
+======================================================================
+FAIL: test_all_four_variants_have_explicitly_named_pairs (src.test.unit.aries_phase10_artifact_unittest.Phase10ArtifactTest) (variant='bench', suffix='elf')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/ivan/Desktop/betaflight/src/test/unit/aries_phase10_artifact_unittest.py", line 40, in test_all_four_variants_have_explicitly_named_pairs
+    self.artifact(variant, suffix)
+  File "/home/ivan/Desktop/betaflight/src/test/unit/aries_phase10_artifact_unittest.py", line 33, in artifact
+    self.assertTrue(path.is_file(), f"Missing Phase 10 artifact: {path}")
+AssertionError: False is not true : Missing Phase 10 artifact: /home/ivan/Desktop/betaflight/tempfiles/phase_10/betaflight_ARIESV3_bench.elf
+
+======================================================================
+FAIL: test_all_four_variants_have_explicitly_named_pairs (src.test.unit.aries_phase10_artifact_unittest.Phase10ArtifactTest) (variant='bench_thin_probe', suffix='bin')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/ivan/Desktop/betaflight/src/test/unit/aries_phase10_artifact_unittest.py", line 40, in test_all_four_variants_have_explicitly_named_pairs
+    self.artifact(variant, suffix)
+  File "/home/ivan/Desktop/betaflight/src/test/unit/aries_phase10_artifact_unittest.py", line 33, in artifact
+    self.assertTrue(path.is_file(), f"Missing Phase 10 artifact: {path}")
+AssertionError: False is not true : Missing Phase 10 artifact: /home/ivan/Desktop/betaflight/tempfiles/phase_10/betaflight_ARIESV3_bench_thin_probe.bin
+
+======================================================================
+FAIL: test_all_four_variants_have_explicitly_named_pairs (src.test.unit.aries_phase10_artifact_unittest.Phase10ArtifactTest) (variant='bench_thin_probe', suffix='elf')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/ivan/Desktop/betaflight/src/test/unit/aries_phase10_artifact_unittest.py", line 40, in test_all_four_variants_have_explicitly_named_pairs
+    self.artifact(variant, suffix)
+  File "/home/ivan/Desktop/betaflight/src/test/unit/aries_phase10_artifact_unittest.py", line 33, in artifact
+    self.assertTrue(path.is_file(), f"Missing Phase 10 artifact: {path}")
+AssertionError: False is not true : Missing Phase 10 artifact: /home/ivan/Desktop/betaflight/tempfiles/phase_10/betaflight_ARIESV3_bench_thin_probe.elf
+
+======================================================================
+FAIL: test_all_four_variants_have_explicitly_named_pairs (src.test.unit.aries_phase10_artifact_unittest.Phase10ArtifactTest) (variant='mavlink_only', suffix='bin')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/ivan/Desktop/betaflight/src/test/unit/aries_phase10_artifact_unittest.py", line 40, in test_all_four_variants_have_explicitly_named_pairs
+    self.artifact(variant, suffix)
+  File "/home/ivan/Desktop/betaflight/src/test/unit/aries_phase10_artifact_unittest.py", line 33, in artifact
+    self.assertTrue(path.is_file(), f"Missing Phase 10 artifact: {path}")
+AssertionError: False is not true : Missing Phase 10 artifact: /home/ivan/Desktop/betaflight/tempfiles/phase_10/betaflight_ARIESV3_mavlink_only.bin
+
+======================================================================
+FAIL: test_all_four_variants_have_explicitly_named_pairs (src.test.unit.aries_phase10_artifact_unittest.Phase10ArtifactTest) (variant='mavlink_only', suffix='elf')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/ivan/Desktop/betaflight/src/test/unit/aries_phase10_artifact_unittest.py", line 40, in test_all_four_variants_have_explicitly_named_pairs
+    self.artifact(variant, suffix)
+  File "/home/ivan/Desktop/betaflight/src/test/unit/aries_phase10_artifact_unittest.py", line 33, in artifact
+    self.assertTrue(path.is_file(), f"Missing Phase 10 artifact: {path}")
+AssertionError: False is not true : Missing Phase 10 artifact: /home/ivan/Desktop/betaflight/tempfiles/phase_10/betaflight_ARIESV3_mavlink_only.elf
+
+======================================================================
+FAIL: test_all_four_variants_have_explicitly_named_pairs (src.test.unit.aries_phase10_artifact_unittest.Phase10ArtifactTest) (variant='mavlink_only_thin_probe', suffix='bin')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/ivan/Desktop/betaflight/src/test/unit/aries_phase10_artifact_unittest.py", line 40, in test_all_four_variants_have_explicitly_named_pairs
+    self.artifact(variant, suffix)
+  File "/home/ivan/Desktop/betaflight/src/test/unit/aries_phase10_artifact_unittest.py", line 33, in artifact
+    self.assertTrue(path.is_file(), f"Missing Phase 10 artifact: {path}")
+AssertionError: False is not true : Missing Phase 10 artifact: /home/ivan/Desktop/betaflight/tempfiles/phase_10/betaflight_ARIESV3_mavlink_only_thin_probe.bin
+
+======================================================================
+FAIL: test_all_four_variants_have_explicitly_named_pairs (src.test.unit.aries_phase10_artifact_unittest.Phase10ArtifactTest) (variant='mavlink_only_thin_probe', suffix='elf')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/ivan/Desktop/betaflight/src/test/unit/aries_phase10_artifact_unittest.py", line 40, in test_all_four_variants_have_explicitly_named_pairs
+    self.artifact(variant, suffix)
+  File "/home/ivan/Desktop/betaflight/src/test/unit/aries_phase10_artifact_unittest.py", line 33, in artifact
+    self.assertTrue(path.is_file(), f"Missing Phase 10 artifact: {path}")
+AssertionError: False is not true : Missing Phase 10 artifact: /home/ivan/Desktop/betaflight/tempfiles/phase_10/betaflight_ARIESV3_mavlink_only_thin_probe.elf
+
+======================================================================
+FAIL: test_each_bin_matches_loadable_bytes_from_its_paired_elf (src.test.unit.aries_phase10_artifact_unittest.Phase10ArtifactTest)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/ivan/Desktop/betaflight/src/test/unit/aries_phase10_artifact_unittest.py", line 50, in test_each_bin_matches_loadable_bytes_from_its_paired_elf
+    self.assertIsNotNone(objcopy, "Select the project's RISC-V binutils with RISCV_TOOLCHAIN_PATH")
+AssertionError: unexpectedly None : Select the project's RISC-V binutils with RISCV_TOOLCHAIN_PATH
+
+======================================================================
+FAIL: test_flashable_names_always_identify_the_protocol_profile (src.test.unit.aries_phase10_artifact_unittest.Phase10ArtifactTest) (stem='betaflight_ARIESV3')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/ivan/Desktop/betaflight/src/test/unit/aries_phase10_artifact_unittest.py", line 45, in test_flashable_names_always_identify_the_protocol_profile
+    self.assertFalse((ARTIFACT_DIR / f"{stem}.bin").exists(),
+AssertionError: True is not false : Ambiguous flash choice in Phase 10 staging: betaflight_ARIESV3.bin
+
+======================================================================
+FAIL: test_handoff_manifest_lists_the_sha256_of_every_pair (src.test.unit.aries_phase10_artifact_unittest.Phase10ArtifactTest)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/ivan/Desktop/betaflight/src/test/unit/aries_phase10_artifact_unittest.py", line 84, in test_handoff_manifest_lists_the_sha256_of_every_pair
+    self.assertTrue(manifest.is_file(), f"Missing hash manifest: {manifest}")
+AssertionError: False is not true : Missing hash manifest: /home/ivan/Desktop/betaflight/tempfiles/phase_10/SHA256SUMS
+
+======================================================================
+FAIL: test_linked_protocol_and_probe_symbols_match_each_artifact_name (src.test.unit.aries_phase10_artifact_unittest.Phase10ArtifactTest)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/ivan/Desktop/betaflight/src/test/unit/aries_phase10_artifact_unittest.py", line 65, in test_linked_protocol_and_probe_symbols_match_each_artifact_name
+    self.assertIsNotNone(readelf, "Select the project's RISC-V binutils with RISCV_TOOLCHAIN_PATH")
+AssertionError: unexpectedly None : Select the project's RISC-V binutils with RISCV_TOOLCHAIN_PATH
+
+======================================================================
+FAIL: test_scheduled_stack_check_has_a_body_in_every_firmware_profile (src.test.unit.aries_phase10_artifact_unittest.Phase10ArtifactTest) (variant='bench')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/ivan/Desktop/betaflight/src/test/unit/aries_phase10_artifact_unittest.py", line 103, in test_scheduled_stack_check_has_a_body_in_every_firmware_profile
+    elf = parse_elf32_header_and_sections(self.artifact(variant, "elf"))
+  File "/home/ivan/Desktop/betaflight/src/test/unit/aries_phase10_artifact_unittest.py", line 33, in artifact
+    self.assertTrue(path.is_file(), f"Missing Phase 10 artifact: {path}")
+AssertionError: False is not true : Missing Phase 10 artifact: /home/ivan/Desktop/betaflight/tempfiles/phase_10/betaflight_ARIESV3_bench.elf
+
+======================================================================
+FAIL: test_scheduled_stack_check_has_a_body_in_every_firmware_profile (src.test.unit.aries_phase10_artifact_unittest.Phase10ArtifactTest) (variant='bench_thin_probe')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/ivan/Desktop/betaflight/src/test/unit/aries_phase10_artifact_unittest.py", line 103, in test_scheduled_stack_check_has_a_body_in_every_firmware_profile
+    elf = parse_elf32_header_and_sections(self.artifact(variant, "elf"))
+  File "/home/ivan/Desktop/betaflight/src/test/unit/aries_phase10_artifact_unittest.py", line 33, in artifact
+    self.assertTrue(path.is_file(), f"Missing Phase 10 artifact: {path}")
+AssertionError: False is not true : Missing Phase 10 artifact: /home/ivan/Desktop/betaflight/tempfiles/phase_10/betaflight_ARIESV3_bench_thin_probe.elf
+
+======================================================================
+FAIL: test_scheduled_stack_check_has_a_body_in_every_firmware_profile (src.test.unit.aries_phase10_artifact_unittest.Phase10ArtifactTest) (variant='mavlink_only')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/ivan/Desktop/betaflight/src/test/unit/aries_phase10_artifact_unittest.py", line 103, in test_scheduled_stack_check_has_a_body_in_every_firmware_profile
+    elf = parse_elf32_header_and_sections(self.artifact(variant, "elf"))
+  File "/home/ivan/Desktop/betaflight/src/test/unit/aries_phase10_artifact_unittest.py", line 33, in artifact
+    self.assertTrue(path.is_file(), f"Missing Phase 10 artifact: {path}")
+AssertionError: False is not true : Missing Phase 10 artifact: /home/ivan/Desktop/betaflight/tempfiles/phase_10/betaflight_ARIESV3_mavlink_only.elf
+
+======================================================================
+FAIL: test_scheduled_stack_check_has_a_body_in_every_firmware_profile (src.test.unit.aries_phase10_artifact_unittest.Phase10ArtifactTest) (variant='mavlink_only_thin_probe')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/ivan/Desktop/betaflight/src/test/unit/aries_phase10_artifact_unittest.py", line 103, in test_scheduled_stack_check_has_a_body_in_every_firmware_profile
+    elf = parse_elf32_header_and_sections(self.artifact(variant, "elf"))
+  File "/home/ivan/Desktop/betaflight/src/test/unit/aries_phase10_artifact_unittest.py", line 33, in artifact
+    self.assertTrue(path.is_file(), f"Missing Phase 10 artifact: {path}")
+AssertionError: False is not true : Missing Phase 10 artifact: /home/ivan/Desktop/betaflight/tempfiles/phase_10/betaflight_ARIESV3_mavlink_only_thin_probe.elf
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.005s
+
+FAILED (failures=16)
+
+--- PY src/test/unit/aries_phase8_bench_unittest.py: PASS (pass=31 fail=0 skip=0, 4.428s) ---
+--- PY src/test/unit/aries_replay_fake_bytes_unittest.py: PASS (pass=9 fail=0 skip=0, 0.245s) ---
+
+=== TOTALS ===
+{
+  "batch": "all",
+  "jobs": 6,
+  "ccache": true,
+  "coverage": true,
+  "shuffle": false,
+  "build_s": 182.89,
+  "exec_s": 5.22,
+  "wall_s": 188.11,
+  "make_rc": 0,
+  "cpp_suites_total": 61,
+  "cpp_suites_pass": 61,
+  "cpp_suites_fail": 0,
+  "cpp_tests_pass": 869,
+  "cpp_tests_fail": 0,
+  "cpp_tests_skip": 0,
+  "py_suites_total": 6,
+  "py_suites_pass": 5,
+  "py_suites_fail": 1,
+  "py_tests_pass": 70,
+  "py_tests_fail": 16,
+  "py_tests_skip": 0
+}

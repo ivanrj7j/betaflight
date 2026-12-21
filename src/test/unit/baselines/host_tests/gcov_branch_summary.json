@@ -1,0 +1,280 @@
+{
+  "note": "Per-file best single-suite gcov coverage (not union across suites); baseline floor before decoupling.",
+  "files_covered": 30,
+  "files_requested": 31,
+  "missing_gcda_files": [
+    "gyro_init.c"
+  ],
+  "coverage": [
+    {
+      "file": "accgyro_mpu.c",
+      "suite": "aries_spi_hw_unittest/drivers/accgyro",
+      "best_suite_line_pct": 10.76,
+      "lines_total": 158,
+      "best_suite_branch_exec_pct": 13.33,
+      "best_suite_branch_taken_pct": 6.67,
+      "branches_total": 45
+    },
+    {
+      "file": "accgyro_spi_icm426xx.c",
+      "suite": "aries_bus_gpio_trap_edge_unittest/drivers/accgyro",
+      "best_suite_line_pct": 15.29,
+      "lines_total": 170,
+      "best_suite_branch_exec_pct": 17.86,
+      "best_suite_branch_taken_pct": 7.14,
+      "branches_total": 84
+    },
+    {
+      "file": "adc_aries.c",
+      "suite": "aries_phase6_i2c_sensors_unittest/aries",
+      "best_suite_line_pct": 89.19,
+      "lines_total": 111,
+      "best_suite_branch_exec_pct": 100.0,
+      "best_suite_branch_taken_pct": 71.64,
+      "branches_total": 67
+    },
+    {
+      "file": "barometer.c",
+      "suite": "aries_phase6_i2c_sensors_unittest/sensors",
+      "best_suite_line_pct": 71.26,
+      "lines_total": 174,
+      "best_suite_branch_exec_pct": 91.43,
+      "best_suite_branch_taken_pct": 60.0,
+      "branches_total": 70
+    },
+    {
+      "file": "barometer_bmp388.c",
+      "suite": "aries_phase6_i2c_sensors_unittest/drivers/barometer",
+      "best_suite_line_pct": 85.52,
+      "lines_total": 145,
+      "best_suite_branch_exec_pct": 95.65,
+      "best_suite_branch_taken_pct": 58.7,
+      "branches_total": 46
+    },
+    {
+      "file": "battery.c",
+      "suite": "aries_ina219_battery_unittest/sensors",
+      "best_suite_line_pct": 59.42,
+      "lines_total": 276,
+      "best_suite_branch_exec_pct": 58.71,
+      "best_suite_branch_taken_pct": 36.13,
+      "branches_total": 155
+    },
+    {
+      "file": "bus_i2c_aries.c",
+      "suite": "aries_phase6_i2c_sensors_unittest/aries",
+      "best_suite_line_pct": 89.89,
+      "lines_total": 356,
+      "best_suite_branch_exec_pct": 94.67,
+      "best_suite_branch_taken_pct": 70.67,
+      "branches_total": 225
+    },
+    {
+      "file": "bus_i2c_busdev.c",
+      "suite": "aries_phase6_i2c_sensors_unittest/drivers",
+      "best_suite_line_pct": 74.29,
+      "lines_total": 70,
+      "best_suite_branch_exec_pct": 88.89,
+      "best_suite_branch_taken_pct": 50.0,
+      "branches_total": 36
+    },
+    {
+      "file": "bus_spi_aries.c",
+      "suite": "aries_spi_hw_unittest/aries",
+      "best_suite_line_pct": 81.17,
+      "lines_total": 154,
+      "best_suite_branch_exec_pct": 88.7,
+      "best_suite_branch_taken_pct": 61.74,
+      "branches_total": 115
+    },
+    {
+      "file": "compass.c",
+      "suite": "aries_phase6_i2c_sensors_unittest/sensors",
+      "best_suite_line_pct": 45.79,
+      "lines_total": 214,
+      "best_suite_branch_exec_pct": 41.54,
+      "best_suite_branch_taken_pct": 26.15,
+      "branches_total": 130
+    },
+    {
+      "file": "compass_ist8310.c",
+      "suite": "compass_ist8310_unittest/drivers/compass",
+      "best_suite_line_pct": 72.37,
+      "lines_total": 76,
+      "best_suite_branch_exec_pct": 76.74,
+      "best_suite_branch_taken_pct": 65.12,
+      "branches_total": 43
+    },
+    {
+      "file": "compass_lis3mdl.c",
+      "suite": "aries_phase6_i2c_sensors_unittest/drivers/compass",
+      "best_suite_line_pct": 97.5,
+      "lines_total": 40,
+      "best_suite_branch_exec_pct": 100.0,
+      "best_suite_branch_taken_pct": 68.75,
+      "branches_total": 16
+    },
+    {
+      "file": "config.c",
+      "suite": "aries_dual_usb_boot_unittest/config",
+      "best_suite_line_pct": 62.62,
+      "lines_total": 313,
+      "best_suite_branch_exec_pct": 78.35,
+      "best_suite_branch_taken_pct": 45.88,
+      "branches_total": 194
+    },
+    {
+      "file": "crsf.c",
+      "suite": "aries_rx_crsf_unittest/rx",
+      "best_suite_line_pct": 94.89,
+      "lines_total": 235,
+      "best_suite_branch_exec_pct": 100.0,
+      "best_suite_branch_taken_pct": 78.63,
+      "branches_total": 117
+    },
+    {
+      "file": "current.c",
+      "suite": "aries_ina219_battery_unittest/sensors",
+      "best_suite_line_pct": 80.49,
+      "lines_total": 41,
+      "best_suite_branch_exec_pct": 85.71,
+      "best_suite_branch_taken_pct": 42.86,
+      "branches_total": 14
+    },
+    {
+      "file": "exti_aries.c",
+      "suite": "aries_exti_unittest/aries",
+      "best_suite_line_pct": 85.71,
+      "lines_total": 98,
+      "best_suite_branch_exec_pct": 100.0,
+      "best_suite_branch_taken_pct": 62.9,
+      "branches_total": 62
+    },
+    {
+      "file": "failsafe.c",
+      "suite": "aries_rx_link_failsafe_edge_unittest/flight",
+      "best_suite_line_pct": 85.55,
+      "lines_total": 173,
+      "best_suite_branch_exec_pct": 100.0,
+      "best_suite_branch_taken_pct": 76.62,
+      "branches_total": 77
+    },
+    {
+      "file": "gps.c",
+      "suite": "aries_m10_gps_startup_unittest/io",
+      "best_suite_line_pct": 25.54,
+      "lines_total": 1339,
+      "best_suite_branch_exec_pct": 28.87,
+      "best_suite_branch_taken_pct": 16.74,
+      "branches_total": 717
+    },
+    {
+      "file": "gyro_sync.c",
+      "suite": "aries_fc_flight_safety_unittest/drivers/accgyro",
+      "best_suite_line_pct": 0.0,
+      "lines_total": 41,
+      "best_suite_branch_exec_pct": 0.0,
+      "best_suite_branch_taken_pct": 0.0,
+      "branches_total": 8
+    },
+    {
+      "file": "ina219_aries.c",
+      "suite": "aries_ina219_battery_unittest/aries",
+      "best_suite_line_pct": 100.0,
+      "lines_total": 59,
+      "best_suite_branch_exec_pct": 100.0,
+      "best_suite_branch_taken_pct": 97.22,
+      "branches_total": 36
+    },
+    {
+      "file": "mavlink.c",
+      "suite": "aries_dual_usb_mavlink_unittest/telemetry",
+      "best_suite_line_pct": 59.71,
+      "lines_total": 824,
+      "best_suite_branch_exec_pct": 67.05,
+      "best_suite_branch_taken_pct": 51.34,
+      "branches_total": 522
+    },
+    {
+      "file": "motor.c",
+      "suite": "aries_rx_no_gyro_scheduler_unittest/pg",
+      "best_suite_line_pct": 85.71,
+      "lines_total": 21,
+      "best_suite_branch_exec_pct": 100.0,
+      "best_suite_branch_taken_pct": 75.0,
+      "branches_total": 4
+    },
+    {
+      "file": "pwm_motor_aries.c",
+      "suite": "aries_pwm_motor_unittest/aries",
+      "best_suite_line_pct": 85.91,
+      "lines_total": 220,
+      "best_suite_branch_exec_pct": 91.67,
+      "best_suite_branch_taken_pct": 70.0,
+      "branches_total": 120
+    },
+    {
+      "file": "rx.c",
+      "suite": "aries_rx_crsf_unittest/rx",
+      "best_suite_line_pct": 74.35,
+      "lines_total": 464,
+      "best_suite_branch_exec_pct": 88.19,
+      "best_suite_branch_taken_pct": 60.52,
+      "branches_total": 271
+    },
+    {
+      "file": "serial.c",
+      "suite": "aries_msp_cli_protocol_edge_unittest/drivers",
+      "best_suite_line_pct": 61.04,
+      "lines_total": 77,
+      "best_suite_branch_exec_pct": 53.85,
+      "best_suite_branch_taken_pct": 34.62,
+      "branches_total": 26
+    },
+    {
+      "file": "serial_feature_map.c",
+      "suite": "aries_dual_usb_boot_unittest/io",
+      "best_suite_line_pct": 11.66,
+      "lines_total": 163,
+      "best_suite_branch_exec_pct": 11.43,
+      "best_suite_branch_taken_pct": 10.0,
+      "branches_total": 140
+    },
+    {
+      "file": "serial_uart_aries.c",
+      "suite": "aries_preflight_uart_msp_unittest/aries",
+      "best_suite_line_pct": 81.85,
+      "lines_total": 270,
+      "best_suite_branch_exec_pct": 93.62,
+      "best_suite_branch_taken_pct": 63.83,
+      "branches_total": 188
+    },
+    {
+      "file": "serial_usb_mux.c",
+      "suite": "aries_dual_usb_mavlink_unittest/io",
+      "best_suite_line_pct": 76.15,
+      "lines_total": 109,
+      "best_suite_branch_exec_pct": 85.71,
+      "best_suite_branch_taken_pct": 64.29,
+      "branches_total": 84
+    },
+    {
+      "file": "telemetry.c",
+      "suite": "aries_m10_mavlink_boot_unittest/telemetry",
+      "best_suite_line_pct": 54.95,
+      "lines_total": 91,
+      "best_suite_branch_exec_pct": 38.46,
+      "best_suite_branch_taken_pct": 21.15,
+      "branches_total": 52
+    },
+    {
+      "file": "voltage.c",
+      "suite": "aries_ina219_battery_unittest/sensors",
+      "best_suite_line_pct": 73.33,
+      "lines_total": 90,
+      "best_suite_branch_exec_pct": 93.75,
+      "best_suite_branch_taken_pct": 75.0,
+      "branches_total": 32
+    }
+  ]
+}

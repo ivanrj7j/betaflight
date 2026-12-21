@@ -1,0 +1,299 @@
+[19:02:44.202] [PROXY READY] Target=COM10 @ 115200 | Folder=D:\temp work folder\proxy_logs | Log=D:\temp work folder\proxy_logs\com10_20261217_190244_proxy.log
+[19:02:44.202] [CONNECT URL] Betaflight Web App (Manual Mode): ws://127.0.0.1:5761
+[19:02:44.202] [CONNECT URL] Betaflight Desktop (Manual):      tcp://127.0.0.1:5761
+[19:02:44.202] [COMMANDS] :ports | :port COM5 / usb0 | :stats | :ring | :debug | :clear | Ctrl+C to quit
+[19:02:44.208] [SERIAL CONNECTED] COM10 @ 115200
+[19:02:44.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:02:45.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x02 0x52 | 0.30 V | cell count unknown
+[19:02:46.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x72 | 0.06 V | cell count unknown
+[19:02:47.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:02:48.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:02:49.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x01 0xBA | 0.22 V | cell count unknown
+[19:02:50.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x32 | 0.02 V | cell count unknown
+[19:02:51.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:02:52.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:02:53.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x01 0xDA | 0.24 V | cell count unknown
+[19:02:54.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x82 | 0.06 V | cell count unknown
+[19:02:55.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:02:56.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:02:57.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x01 0xE2 | 0.24 V | cell count unknown
+[19:02:58.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x1A | 0.01 V | cell count unknown
+[19:02:59.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:03:00.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:03:01.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x01 0x9A | 0.20 V | cell count unknown
+[19:03:02.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:03:03.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:03:04.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x72 | 0.06 V | cell count unknown
+[19:03:05.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x01 0xBA | 0.22 V | cell count unknown
+[19:03:06.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:03:07.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:03:08.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0xAA | 0.08 V | cell count unknown
+[19:03:09.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x01 0x52 | 0.17 V | cell count unknown
+[19:03:10.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:03:11.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:03:12.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x01 0x32 | 0.15 V | cell count unknown
+[19:03:13.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x01 0x0A | 0.13 V | cell count unknown
+[19:03:14.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:03:15.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:03:16.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x01 0xB2 | 0.22 V | cell count unknown
+[19:03:17.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x3A | 0.03 V | cell count unknown
+[19:03:18.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:03:19.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:03:20.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x01 0x82 | 0.19 V | cell count unknown
+[19:03:21.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:03:22.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:03:23.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x4A | 0.04 V | cell count unknown
+[19:03:24.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x01 0xA2 | 0.21 V | cell count unknown
+[19:03:25.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:03:26.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:03:27.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x92 | 0.07 V | cell count unknown
+[19:03:28.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x01 0xC2 | 0.22 V | cell count unknown
+[19:03:29.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:03:30.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:03:31.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x5A | 0.04 V | cell count unknown
+[19:03:32.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x01 0xBA | 0.22 V | cell count unknown
+[19:03:33.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:03:34.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:03:35.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0xAA | 0.08 V | cell count unknown
+[19:03:36.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x01 0x72 | 0.18 V | cell count unknown
+[19:03:37.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:03:38.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:03:39.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0xFA | 0.12 V | cell count unknown
+[19:03:40.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x01 0x6A | 0.18 V | cell count unknown
+[19:03:41.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:03:42.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:03:43.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x82 | 0.06 V | cell count unknown
+[19:03:44.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x01 0xAA | 0.21 V | cell count unknown
+[19:03:45.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:03:46.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:03:47.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x72 | 0.06 V | cell count unknown
+[19:03:48.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x01 0xA2 | 0.21 V | cell count unknown
+[19:03:49.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:03:50.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:03:51.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:03:52.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x01 0xC2 | 0.22 V | cell count unknown
+[19:03:53.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:03:54.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:03:55.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:03:56.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x03 0x2A | 0.40 V | cell count unknown
+[19:03:57.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:03:58.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:03:59.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x01 0x6A | 0.18 V | cell count unknown
+[19:04:00.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x06 0x0A | 0.77 V | cell count unknown
+[19:04:01.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:02.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:03.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:04.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x05 0x0A | 0.64 V | cell count unknown
+[19:04:05.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x42 | 0.03 V | cell count unknown
+[19:04:06.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:07.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x42 | 0.03 V | cell count unknown
+[19:04:08.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x04 0xF2 | 0.63 V | cell count unknown
+[19:04:09.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x0A | 0.00 V | cell count unknown
+[19:04:10.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:11.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:12.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x05 0x32 | 0.66 V | cell count unknown
+[19:04:13.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:14.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:15.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:16.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x04 0xEA | 0.63 V | cell count unknown
+[19:04:17.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x01 0x1A | 0.14 V | cell count unknown
+[19:04:18.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:19.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:20.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:21.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:22.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:23.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:24.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:25.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:26.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:27.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:28.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:29.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:30.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:31.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:32.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:33.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:34.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:35.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:36.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:37.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:38.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:39.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:40.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:41.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:42.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:43.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:44.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:45.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:46.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:47.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:48.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:49.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:50.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:51.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:52.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:53.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:54.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:55.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:56.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:57.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:58.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:04:59.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:05:00.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x72 | 0.06 V | cell count unknown
+[19:05:01.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x02 0x22 | 0.27 V | cell count unknown
+[19:05:02.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0xA2 | 0.08 V | cell count unknown
+[19:05:03.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:05:04.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:05:05.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0xF2 | 0.12 V | cell count unknown
+[19:05:06.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x0A 0x42 | 1.31 V | cell count unknown
+[19:05:07.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x05 0x3A | 0.67 V | cell count unknown
+[19:05:08.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:05:09.615] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x00 0x02 | 0.00 V | cell count unknown
+[19:05:10.614] [RX <- COM10 78B TEXT]
+INA219 config[0x00]=0x399F bus[0x02]=0x01 0x12 | 0.14 V | cell count unknown

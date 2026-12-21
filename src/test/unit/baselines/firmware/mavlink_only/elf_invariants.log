@@ -1,0 +1,24 @@
+
+test_01_footprint_sram_origin_and_bootloader_ceiling (__main__.AriesElfInvariantsTest) ... ok
+test_02_zero_rvc_compressed_opcodes_and_rv32i_multilib (__main__.AriesElfInvariantsTest) ... ok
+test_03_pg_registry_and_noinit_section_ordering (__main__.AriesElfInvariantsTest) ... ok
+test_03a_cli_direct_32bit_settings_do_not_pull_64bit_strto_parsers (__main__.AriesElfInvariantsTest)
+A same-behavior CLI parser optimization should remove the linked 64-bit ... ok
+test_04_key_aries_symbols_present_and_xip_unreferenced (__main__.AriesElfInvariantsTest) ... ok
+test_05_trap_entry_async_mpie_repair_and_mret_release_barrier (__main__.AriesElfInvariantsTest) ... ok
+test_06_erratum15_h19_mmio_intr_en_atomics_and_zero_runtime_csr_toggling (__main__.AriesElfInvariantsTest)
+ET1031 Erratum 15/16 + Stage 3 H19 Verification: ... ok
+test_07_baremetal_reent_errno_no_libnosys_null_sink (__main__.AriesElfInvariantsTest)
+Audit 1 Critical-1: ... ok
+test_08_global_pointer_covers_sdata_and_sbss_within_12bit_range (__main__.AriesElfInvariantsTest)
+Audit 1 Medium-2: ... ok
+test_09_stack_check_watermark_and_noinit_guard_band (__main__.AriesElfInvariantsTest)
+Audit 1 Medium-3: ... ok
+test_10_no_temporary_probe_symbols_in_elf_or_map (__main__.AriesElfInvariantsTest)
+Audit 2 Cleanup: ... ok
+test_11_m10_mag_profile_links_ist8310_and_omits_lis3mdl (__main__.AriesElfInvariantsTest) ... skipped 'M10 IST8310 link audit applies only to its opt-in build'
+
+----------------------------------------------------------------------
+Ran 12 tests in 0.529s
+
+OK (skipped=1)

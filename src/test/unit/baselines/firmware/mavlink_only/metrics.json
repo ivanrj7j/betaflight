@@ -1,0 +1,33 @@
+{
+  "profile": "mavlink_only",
+  "make_flags": "ARIES_FLIGHT_MODE=MAVLINK_ONLY ARIES_INA219_VBAT=0 ARIES_M10_GPS_BENCH=0 ARIES_BENCH_CLI=0 ARIES_PROBE_DEBUG=0 ARIES_DEV_LOGGING=0",
+  "bin_bytes": 121132,
+  "bin_sha256": "4025f9ed478c2f0832ce1564ba5ee1cd2e432757582f7f08a1bed071852bafe2",
+  "text_bytes": 120338,
+  "data_bytes": 792,
+  "bss_bytes": 34144,
+  "total_sram_bytes": 155274,
+  "limit_bytes": 247808,
+  "headroom_bytes": 92534,
+  "pg_registry_bytes": 1148,
+  "eeprom_data_bytes": 8192,
+  "stack_size_bytes": 8192,
+  "sram_end_hex": "0x00227e90",
+  "defined_symbol_count": 1043,
+  "build_verify_rc": 0,
+  "elf_invariants_rc": 0,
+  "key_symbols_present": {
+    "gpsUpdate": false,
+    "ist8310Detect": false,
+    "lis3mdlDetect": false,
+    "icm426xxSpiDetect": true,
+    "bmp388BeginForcedMeasurement": true,
+    "crsfDataReceive": true,
+    "mavlinkSendHeartbeat": true,
+    "ariesUsbMuxSetPhysicalPort": false,
+    "thejas32_pwm_timer1_isr": true,
+    "ariesIna219GetSample": false,
+    "adcState": true,
+    "ariesProbeTickMain": false
+  }
+}
