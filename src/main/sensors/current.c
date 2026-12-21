@@ -127,7 +127,8 @@ static int32_t currentMeterADCToCentiamps(const uint16_t src)
 #if defined(USE_ADC) || defined(USE_VIRTUAL_CURRENT_METER)
 static void updateCurrentmAhDrawnState(currentMeterMAhDrawnState_t *state, int32_t amperageLatest, int32_t lastUpdateAt)
 {
-    state->mAhDrawnF = state->mAhDrawnF + (amperageLatest * lastUpdateAt / (100.0f * 1000 * 3600));
+    // BEHAVIOR_FIX(HD4-07): cast operands to float before multiply; was int32_t overflow > ~2.14e9 (10 A * 3 s); revert this commit to restore
+    state->mAhDrawnF = state->mAhDrawnF + ((float)amperageLatest * (float)lastUpdateAt / (100.0f * 1000 * 3600));
     state->mAhDrawn = state->mAhDrawnF;
 }
 #endif
