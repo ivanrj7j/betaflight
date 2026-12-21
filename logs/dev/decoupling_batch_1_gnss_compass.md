@@ -109,5 +109,18 @@ Triple-reference consultation completed prior to implementation:
 | Full host sweep with `--gtest_shuffle` | 9/10 | Caught zero Batch 1 regressions and surfaced 3 pre-existing order-sensitive legacy test suites honestly. |
 
 - **What went well:** Clean separation of refactor vs. 6 isolated bug fixes; every build matrix permutation (including cross-driver swaps) passed `build_verify.sh` with `0` RVC and minimal `+68 B` combined delta.
-- **What could be better:** Physical silicon checks (warm-boot saved-GPS preservation, `I2C0` recovery under real electrical disturbance, live `[M10]`/`[RX1]`/`[INA219]`) remain pending until the user flashes `tempfiles/phase_decoupling_b1/betaflight_ARIESV3.bin`. The 3 legacy order-sensitive host suites should eventually clean up their shared mock globals.
+- **What could be better:** Full peripheral silicon checks (live `[M10]` `NAV-PVT`, `IST8310`/`INA219` `I2C0` disturbance recovery, `ER8` CRSF, and `GNSS-MAG-03` GPS-tab Save/Reboot) remain pending until peripherals are reconnected. The 3 legacy order-sensitive host suites should eventually clean up their shared mock globals.
 - **Key lesson:** `src/test/unit/target.h` diverges from `ARIESV3/target.h` for derived capability macros like `GPS_FIXED_STREAM_NO_AUTOCONFIG`, and fixing `GNSS-MAG-06` exposed how `B1-NEW-02`'s original test setup depended on the old lockup.
+
+---
+
+## 7. Bare-Board Physical Silicon Capture (`com9_20261221_162639_proxy.log`)
+
+- **Capture:** `tempfiles/com9_20261221_162639_proxy.log` (`5,830` lines, `16:26:39.377 → 16:28:21.552`, `102.2 s`, bare ARIES v3.0 board with no external M10/IST8310/INA219/ER8/IMU/baro attached).
+- **Verified Build:** `MSP_BUILD_INFO` confirmed `Dec 21 2026 16:12:40`, commit `4418b08` (`ARV3` / `ARIESV3`) across both boots.
+- **Health (`44/44` `[DECODED HBHEX]` samples, `ok=1`):**
+  - Boot 1 (`ms 2013..66993`, `33` samples): `maxLoopUs = 2,638 µs`, `minSp = 0x00235D50`, `i2c0Err = 32..1,381`.
+  - Boot 2 (`ms 2008..28605`, `11` samples): `maxLoopUs = 2,327 µs`, `minSp = 0x00235DA0`, `i2c0Err = 32..584`.
+  - `0` `[BAD CRC]`, `0` `[T2FRZ]`, `0` `[TRAP]`, `0` `[PANIC]`, `0` `[STALL]`, `0` `[STRAY 0x02]`, `u1Err=0`, `u2Err=0`, `i2c2Err=0`, `spi3=0`.
+- **Dual-USB & Save/Reboot:** `617` WS TX MSP commands + `~1,162` MAVLink v2 frames (`#0`, `#1`, `#2`, `#22`, `#30`, `#35`, `#74`, `#77`, `#147`, `#148`, `#253`). Aircraft Name (`"jghjghjghj"`), Pilot Name (`"gfgf"`), `FEATURE` (`88044010`), `RX_CONFIG`, and `ADVANCED_CONFIG` saved via `MSP_EEPROM_WRITE` (`250`) + `MSP_REBOOT` (`68`) and persisted identically after reboot (`~1 s`).
+- **Expected bare-board observations:** `[M10]` stayed `rx=0 nav=0 fix=0 sats=0` (`sensors=0x0`); `[INA219]` reported `I2C_ERROR reads_ok=0` with `~20.8/s` `i2c0Err` NACKs from unbacked `50 ms` polling (candidate backoff in Batch 4); `[RX1]` showed floating-pin noise (`rx=527 crsf=0`) and `task=573` from `20 Hz` `rx.c:1129` loss/failsafe ticks; `9` normal `[MSP REJECT]` replies for compiled-out features (`MSP2_GET_TEXT`, `MSP_SET_RTC`, `MSP_BEEPER_CONFIG`/`SET_BEEPER_CONFIG`, `MSP2_CLI_SETTING`). `MSP_SET_GPS_CONFIG` (`223`) was not exercised in this capture.

@@ -162,7 +162,7 @@ When decoupling exposes a bug, keep legacy behavior instantly recoverable **with
 | Commit / Stage | Change Summary | Required Physical Bench Observable (Props Off, 5 V BEC, `470–1000 µF` Cap) | Status |
 | :--- | :--- | :--- | :--- |
 | Baseline archive | Pre-decoupling `.bin`/`.elf`/`.map` in `tempfiles/decoupling_baseline/` | Instant rollback reference (`combined_dual_usb_full`: `175,232 B`, `bench_plain`: `131,232 B`, `mavlink_only`: `121,132 B`) | Saved |
-| Batch 1 (`03ef5e387`..`4418b0868`) | Declarative `ARIES_GPS`/`ARIES_MAG` registry + `scripts/build_aries.py` + 6 Batch 1 fixes (`GNSS-MAG-01/03/06/07`, `B1-NEW-01/02`) | Flash `tempfiles/phase_decoupling_b1/betaflight_ARIESV3.bin` (`175,300 B`, `0` RVC); check `[M10 ...]`, `[RX1 ...]`, `[INA219 ...]`, `MSP_STATUS` mask `0x000C`, warm-boot preservation of saved GPS settings, and `I2C0` coexistence/recovery | **Ready to Flash** |
+| Batch 1 (`03ef5e387`..`4418b0868`) | Declarative `ARIES_GPS`/`ARIES_MAG` registry + `scripts/build_aries.py` + 6 Batch 1 fixes (`GNSS-MAG-01/03/06/07`, `B1-NEW-01/02`) | Flash `tempfiles/phase_decoupling_b1/betaflight_ARIESV3.bin` (`175,300 B`, `0` RVC); check `[M10 ...]`, `[RX1 ...]`, `[INA219 ...]`, `MSP_STATUS` mask `0x000C`, warm-boot preservation of saved GPS settings, and `I2C0` coexistence/recovery | **Bare-board PASS** (`com9_20261221_162639_proxy.log`, `44/44` `ok=1`, Save/Reboot PASS); peripheral wire + GPS-tab checks pending HW |
 
 ---
 
