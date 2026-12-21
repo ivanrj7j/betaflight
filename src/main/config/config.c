@@ -230,7 +230,7 @@ static void ensureUsbBenchTelemetryConfig(void)
     mspConfigMutable()->msp_baud[0] = MAVLINK_TELEMETRY_BAUD;
 #endif
 
-#if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
+#if defined(ARIES_GPS_BENCH_RECOVERY) && (ARIES_GPS_BENCH_RECOVERY > 0)
     // Reclaim the two peripheral UARTs on a warm upload from another bench profile.
     featureDisableImmediate(FEATURE_RX_PARALLEL_PWM | FEATURE_RX_PPM | FEATURE_RX_MSP | FEATURE_RX_SPI | FEATURE_RX_UDP);
     featureEnableImmediate(FEATURE_GPS | FEATURE_RX_SERIAL);

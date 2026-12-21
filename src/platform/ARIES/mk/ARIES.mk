@@ -84,6 +84,9 @@ endif
 # Use pure RV32I (no hardware mul/div): ET1031 (imp=0x80000004) drops mstatus.MIE and corrupts rd when an IRQ hits M-extension ops
 ARCH_FLAGS   = -march=rv32i_zicsr -mabi=ilp32 -mcmodel=medany -mstrict-align
 
+ARIES_MK_DIR := $(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST))))
+include $(ARIES_MK_DIR)/device_registry.mk
+
 # Memory builtins disabled to prevent compiler from emitting calls to compressed libc helpers
 DEVICE_FLAGS = -DARIES -DTHEJAS32 -DUSE_CONFIG \
                -Wno-type-limits -Wno-sign-compare -Wno-unused-parameter \
@@ -94,7 +97,8 @@ DEVICE_FLAGS = -DARIES -DTHEJAS32 -DUSE_CONFIG \
                -DARIES_M10_GPS_BENCH=$(ARIES_M10_GPS_BENCH) \
                -DARIES_INA219_VBAT=$(ARIES_INA219_VBAT) \
                -DARIES_BENCH_CLI=$(ARIES_BENCH_CLI) \
-               -DARIES_FLIGHT_MODE_$(ARIES_FLIGHT_MODE)=1
+               -DARIES_FLIGHT_MODE_$(ARIES_FLIGHT_MODE)=1 \
+               $(ARIES_REGISTRY_FLAGS)
 
 LD_SCRIPT    = $(LINKER_DIR)/aries_v3.ld
 
@@ -274,12 +278,6 @@ MCU_EXCLUDES += \
     drivers/rangefinder/rangefinder_lidartf.c \
     drivers/rangefinder/rangefinder_nooploop.c \
     drivers/rangefinder/rangefinder_upt1.c
-
-# Keep the IST8310 implementation available only in the temporary SKU12040
-# bench image. The normal target continues to compile the LIS3MDL driver.
-ifneq ($(ARIES_M10_GPS_BENCH),1)
-MCU_EXCLUDES += drivers/compass/compass_ist8310.c
-endif
 
 TARGET_MAP   = $(OBJECT_DIR)/$(FORKNAME)_$(TARGET).map
 

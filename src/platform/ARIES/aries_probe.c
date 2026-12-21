@@ -21,7 +21,7 @@
 #if defined(ARIES_INA219_VBAT) && ARIES_INA219_VBAT
 #include "platform/ina219_aries.h"
 #endif
-#if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
+#if defined(ARIES_GPS_PROBE_STATS) && (ARIES_GPS_PROBE_STATS > 0)
 #include "fc/runtime_config.h"
 #include "io/gps.h"
 #endif
@@ -136,7 +136,7 @@ void ariesProbeRecordRxConsumed(void)
     gThinProbe.rxConsumedFrames++;
 }
 
-#if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
+#if defined(ARIES_GPS_PROBE_STATS) && (ARIES_GPS_PROBE_STATS > 0)
 void ariesProbeRecordGpsRxBytes(uint32_t count)
 {
     gThinProbe.gpsRxBytes += count;
@@ -182,11 +182,11 @@ static bool ariesProbeQueueHeartbeat(uint32_t nowMs, bool memOk)
     }
 
     // The entire record is queued only when UART0 is idle and has space.
-#if defined(ARIES_I2C_DIAG_PROBE) && (ARIES_I2C_DIAG_PROBE > 0) && defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
+#if defined(ARIES_I2C_DIAG_PROBE) && (ARIES_I2C_DIAG_PROBE > 0) && defined(ARIES_GPS_PROBE_STATS) && (ARIES_GPS_PROBE_STATS > 0)
     char message[448];
 #elif defined(ARIES_I2C_DIAG_PROBE) && (ARIES_I2C_DIAG_PROBE > 0)
     char message[209];
-#elif defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
+#elif defined(ARIES_GPS_PROBE_STATS) && (ARIES_GPS_PROBE_STATS > 0)
     char message[256];
 #else
     char message[68];
@@ -203,7 +203,7 @@ static bool ariesProbeQueueHeartbeat(uint32_t nowMs, bool memOk)
         (unsigned)diag->maxPollGapUs, (unsigned)diag->maxPhaseDtUs, (unsigned)diag->maxTxnDtUs,
         (unsigned)diag->lastPhase, (unsigned)diag->lastSr0, (unsigned)diag->lastSr1);
 #endif
-#if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
+#if defined(ARIES_GPS_PROBE_STATS) && (ARIES_GPS_PROBE_STATS > 0)
     char latText[20];
     char lonText[20];
     ariesProbeFormatCoordinate(latText, gpsSol.llh.lat);
@@ -329,7 +329,7 @@ void ariesProbeTickMain(uint32_t currentTimeUs)
     debug[6] = clampS16(gThinProbe.spi3ErrCnt);
     debug[7] = memOk ? 1 : 0;
 
-#if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
+#if defined(ARIES_GPS_PROBE_STATS) && (ARIES_GPS_PROBE_STATS > 0)
     const uint32_t reportIntervalMs = 2000U;
 #else
     const uint32_t reportIntervalMs = 5000U;

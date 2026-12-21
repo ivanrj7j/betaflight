@@ -36,7 +36,7 @@ typedef struct {
     uint16_t i2c0ErrCnt;
     uint16_t i2c2ErrCnt;
     uint16_t spi3ErrCnt;
-#if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
+#if defined(ARIES_GPS_PROBE_STATS) && (ARIES_GPS_PROBE_STATS > 0)
     uint32_t gpsRxBytes;
     uint32_t gpsNavFrames;
 #endif
@@ -77,7 +77,7 @@ const thinProbe_t *ariesProbeGetState(void);
 void ariesProbeRecordUart1RxByte(void);
 void ariesProbeRecordCrsfRcFrame(void);
 void ariesProbeRecordRxConsumed(void);
-#if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
+#if defined(ARIES_GPS_PROBE_STATS) && (ARIES_GPS_PROBE_STATS > 0)
 void ariesProbeRecordGpsRxBytes(uint32_t count);
 void ariesProbeRecordGpsNavFrame(void);
 #endif
@@ -92,7 +92,7 @@ void ariesProbeRecordGpsNavFrame(void);
 #define ariesProbeRecordUart1RxByte()        ((void)0)
 #define ariesProbeRecordCrsfRcFrame()        ((void)0)
 #define ariesProbeRecordRxConsumed()         ((void)0)
-#if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
+#if defined(ARIES_GPS_PROBE_STATS) && (ARIES_GPS_PROBE_STATS > 0)
 #define ariesProbeRecordGpsRxBytes(count)   ((void)(count))
 #define ariesProbeRecordGpsNavFrame()       ((void)0)
 #endif

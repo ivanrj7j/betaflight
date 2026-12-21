@@ -32,19 +32,28 @@
 
 PG_REGISTER_WITH_RESET_TEMPLATE(gpsConfig_t, gpsConfig, PG_GPS_CONFIG, 4);
 
-PG_RESET_TEMPLATE(gpsConfig_t, gpsConfig,
+#ifndef DEFAULT_GPS_PROVIDER
 #if defined(USE_VIRTUAL_GPS)
-    .provider = GPS_VIRTUAL,
+#define DEFAULT_GPS_PROVIDER GPS_VIRTUAL
 #else
-    .provider = GPS_UBLOX,
+#define DEFAULT_GPS_PROVIDER GPS_UBLOX
 #endif
+#endif
+#ifndef DEFAULT_GPS_AUTOCONFIG
+#define DEFAULT_GPS_AUTOCONFIG GPS_AUTOCONFIG_ON
+#endif
+#ifndef DEFAULT_GPS_AUTOBAUD
+#define DEFAULT_GPS_AUTOBAUD GPS_AUTOBAUD_OFF
+#endif
+#ifndef DEFAULT_GPS_BAUD
+#define DEFAULT_GPS_BAUD BAUD_57600
+#endif
+
+PG_RESET_TEMPLATE(gpsConfig_t, gpsConfig,
+    .provider = DEFAULT_GPS_PROVIDER,
     .sbasMode = SBAS_NONE,
-#if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
-    .autoConfig = GPS_AUTOCONFIG_OFF,
-#else
-    .autoConfig = GPS_AUTOCONFIG_ON,
-#endif
-    .autoBaud = GPS_AUTOBAUD_OFF,
+    .autoConfig = DEFAULT_GPS_AUTOCONFIG,
+    .autoBaud = DEFAULT_GPS_AUTOBAUD,
     .gps_ublox_acquire_model = UBLOX_MODEL_STATIONARY,
     .gps_ublox_flight_model = UBLOX_MODEL_AIRBORNE_4G,
     .gps_update_rate_hz = 10,
@@ -60,11 +69,7 @@ PG_RESET_TEMPLATE(gpsConfig_t, gpsConfig,
 #else
     .gps_uart = SERIAL_PORT_NONE,
 #endif
-#if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
-    .gps_baud = BAUD_230400,
-#else
-    .gps_baud = BAUD_57600,
-#endif
+    .gps_baud = DEFAULT_GPS_BAUD,
 );
 
 #endif // USE_GPS

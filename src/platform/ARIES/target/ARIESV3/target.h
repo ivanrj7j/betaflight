@@ -93,9 +93,36 @@
 #undef USE_VTX_RTC6705_SOFTSPI
 #undef USE_SERVOS
 #undef USE_GPS
-#if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
+#if defined(ARIES_GPS_UBLOX) || (defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0) && !defined(ARIES_GPS_NONE))
+#ifndef USE_GPS
 #define USE_GPS
+#endif
+#ifndef USE_GPS_UBLOX
 #define USE_GPS_UBLOX
+#endif
+#if !defined(GPS_MINIMAL_UBLOX_ONLY)
+#define GPS_MINIMAL_UBLOX_ONLY 1
+#endif
+#if !defined(ARIES_GPS_PROBE_STATS)
+#define ARIES_GPS_PROBE_STATS 1
+#endif
+#if !defined(ARIES_GPS_UBLOX) && defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
+#ifndef DEFAULT_GPS_BAUD
+#define DEFAULT_GPS_BAUD BAUD_230400
+#endif
+#ifndef DEFAULT_GPS_AUTOCONFIG
+#define DEFAULT_GPS_AUTOCONFIG GPS_AUTOCONFIG_OFF
+#endif
+#ifndef DEFAULT_GPS_AUTOBAUD
+#define DEFAULT_GPS_AUTOBAUD GPS_AUTOBAUD_OFF
+#endif
+#ifndef GPS_FIXED_STREAM_NO_AUTOCONFIG
+#define GPS_FIXED_STREAM_NO_AUTOCONFIG 1
+#endif
+#ifndef ARIES_GPS_BENCH_RECOVERY
+#define ARIES_GPS_BENCH_RECOVERY 1
+#endif
+#endif
 #endif
 #undef USE_GPS_PLUS_CODES
 #undef USE_GPS_RESCUE
@@ -208,12 +235,29 @@
 #define USE_BARO_BMP388
 #define BARO_I2C_INSTANCE       I2CDEV_0
 
+#if defined(ARIES_MAG_NONE)
+#undef USE_MAG
+#undef USE_MAG_SINGLE_DRIVER
+#else
+#ifndef USE_MAG
 #define USE_MAG
+#endif
+#ifndef USE_MAG_SINGLE_DRIVER
 #define USE_MAG_SINGLE_DRIVER
-#if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
+#endif
+#if defined(ARIES_MAG_IST8310) || defined(USE_MAG_IST8310)
+#ifndef USE_MAG_IST8310
+#define USE_MAG_IST8310
+#endif
+#elif defined(ARIES_MAG_LIS3MDL) || defined(USE_MAG_LIS3MDL)
+#ifndef USE_MAG_LIS3MDL
+#define USE_MAG_LIS3MDL
+#endif
+#elif defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
 #define USE_MAG_IST8310
 #else
 #define USE_MAG_LIS3MDL
+#endif
 #endif
 #define MAG_I2C_INSTANCE        I2CDEV_0
 
@@ -347,8 +391,10 @@
 #define USE_UART2
 #define UART2_TX_PIN            PB4
 #define UART2_RX_PIN            PB5
-#if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
+#if defined(ARIES_GPS_UBLOX) || (defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0) && !defined(ARIES_GPS_NONE))
+#ifndef GPS_UART
 #define GPS_UART                SERIAL_PORT_USART2
+#endif
 #undef DEFAULT_FEATURES
 #if defined(USE_TELEMETRY_MAVLINK)
 #define DEFAULT_FEATURES        (FEATURE_GPS | FEATURE_TELEMETRY)

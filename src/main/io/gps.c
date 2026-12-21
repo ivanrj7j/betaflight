@@ -68,7 +68,7 @@
 
 #include "sensors/sensors.h"
 #include "common/typeconversion.h"
-#if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
+#if defined(ARIES_GPS_PROBE_STATS) && (ARIES_GPS_PROBE_STATS > 0)
 #include "platform/aries_probe.h"
 #endif
 
@@ -506,10 +506,9 @@ void gpsInit(void)
         return;
     }
 
-    // The temporary M10 test only proved the receiver TX -> FC RX path.
-    // Read its existing UBX stream at the measured baud without polling its
-    // unverified command input or entering the baud-sweep state machine.
-#if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
+    // Fixed-stream UBX profile: read the existing stream at its configured baud
+    // without polling unverified command input or entering the baud-sweep FSM.
+#if defined(GPS_FIXED_STREAM_NO_AUTOCONFIG) && (GPS_FIXED_STREAM_NO_AUTOCONFIG > 0)
     if (gpsConfig()->provider == GPS_UBLOX && gpsConfig()->autoConfig == GPS_AUTOCONFIG_OFF) {
         gpsSetState(GPS_STATE_RECEIVING_DATA);
         return;
@@ -1568,11 +1567,11 @@ void gpsUpdate(timeUs_t currentTimeUs)
                 break;
             }
             const uint8_t gpsByte = serialRead(gpsPort);
-#if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
+#if defined(ARIES_GPS_PROBE_STATS) && (ARIES_GPS_PROBE_STATS > 0)
             ariesProbeRecordGpsRxBytes(1U);
 #endif
             if (gpsNewFrameUBLOX(gpsByte)) {
-#if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
+#if defined(ARIES_GPS_PROBE_STATS) && (ARIES_GPS_PROBE_STATS > 0)
                 ariesProbeRecordGpsNavFrame();
 #endif
                 gpsHandleFrameComplete();
@@ -1663,7 +1662,7 @@ void gpsUpdate(timeUs_t currentTimeUs)
         // previously we would attempt a different baud rate here if gps auto-baud was enabled.  that code has been removed.
         gpsSol.numSat = 0;
         DISABLE_STATE(GPS_FIX);
-#if defined(ARIES_M10_GPS_BENCH) && (ARIES_M10_GPS_BENCH > 0)
+#if defined(GPS_FIXED_STREAM_NO_AUTOCONFIG) && (GPS_FIXED_STREAM_NO_AUTOCONFIG > 0)
         if (gpsConfig()->provider == GPS_UBLOX && gpsConfig()->autoConfig == GPS_AUTOCONFIG_OFF) {
             gpsSetState(GPS_STATE_RECEIVING_DATA);
             break;

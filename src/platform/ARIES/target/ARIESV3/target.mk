@@ -136,12 +136,8 @@ MCU_EXCLUDES += \
     telemetry/smartport.c \
     telemetry/srxl.c
 
-# Temporary M10 Configurator profile: link the shared GPS parser and conversion
-# helper while retaining every other ARIES source exclusion.
-ifeq ($(ARIES_M10_GPS_BENCH),1)
-MCU_EXCLUDES := $(filter-out io/gps.c common/gps_conversion.c,$(MCU_EXCLUDES))
-MCU_EXCLUDES += drivers/compass/compass_lis3mdl.c
-endif
+# GPS and compass driver selection is resolved declaratively in
+# src/platform/ARIES/mk/device_registry.mk (included by ARIES.mk).
 
 # BENCH can opt out of CLI while keeping the full MSP handler set.
 ifneq ($(filter LEAN_MSP MAVLINK_ONLY 0,$(ARIES_FLIGHT_MODE) $(ARIES_BENCH_CLI)),)
