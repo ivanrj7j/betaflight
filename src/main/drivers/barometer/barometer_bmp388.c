@@ -260,12 +260,6 @@ bool bmp388Detect(const bmp388Config_t *config, baroDev_t *baro)
     bmp388LastCycleFailed = false;
 
     IO_t baroIntIO = IOGetByTag(config->eocTag);
-    if (baroIntIO) {
-        IOInit(baroIntIO, OWNER_BARO_EOC, 0);
-        EXTIHandlerInit(&baro->exti, bmp388_extiHandler);
-        EXTIConfig(baroIntIO, &baro->exti, NVIC_PRIO_BARO_EXTI, IOCFG_IN_FLOATING, BETAFLIGHT_EXTI_TRIGGER_RISING);
-        EXTIEnable(baroIntIO);
-    }
 
     extDevice_t *dev = &baro->dev;
     bool defaultAddressApplied = false;
@@ -367,6 +361,14 @@ bool bmp388Detect(const bmp388Config_t *config, baroDev_t *baro)
             dev->busType_u.i2c.address = 0;
         }
         return false;
+    }
+
+    if (baroIntIO) {
+        // BEHAVIOR_FIX(HD2-07): was claiming/enabling EOC EXTI before probe/setup succeeded; revert this commit to restore
+        IOInit(baroIntIO, OWNER_BARO_EOC, 0);
+        EXTIHandlerInit(&baro->exti, bmp388_extiHandler);
+        EXTIConfig(baroIntIO, &baro->exti, NVIC_PRIO_BARO_EXTI, IOCFG_IN_FLOATING, BETAFLIGHT_EXTI_TRIGGER_RISING);
+        EXTIEnable(baroIntIO);
     }
 
     return true;
