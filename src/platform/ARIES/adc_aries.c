@@ -26,6 +26,7 @@
 #include "drivers/time.h"
 #include "pg/adc.h"
 #include "platform/adc_aries.h"
+#include "platform/i2c_aries.h"
 
 typedef enum {
     ARIES_ADC_STATE_IDLE = 0,
@@ -42,6 +43,7 @@ static bool adcChannelValid[ADC_EXTERNAL_COUNT];
 static timeUs_t adcLastValidUs[ADC_EXTERNAL_COUNT];
 static ariesAdcState_e adcState = ARIES_ADC_STATE_IDLE;
 static uint8_t adcCurChannel = 0;
+static uint32_t adcPendingSeq = 0;
 static timeUs_t adcConvStartUs = 0;
 static timeUs_t adcBackoffUntilUs = 0;
 static bool adcBackoffActive = false;
@@ -104,6 +106,7 @@ static bool ariesAdcStartConfigWrite(timeUs_t nowUs)
         return false;
     }
 
+    adcPendingSeq = ariesI2cGetLastSeq(I2CDEV_2);
     adcState = ARIES_ADC_STATE_WAIT_CFG_WRITE;
     adcConvStartUs = nowUs;
     return true;
@@ -132,6 +135,7 @@ void adcInit(const adcConfig_t *config)
     }
 
     adcState = ARIES_ADC_STATE_IDLE;
+    adcPendingSeq = 0;
     adcConvStartUs = 0;
     adcBackoffUntilUs = 0;
     adcBackoffActive = false;
@@ -186,10 +190,13 @@ void ariesAdcUpdate(timeUs_t currentTimeUs)
 
     // Service active I2C2 transfers on every taskMain() tick before admission throttling
     if (adcState == ARIES_ADC_STATE_WAIT_CFG_WRITE) {
-        if (i2cBusy(I2CDEV_2, &i2cErr)) {
+        // BEHAVIOR_FIX(HD4-04): track own I2C2 sequence and advance channel on error; was controller-wide i2cBusy() and retrying same channel forever; revert this commit to restore
+        if (ariesI2cQuerySeq(I2CDEV_2, adcPendingSeq, &i2cErr)) {
             return;
         }
+        adcPendingSeq = 0;
         if (i2cErr) {
+            ariesAdcSelectNextChannel();
             adcState = ARIES_ADC_STATE_IDLE;
             adcBackoffUntilUs = currentTimeUs + ADS1015_ERROR_BACKOFF_US;
             adcBackoffActive = true;
@@ -199,10 +206,12 @@ void ariesAdcUpdate(timeUs_t currentTimeUs)
         adcConvStartUs = currentTimeUs;
         adcState = ARIES_ADC_STATE_WAIT_CONV;
     } else if (adcState == ARIES_ADC_STATE_WAIT_DATA_READ) {
-        if (i2cBusy(I2CDEV_2, &i2cErr)) {
+        if (ariesI2cQuerySeq(I2CDEV_2, adcPendingSeq, &i2cErr)) {
             return;
         }
+        adcPendingSeq = 0;
         if (i2cErr) {
+            ariesAdcSelectNextChannel();
             adcState = ARIES_ADC_STATE_IDLE;
             adcBackoffUntilUs = currentTimeUs + ADS1015_ERROR_BACKOFF_US;
             adcBackoffActive = true;
@@ -231,6 +240,7 @@ void ariesAdcUpdate(timeUs_t currentTimeUs)
             return;
         }
         if (i2cReadBuffer(I2CDEV_2, ADS1015_I2C_ADDR, ADS1015_REG_POINTER_CONVERT, sizeof(adcRxBuf), adcRxBuf)) {
+            adcPendingSeq = ariesI2cGetLastSeq(I2CDEV_2);
             adcState = ARIES_ADC_STATE_WAIT_DATA_READ;
         }
         return;
