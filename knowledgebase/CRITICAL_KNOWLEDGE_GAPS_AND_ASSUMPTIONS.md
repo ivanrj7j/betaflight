@@ -305,6 +305,19 @@ The following architectural guardrails and silicon quirks were confirmed through
   3. **`NOGYRO BOOTGRACE` & Unseparated `SPI3` Readiness:** Bare-board `COM9` tests booted with `Arming disabled: NOGYRO BOOTGRACE` (`MSP_STATUS` sensor mask `0`, `base_mode=64`), preventing `tryArm()` from opening an `ARLG` session. Because [`mavlink_log.c#L192`](../src/main/telemetry/mavlink_log.c#L192) returns `LOG_ENTRY {num_logs=0}` identically for both "storage unavailable" and "empty formatted partition", physical `SPI3` flash write/persistence remains unverified until an attached gyro passes boot detection and permits arming.
 * **Guardrail Rule:** Never overwrite or hand off ambiguous `betaflight_ARIESV3*.bin` aliases when `BENCH` and `MAVLINK_ONLY` share `UART0`; keep explicit profile names + `SHA256SUMS`, run Configurator checks on `betaflight_ARIESV3_bench.bin`, and confirm gyro detection (`sensor mask != 0`) before expecting non-empty `LOG_ENTRY` catalogs.
 
+### Erratum 25: Hardware Decoupling Batches 1–4 Changes, Provisional Assumptions & Bare-Board Boundary (`2026-12-21`)
+* **Implemented on `optimization/hardware-decoupling` (`03ef5e387`..`9cb7dc1b3`, `38` commits, `31` files, Batch 5 frozen):**
+  - Full canonical log of changes and all `18` explicit assumptions (`ASM-01`..`ASM-18`): [`code_audit/21_ARIES_HARDWARE_DECOUPLING_AUDIT/07_DECOUPLING_CHANGES_AND_ASSUMPTIONS.md`](code_audit/21_ARIES_HARDWARE_DECOUPLING_AUDIT/07_DECOUPLING_CHANGES_AND_ASSUMPTIONS.md).
+  - **Key assumptions still pending live external hardware confirmation (`[PROVISIONAL — PENDING HW]`):**
+    1. **`ASM-01` (`HD4-06`, `fde436a98`):** Writes `{0x39, 0x9F}` to INA219 `CONFIG_REG` (`0x00`) on init (bare-board retry confirmed at `19.41/s` `i2c0Err`; wake from power-down `0x3998` untested on live INA219).
+    2. **`ASM-02` (`HD4-05`, `08c13ee0c`):** Keeps `batteryCellCount` & thresholds while `ARMED` across transient INA219 faults (still reports `0 V`). Confirm desired mid-flight disconnect policy with team.
+    3. **`ASM-12` (`HD2-04` SPI, `03f6dab25`):** Assumes VEGA SDK `SPI_BAUD_CFD_128..2048` (`5..9`) yields `781.25 kHz` on physical `PA5` (`SCK0`); **unverified on oscilloscope**. Bank 0/1 EXTI stays 1 active pin per bank (`Erratum 6`, enforced by `7ad2213d5`).
+    4. **`ASM-09` (`HD3-08`, `74900bc97`):** Enforces a `1 Hz` `HEARTBEAT` discovery floor on `ARIES` even when retained `mavlink_extra2_rate == 0`.
+    5. **`ASM-14` (`GNSS-MAG-03`, `7741004bc`):** `needsBenchReclaim` heuristic preserves valid user GPS/RX settings across warm boot (`ARIES_BENCH_AUTO_RECOVER=1` restores forced overwrite).
+    6. **`ASM-08` (Build scope):** `ARIES_VBAT=ina219` still requires `BENCH`/`BENCH_DUAL_USB`, and `ARIES_CURR=none` is currently macro-only (`adc_aries.c` stays linked).
+    7. **`ASM-18` (Verification boundary):** All four bare-board captures (`com9_20261221_162639`, `165131`, `170858`, `172548`) verify boot, scheduler, dual-USB, `H19` atomics, and bounded `i2c0Err` — **not** attached sensors, electrical levels, baud drift, axis orientation, or `PA1..PA4` PWM pulse widths.
+* **Guardrail Rule:** Check `07_DECOUPLING_CHANGES_AND_ASSUMPTIONS.md` before changing any `BEHAVIOR_FIX(<ID>)` commit, altering `device_registry.mk` defaults, or assuming bare-board PASS proves peripheral wiring.
+
 ---
 
 ## 4. Mandatory Agent Operational Rules Summary

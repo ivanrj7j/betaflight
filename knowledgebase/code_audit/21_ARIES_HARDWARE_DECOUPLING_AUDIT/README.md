@@ -10,6 +10,7 @@ This audit maps the replaceable hardware around the ARIESV3 flight controller. E
 | 4 | INA219 and ADS1015 battery sensing, and PWM ESC outputs | [Battery sensing and ESC output](04_BATTERY_SENSING_AND_ESC_OUTPUT.md) |
 | 5 | CP2102N USB bridge, AT25SF161 flash, and onboard status LED | [USB bridge, flash, and status LED](05_USB_BRIDGE_FLASH_AND_STATUS_LED.md) |
 | Strategy | Batches 1–4 decoupling & no-hardware regression strategy | [Decoupling & no-hardware regression strategy](06_DECOUPLING_AND_NO_HW_REGRESSION_STRATEGY.md) |
+| Impl & Assumptions | Complete Batches 1–4 changes (`38` commits, `31` files) & `ASM-01..18` register | [Changes & assumptions register](07_DECOUPLING_CHANGES_AND_ASSUMPTIONS.md) |
 
 Batch 1 found that the M10 bench switch affects the compass driver, GPS parser set, navigation feature gates, diagnostics, and warm-boot UART assignments. The report records the independent replacement boundaries and separate acceptance cases for GNSS-only and compass-only swaps. The [earlier runtime concurrency audit](../20_ARIES_RUNTIME_CONCURRENCY_AUDIT/README.md) documents timing and shared-resource defects referenced in this review.
 
