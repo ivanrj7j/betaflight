@@ -114,9 +114,27 @@
 #define IST8310_CNTRL2_DRPOL 0x04
 #define IST8310_CNTRL2_DRENA 0x08
 
+typedef enum {
+    STATE_CHECK_STATUS,
+    STATE_READ_DATA,
+    STATE_TRIGGER_MEASUREMENT,
+} ist8310ReadState_e;
+
+static uint8_t ist8310Buf[6];
+static uint8_t ist8310Status = 0;
+static uint8_t ist8310Retries = 0;
+static bool ist8310PendingSample = false;
+static ist8310ReadState_e ist8310State = STATE_CHECK_STATUS;
+
 static bool ist8310Init(magDev_t *magDev)
 {
     extDevice_t *dev = &magDev->dev;
+
+    // BEHAVIOR_FIX(B1-NEW-02): was retaining stale static read FSM state across re-init; revert this commit to restore
+    ist8310Status = 0;
+    ist8310Retries = 0;
+    ist8310PendingSample = false;
+    ist8310State = STATE_CHECK_STATUS;
 
     busDeviceRegister(dev);
 
@@ -139,49 +157,39 @@ static bool ist8310Read(magDev_t *magDev, int16_t *magData)
 {
     extDevice_t *dev = &magDev->dev;
 
-    static uint8_t buf[6];
-    static uint8_t status = 0;
-    static uint8_t retries = 0;
-    static bool pendingSample = false;
     const int LSB2FSV = 3; // 3mG - 14 bit
-
-    static enum {
-        STATE_CHECK_STATUS,
-        STATE_READ_DATA,
-        STATE_TRIGGER_MEASUREMENT,
-    } state = STATE_CHECK_STATUS;
 
     bool busError = false;
 
-    switch (state) {
+    switch (ist8310State) {
         default:
         case STATE_CHECK_STATUS:
             if (busBusy(dev, &busError)) {
                 return false;
             }
             if (busError) {
-                status = 0;
-                if (retries < IST8310_DRDY_MAX_RETRIES) {
-                    retries++;
+                ist8310Status = 0;
+                if (ist8310Retries < IST8310_DRDY_MAX_RETRIES) {
+                    ist8310Retries++;
                 }
                 return false;
             }
-            if (status & IST8310_DRDY_MASK) {
+            if (ist8310Status & IST8310_DRDY_MASK) {
                 // Data ready — start reading data registers
-                if (busReadRegisterBufferStart(dev, IST8310_REG_DATA, buf, sizeof(buf))) {
-                    pendingSample = false;
-                    state = STATE_READ_DATA;
-                    retries = 0;
+                if (busReadRegisterBufferStart(dev, IST8310_REG_DATA, ist8310Buf, sizeof(ist8310Buf))) {
+                    ist8310PendingSample = false;
+                    ist8310State = STATE_READ_DATA;
+                    ist8310Retries = 0;
                 }
-            } else if (retries >= IST8310_DRDY_MAX_RETRIES) {
+            } else if (ist8310Retries >= IST8310_DRDY_MAX_RETRIES) {
                 // Timeout — re-trigger measurement to recover from stuck state
-                pendingSample = false;
-                state = STATE_TRIGGER_MEASUREMENT;
-                retries = 0;
-            } else if (busReadRegisterBufferStart(dev, IST8310_REG_STAT1, &status, sizeof(status))) {
+                ist8310PendingSample = false;
+                ist8310State = STATE_TRIGGER_MEASUREMENT;
+                ist8310Retries = 0;
+            } else if (busReadRegisterBufferStart(dev, IST8310_REG_STAT1, &ist8310Status, sizeof(ist8310Status))) {
                 // Poll started — only successful starts consume a retry slot, so
                 // a stuck bus doesn't fast-path us into a bogus timeout.
-                retries++;
+                ist8310Retries++;
             }
             return false;
 
@@ -190,39 +198,39 @@ static bool ist8310Read(magDev_t *magDev, int16_t *magData)
                 return false;
             }
             if (busError) {
-                state = STATE_CHECK_STATUS;
-                status = 0;
-                retries = 0;
-                pendingSample = false;
+                ist8310State = STATE_CHECK_STATUS;
+                ist8310Status = 0;
+                ist8310Retries = 0;
+                ist8310PendingSample = false;
                 return false;
             }
             // Datasheet is incorrect — invert Y axis to conform to right hand rule
-            magData[X] =  (int16_t)(buf[1] << 8 | buf[0]) * LSB2FSV;
-            magData[Y] = -(int16_t)(buf[3] << 8 | buf[2]) * LSB2FSV;
-            magData[Z] =  (int16_t)(buf[5] << 8 | buf[4]) * LSB2FSV;
+            magData[X] =  (int16_t)(ist8310Buf[1] << 8 | ist8310Buf[0]) * LSB2FSV;
+            magData[Y] = -(int16_t)(ist8310Buf[3] << 8 | ist8310Buf[2]) * LSB2FSV;
+            magData[Z] =  (int16_t)(ist8310Buf[5] << 8 | ist8310Buf[4]) * LSB2FSV;
 
             // Fire the next single-shot trigger in the same tick so the caller
             // gets the sample without an extra recheck cycle. If the write
             // can't be started, fall through to STATE_TRIGGER_MEASUREMENT and
             // retry next tick (data stays in magData until then).
             if (busWriteRegisterStart(dev, IST8310_REG_CNTRL1, IST8310_ODR_SINGLE)) {
-                state = STATE_CHECK_STATUS;
-                status = 0;
-                pendingSample = false;
+                ist8310State = STATE_CHECK_STATUS;
+                ist8310Status = 0;
+                ist8310PendingSample = false;
                 return true;
             }
-            pendingSample = true;
-            state = STATE_TRIGGER_MEASUREMENT;
+            ist8310PendingSample = true;
+            ist8310State = STATE_TRIGGER_MEASUREMENT;
             return false;
 
         case STATE_TRIGGER_MEASUREMENT:
             // Only report a fresh sample if STATE_READ_DATA deferred acknowledgment
             // after reading valid data; timeout re-triggers must return false.
             if (busWriteRegisterStart(dev, IST8310_REG_CNTRL1, IST8310_ODR_SINGLE)) {
-                const bool reportSample = pendingSample;
-                pendingSample = false;
-                state = STATE_CHECK_STATUS;
-                status = 0;
+                const bool reportSample = ist8310PendingSample;
+                ist8310PendingSample = false;
+                ist8310State = STATE_CHECK_STATUS;
+                ist8310Status = 0;
                 return reportSample;
             }
             return false;
