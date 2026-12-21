@@ -296,20 +296,29 @@ TEST_F(Batch1Ist8310RealBusTest, Defect_GnssMag06_SingleStat1ReadNack_MustRecove
 
 TEST_F(Batch1Ist8310RealBusTest, Defect_B1New02_Ist8310Init_MustResetStaticReadFsmAfterWedgedState)
 {
-    // EXPECTED RED on unmodified code (B1-NEW-02):
+    // B1-NEW-02 regression guard:
     // ist8310Read() keeps static state/status/retries/pendingSample that ist8310Init()
-    // never resets, so re-initializing after a wedged/failed read inherits stale FSM state.
+    // previously never reset, so re-initializing mid-read (STATE_READ_DATA with STAT1 DRDY=1
+    // already latched) leaked stale FSM state into the next session even when DRDY=0.
+    // Note: originally used GNSS-MAG-06 single NACK to wedge the FSM; now that GNSS-MAG-06
+    // recovers cleanly, stop mid-STATE_READ_DATA directly so this test stays independent.
     ASSERT_TRUE(compassInit());
-    g_ist.failOnReadReg = 0x03;
-    g_ist.armedReadFault = true;
     int16_t xyz[3] = {};
-    ASSERT_FALSE(stepUntilSample(30, xyz));
+    ASSERT_FALSE(stepUntilSample(2, xyz)); // tick 1 reads STAT1 (DRDY=1); tick 2 enters STATE_READ_DATA
 
-    // Re-init on a clean bus: must immediately deliver a valid fresh sample.
+    // Re-init on a clean bus whose slave has DRDY=0: must NOT emit a stale sample.
     SetUp();
+    g_ist.regs[0x02] = 0x00;
     ASSERT_TRUE(compassInit());
-    EXPECT_TRUE(stepUntilSample(20, xyz))
-        << "ist8310Init() did not reset static FSM/retry state across re-initialization";
+    EXPECT_FALSE(stepUntilSample(5, xyz))
+        << "ist8310Init() did not reset static FSM/status state across re-initialization";
+
+    // Once DRDY=1 arrives, a fresh valid sample must be delivered cleanly.
+    g_ist.regs[0x02] = 0x01;
+    EXPECT_TRUE(stepUntilSample(20, xyz));
+    EXPECT_EQ(xyz[X], 300);
+    EXPECT_EQ(xyz[Y], -600);
+    EXPECT_EQ(xyz[Z], -150);
 }
 
 TEST_F(Batch1Ist8310RealBusTest, FifteenNotReadyPolls_RetriggerWithoutReportingFakeSample)
