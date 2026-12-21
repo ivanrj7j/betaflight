@@ -195,6 +195,8 @@ void ariesAdcUpdate(timeUs_t currentTimeUs)
             adcBackoffActive = true;
             return;
         }
+        // BEHAVIOR_FIX(HD4-03): restamp adcConvStartUs when config write completes; was anchored to write submission; revert this commit to restore
+        adcConvStartUs = currentTimeUs;
         adcState = ARIES_ADC_STATE_WAIT_CONV;
     } else if (adcState == ARIES_ADC_STATE_WAIT_DATA_READ) {
         if (i2cBusy(I2CDEV_2, &i2cErr)) {
