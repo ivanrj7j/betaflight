@@ -33,8 +33,10 @@ struct I2cFixture {
     uint32_t queried = 0;
     unsigned readAttempts = 0;
     unsigned requests = 0;
+    unsigned writeRequests = 0;
     unsigned polls = 0;
     uint8_t reg = 0;
+    uint8_t lastWrite[2] = {};
 } bus;
 
 timeUs_t now;
@@ -52,6 +54,22 @@ protected:
         batteryConfigMutable()->voltageMeterSource = VOLTAGE_METER_ADC;
         batteryConfigMutable()->currentMeterSource = CURRENT_METER_NONE;
         ariesIna219Init();
+        // HD4-06: complete initial 0x399F continuous-mode config write before resetting counters.
+        ariesIna219Update(now);
+        EXPECT_EQ(bus.writeRequests, 1U);
+        EXPECT_EQ(bus.reg, ARIES_INA219_CONFIG_REG);
+        EXPECT_EQ(bus.lastWrite[0], 0x39U);
+        EXPECT_EQ(bus.lastWrite[1], 0x9FU);
+        bus.complete = true;
+        bus.error = false;
+        bus.completed = bus.submitted;
+        ariesIna219Update(now);
+        bus.readAttempts = 0;
+        bus.requests = 0;
+        bus.polls = 0;
+        bus.queried = 0;
+        bus.complete = false;
+        bus.reg = 0;
         batteryInit();
     }
 
@@ -102,6 +120,24 @@ bool isEepromWriteInProgress(void) { return false; }
 bool isMotorProtocolEnabled(void) { return true; }
 bool mixerIsOutputSaturated(int, float) { return false; }
 float getMotorMixRange(void) { return 0.0f; }
+
+bool i2cWriteBuffer(i2cDevice_e device, uint8_t addr, uint8_t reg, uint8_t len, uint8_t *tx)
+{
+    EXPECT_EQ(device, I2CDEV_0);
+    EXPECT_EQ(addr, 0x40);
+    EXPECT_EQ(reg, 0x00);
+    EXPECT_EQ(len, 2);
+    if (bus.busy) {
+        return false;
+    }
+    ++bus.writeRequests;
+    ++bus.submitted;
+    bus.reg = reg;
+    bus.lastWrite[0] = tx[0];
+    bus.lastWrite[1] = tx[1];
+    bus.complete = false;
+    return true;
+}
 
 bool i2cReadBuffer(i2cDevice_e device, uint8_t addr, uint8_t reg, uint8_t len, uint8_t *rx)
 {

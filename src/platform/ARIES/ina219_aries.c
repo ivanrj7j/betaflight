@@ -13,6 +13,9 @@ static ariesIna219Sample_t sample;
 static uint8_t rx[2];
 static uint32_t pendingSequence;
 static uint8_t pendingRegister;
+static bool pendingIsWrite;
+static bool modeWritePending;
+static uint8_t modeConfigBytes[2] = { 0x39U, 0x9FU };
 static timeUs_t lastRequest;
 static bool requested;
 static bool configRequested;
@@ -21,6 +24,9 @@ void ariesIna219Init(void)
 {
     sample = (ariesIna219Sample_t){ .status = ARIES_INA219_WAITING };
     pendingSequence = 0;
+    pendingIsWrite = false;
+    // BEHAVIOR_FIX(HD4-06): write continuous-mode config (0x399F) on init before reading 0x02; was leaving power-down INA219 asleep; revert this commit to restore
+    modeWritePending = true;
     requested = false;
 #if defined(ARIES_PROBE_DEBUG) && ARIES_PROBE_DEBUG > 0
     configRequested = true;
@@ -69,6 +75,17 @@ void ariesIna219Update(timeUs_t now)
             return;
         }
         pendingSequence = 0;
+        if (pendingIsWrite) {
+            pendingIsWrite = false;
+            if (error) {
+                sample.status = ARIES_INA219_I2C_ERROR;
+                lastRequest = now;
+                requested = true;
+            } else {
+                modeWritePending = false;
+            }
+            return;
+        }
         if (pendingRegister == ARIES_INA219_CONFIG_REG) {
             sample.configValid = !error;
             if (!error) {
@@ -81,6 +98,21 @@ void ariesIna219Update(timeUs_t now)
     }
 
     const bool voltageDue = !requested || now - lastRequest >= INA219_READ_PERIOD_US;
+    if (modeWritePending) {
+        if (requested && now - lastRequest < INA219_READ_PERIOD_US) {
+            return;
+        }
+        if (i2cBusy(I2CDEV_0, NULL)) {
+            ariesI2cRequestTurn(I2CDEV_0, ARIES_INA219_ADDRESS);
+            return;
+        }
+        if (i2cWriteBuffer(I2CDEV_0, ARIES_INA219_ADDRESS, ARIES_INA219_CONFIG_REG, sizeof(modeConfigBytes), modeConfigBytes)) {
+            pendingSequence = ariesI2cGetLastSeq(I2CDEV_0);
+            pendingRegister = ARIES_INA219_CONFIG_REG;
+            pendingIsWrite = true;
+        }
+        return;
+    }
     if (!voltageDue && !configRequested) {
         return;
     }
