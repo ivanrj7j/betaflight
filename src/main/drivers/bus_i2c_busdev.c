@@ -133,8 +133,14 @@ bool i2cBusBusy(const extDevice_t *dev, bool *error)
                 mutableDev->busType_u.i2c.asyncFailed = seqErr;
             }
         }
+        const bool busStillBusy = i2cBusy(busDev, NULL) || ownerBusy;
         *error = mutableDev->busType_u.i2c.asyncFailed;
-        return i2cBusy(busDev, NULL) || ownerBusy;
+        if (!busStillBusy) {
+            // BEHAVIOR_FIX(GNSS-MAG-06): was leaving asyncFailed latched after delivery; revert this commit to restore
+            mutableDev->busType_u.i2c.asyncSeq = 0U;
+            mutableDev->busType_u.i2c.asyncFailed = false;
+        }
+        return busStillBusy;
     }
 #endif
     return i2cBusy(busDev, error);
