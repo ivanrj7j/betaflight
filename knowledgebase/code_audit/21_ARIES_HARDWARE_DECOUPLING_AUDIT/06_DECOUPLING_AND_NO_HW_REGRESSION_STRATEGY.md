@@ -1,8 +1,8 @@
 # Decoupling & No-Hardware Regression Strategy (Batches 1–4)
 
 - **Date:** `2026-12-21`
-- **Branch:** `optimization/m10-gps-betaflight-test` (never touch `master`)
-- **Status:** **STRATEGY RECORDED — NO PRODUCTION OR TEST CODE EDITED YET**
+- **Branch:** `optimization/hardware-decoupling` (branched off `optimization/m10-gps-betaflight-test` @ `529398c4474c052ab58bf0d05bbe760e677dd9e1`; never touch `master`)
+- **Status:** **TDD Step 1 COMPLETE — Baselines + Batches 1–4 Tests & All 38/38 Replay Files Verified (0 Production Edits Yet; Awaiting Approval to Implement)**
 - **Scope:** Batches 1–4 only ([GNSS & compass](01_GNSS_AND_COMPASS.md), [IMU & barometer](02_IMU_AND_BAROMETER.md), [RC receiver & telemetry](03_RC_RECEIVER_AND_TELEMETRY.md), [Battery sensing & ESC output](04_BATTERY_SENSING_AND_ESC_OUTPUT.md)). [Batch 5](05_USB_BRIDGE_FLASH_AND_STATUS_LED.md) (CP2102N, AT25SF161/SPI3 logger, LED0, and Timer 2 `PA22` freeze blink) is **explicitly out of scope / untouched**.
 - **Environment Constraint:** **No physical ARIES v3.0 hardware access for the next week.** All verification during this window is host/replay/compiler/ELF-based; physical bench verification waits until hardware returns.
 - **Related References:** [Audit overview](README.md) · [Runtime concurrency audit](../20_ARIES_RUNTIME_CONCURRENCY_AUDIT/README.md) · [Knowledge gaps](../../CRITICAL_KNOWLEDGE_GAPS_AND_ASSUMPTIONS.md) · [Build audit script](../../../src/test/unit/aries/build_verify.sh) · [ELF invariants](../../../src/test/unit/aries_elf_invariants_unittest.py)
@@ -130,6 +130,21 @@ When decoupling exposes a bug, keep legacy behavior instantly recoverable **with
    ```
 3. **Dual-expectation regression test:** Reference the audit ID, exact old behavior, new expected behavior, and commit SHA.
 4. **Preserve-or-ask rule for ambiguous quirks:** If behavior might be an intentional hardware workaround (timing delays, retries, clamps, POR assumptions), **do not silently change it** — ask first, or use a *temporary* compile-time A/B switch solely for the Week-2 bench check and delete it after silicon signoff.
+
+### Discovered Bugs Beyond Written Audit *(TDD Step 1 — Unfixed Until Code Phase)*
+
+| Bug ID | Batch | File & Lines | Root Cause & Real-World Impact | Failing Regression Test (TDD Step 1 RED) |
+| :--- | :---: | :--- | :--- | :--- |
+| **`B1-NEW-01`** | Batch 1 | `src/main/drivers/bus_i2c_busdev.c:126-141` | When `ist8310Read()` has `asyncSeq == 0` (idle between transfers), `i2cBusBusy()` falls through to controller-wide `i2cBusy(busDev, error)`. A sibling `I2C0` NACK (e.g., INA219 @ `0x40` or BMP388 @ `0x76`) leaves `i2cDevice[I2CDEV_0].state.error = true`, which `ist8310Read()` treats as its own error and stalls until another transfer clears the shared flag. | `src/test/unit/aries_batch1_ist8310_contract_unittest.cc` (`Defect_B1New01_SharedI2c0SiblingNack_DoesNotPoisonIst8310Sequence` — fails even standalone) |
+| **`B1-NEW-02`** | Batch 1 | `src/main/drivers/compass/compass_ist8310.c:140-154` | `ist8310Read()` holds `static state`, `status`, `retries`, and `pendingSample` that `ist8310Init()` never resets (unlike `lis3mdlInit()`, which resets `lis3mdlPendingRead = true`). Re-initializing after a wedged/failed read inherits stale FSM state and retries (also leaks across unit tests in the same process). | `src/test/unit/aries_batch1_ist8310_contract_unittest.cc` (`Defect_B1New02_Ist8310Init_MustResetStaticReadFsmAfterWedgedState`) |
+| **`B3-NEW-01`** | Batch 3 | `src/main/rx/sbus.c:127-182` | Alongside `HD3-03` (unreset `position`/`done`), `sbusInit()` never clears `sbusFrameData.lastByteAtUs`. When `sbusInit()` reopens while `position == 25` and `microsISR()` is behind the stale `lastByteAtUs`, `interByteUs > SBUS_INTERBYTE_TIMEOUT_US` is false and every incoming SBUS byte is dropped. Fixing `HD3-03` with `memset(&sbusFrameData, 0, sizeof(sbusFrameData))` fixes both together. | `src/test/unit/aries_batch3_sbus_handover_unittest.cc` (`Defect_Hd3_03_PartialPrefixAndQueuedDoneMustClearOnReopen`) |
+| **`B4-NEW-01`** | Batch 4 | `src/main/sensors/battery.c:531` | `static uint32_t ibatLastServiced` inside `batteryUpdateCurrentMeter()` is never reset by `batteryInit()` or `currentMeterADCInit()`. Combined with `HD4-07b` (early return while `batteryCellCount == 0`), a stale timestamp persists across re-init/mode resets. Resetting it via `batteryInit()` / file-scope static (or clamping `lastUpdateAt`) eliminates stale-delta spikes after reconnect/re-init. | `src/test/unit/aries_batch4_battery_contract_unittest.cc` (`Defect_Hd4_07_CellCountZeroGapMustNotChargeMissingInterval`) |
+
+*(Batch 4 archive notes: `b4_pwm_timer1_phase16_standalone_bench.txt` is truncated at line 160 inside `TEST 17/18` — the full `TEST 18/20` Timer 1 base `0x10000A14` output lives in Batch 2's `b2_icm42688p_phase18_standalone_bench.txt`. The 3 INA219 starvation/error-storm logs (`short_fault`, `long_fault`, `error_storm`) record `bus[0x02]=unavailable` (`18`, `590`, `102` times respectively) with `0` numeric bus words, whereas `b4_ina219_combined_post_fix_20261218.log` records `74` numeric words and `0` unavailable.)*
+
+*(Audit drift verified in Batch 3 on branch `529398c4`: `HD3-05` wrap-safe RX failsafe age is already implemented in `src/main/rx/rx.c:1087-1089`, and `HD3-06` `crsfSubsetFlightMask` is already implemented in `src/main/rx/crsf.c:654-668`. Both are locked with GREEN regression guards in `src/test/unit/aries_batch3_rx_replay_unittest.cc`.)*
+
+*(Parser note, not a bug: in `src/main/io/gps.c:2989`, `UBLOX_MAX_PAYLOAD_SANITY_SIZE` is `776`, so a stray `0xB5 0x62 0x99 0x01` immediately before a real `NAV-PVT` parses `0x62B5` as length, rejects it, and returns to `SYNC_1` — consuming the real frame's `0xB5 0x62` preamble because `0x62 != 0xB5`. That is standard UBX byte-stream framing ambiguity, not a sanity-check defect.)*
 
 ### Behavior-Change Ledger *(Populate As Fixes Land)*
 

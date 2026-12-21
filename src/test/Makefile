@@ -285,6 +285,125 @@ aries_m10_gps_startup_unittest_INCLUDE_DIRS := $(ARIES_DIR)/include
 
 aries_replay_loader_unittest_SRC :=
 
+aries_batch1_gps_replay_unittest_SRC := $(aries_phase7_nav_pvt_unittest_SRC)
+aries_batch1_gps_replay_unittest_DEFINES := \
+		$(aries_phase7_nav_pvt_unittest_DEFINES) \
+		ARIES_M10_GPS_BENCH=1
+aries_batch1_gps_replay_unittest_C_FLAGS := $(aries_phase7_nav_pvt_unittest_C_FLAGS)
+aries_batch1_gps_replay_unittest_LDFLAGS := $(aries_phase7_nav_pvt_unittest_LDFLAGS)
+aries_batch1_gps_replay_unittest_INCLUDE_DIRS := $(ARIES_DIR)/include
+
+aries_batch1_ist8310_contract_unittest_SRC := \
+		$(ARIES_UNIT_COMMON_SRC) \
+		$(ARIES_DIR)/bus_i2c_aries.c \
+		$(ARIES_DIR)/io_aries.c \
+		$(ARIES_DIR)/system.c \
+		$(ARIES_DIR)/stub_drivers.c \
+		$(USER_DIR)/drivers/bus.c \
+		$(USER_DIR)/drivers/bus_i2c_busdev.c \
+		$(USER_DIR)/drivers/compass/compass_ist8310.c \
+		$(USER_DIR)/drivers/io.c \
+		$(USER_DIR)/pg/bus_i2c.c \
+		$(USER_DIR)/sensors/compass.c \
+		$(USER_DIR)/sensors/boardalignment.c \
+		$(USER_DIR)/common/sensor_alignment.c \
+		$(USER_DIR)/common/maths.c \
+		$(USER_DIR)/common/vector.c \
+		$(USER_DIR)/common/crc.c \
+		$(USER_DIR)/fc/runtime_config.c \
+		$(USER_DIR)/pg/pg.c \
+		$(USER_DIR)/build/debug.c
+
+aries_batch1_ist8310_contract_unittest_DEFINES := \
+		$(ARIES_UNIT_DEFINES) \
+		ARIES_M10_GPS_BENCH=1 \
+		USE_I2C= \
+		USE_I2C_DEVICE_0= \
+		USE_MAG= \
+		USE_MAG_SINGLE_DRIVER= \
+		USE_MAG_IST8310=
+
+aries_batch1_ist8310_contract_unittest_C_FLAGS := -ffunction-sections -fdata-sections
+aries_batch1_ist8310_contract_unittest_LDFLAGS := -Wl,--gc-sections
+aries_batch1_ist8310_contract_unittest_INCLUDE_DIRS := $(ARIES_UNIT_INCLUDE_DIRS)
+
+aries_batch1_lis3mdl_contract_unittest_SRC := \
+		$(filter-out $(USER_DIR)/drivers/compass/compass_ist8310.c,$(aries_batch1_ist8310_contract_unittest_SRC)) \
+		$(USER_DIR)/drivers/compass/compass_lis3mdl.c
+
+aries_batch1_lis3mdl_contract_unittest_DEFINES := \
+		$(ARIES_UNIT_DEFINES) \
+		USE_I2C= \
+		USE_I2C_DEVICE_0= \
+		USE_MAG= \
+		USE_MAG_SINGLE_DRIVER= \
+		USE_MAG_LIS3MDL=
+
+aries_batch1_lis3mdl_contract_unittest_C_FLAGS := -ffunction-sections -fdata-sections
+aries_batch1_lis3mdl_contract_unittest_LDFLAGS := -Wl,--gc-sections
+aries_batch1_lis3mdl_contract_unittest_INCLUDE_DIRS := $(ARIES_UNIT_INCLUDE_DIRS)
+
+aries_batch2_baro_contract_unittest_SRC := \
+		$(ARIES_UNIT_COMMON_SRC) \
+		$(ARIES_DIR)/bus_i2c_aries.c \
+		$(ARIES_DIR)/exti_aries.c \
+		$(ARIES_DIR)/io_aries.c \
+		$(ARIES_DIR)/system.c \
+		$(ARIES_DIR)/stub_drivers.c \
+		$(USER_DIR)/drivers/bus.c \
+		$(USER_DIR)/drivers/bus_i2c_busdev.c \
+		$(USER_DIR)/drivers/barometer/barometer_bmp388.c \
+		$(USER_DIR)/drivers/io.c \
+		$(USER_DIR)/pg/bus_i2c.c \
+		$(USER_DIR)/sensors/barometer.c \
+		$(USER_DIR)/common/maths.c \
+		$(USER_DIR)/fc/runtime_config.c \
+		$(USER_DIR)/pg/pg.c \
+		$(USER_DIR)/build/debug.c
+
+aries_batch2_baro_contract_unittest_DEFINES := \
+		$(ARIES_UNIT_DEFINES) \
+		USE_I2C= \
+		USE_I2C_DEVICE_0= \
+		USE_BARO= \
+		USE_BARO_BMP388=
+
+aries_batch2_baro_contract_unittest_C_FLAGS := -ffunction-sections -fdata-sections
+aries_batch2_baro_contract_unittest_LDFLAGS := -Wl,--gc-sections
+aries_batch2_baro_contract_unittest_INCLUDE_DIRS := $(ARIES_UNIT_INCLUDE_DIRS)
+
+aries_batch2_imu_contract_unittest_SRC := \
+		$(ARIES_UNIT_COMMON_SRC) \
+		$(ARIES_DIR)/stub_drivers.c \
+		$(ARIES_DIR)/bus_spi_aries.c \
+		$(ARIES_DIR)/exti_aries.c \
+		$(ARIES_DIR)/io_aries.c \
+		$(ARIES_DIR)/system.c \
+		$(USER_DIR)/drivers/bus.c \
+		$(USER_DIR)/drivers/bus_spi.c \
+		$(USER_DIR)/drivers/bus_spi_config.c \
+		$(USER_DIR)/drivers/io.c \
+		$(USER_DIR)/drivers/accgyro/accgyro_spi_icm426xx.c \
+		$(USER_DIR)/drivers/accgyro/gyro_sync.c \
+		$(USER_DIR)/pg/bus_spi.c \
+		$(USER_DIR)/pg/pg.c \
+		$(USER_DIR)/fc/runtime_config.c \
+		$(USER_DIR)/build/debug.c \
+		$(USER_DIR)/common/maths.c
+
+aries_batch2_imu_contract_unittest_DEFINES := \
+		$(ARIES_UNIT_DEFINES) \
+		USE_SPI= \
+		USE_SPI_DEVICE_1= \
+		USE_GYRO= \
+		USE_GYRO_SPI_ICM42688P= \
+		USE_ACC= \
+		USE_ACC_SPI_ICM42688P=
+
+aries_batch2_imu_contract_unittest_C_FLAGS := -ffunction-sections -fdata-sections -include $(TEST_DIR)/aries_host_mmio_observer.h
+aries_batch2_imu_contract_unittest_LDFLAGS := -Wl,--gc-sections
+aries_batch2_imu_contract_unittest_INCLUDE_DIRS := $(ARIES_UNIT_INCLUDE_DIRS)
+
 aries_phase7_ppm_unittest_SRC := $(USER_DIR)/drivers/rx/rx_pwm.c
 aries_phase7_ppm_unittest_DEFINES := USE_RX_PPM= USE_TIMER_AF=
 
@@ -1637,6 +1756,100 @@ aries_dual_usb_mavlink_unittest_DEFINES := \
 		$(aries_phase8_mavlink_unittest_DEFINES) \
 		ARIES_FLIGHT_MODE_BENCH_DUAL_USB=1
 
+aries_batch3_mavlink_contract_unittest_SRC := \
+		$(aries_dual_usb_mavlink_unittest_SRC)
+aries_batch3_mavlink_contract_unittest_DEFINES := \
+		$(aries_dual_usb_mavlink_unittest_DEFINES)
+
+aries_batch3_sbus_handover_unittest_SRC := \
+		$(USER_DIR)/rx/sbus.c \
+		$(USER_DIR)/rx/sbus_channels.c \
+		$(USER_DIR)/common/maths.c
+aries_batch3_sbus_handover_unittest_DEFINES := \
+		USE_SERIALRX_SBUS= \
+		USE_SBUS_CHANNELS= \
+		USE_RX_SERIAL=
+
+aries_batch3_rx_replay_unittest_SRC := \
+		$(ARIES_UNIT_COMMON_SRC) \
+		$(ARIES_DIR)/stub_drivers.c \
+		$(ARIES_DIR)/serial_uart_aries.c \
+		$(ARIES_DIR)/io_aries.c \
+		$(ARIES_DIR)/system.c \
+		$(USER_DIR)/drivers/io.c \
+		$(USER_DIR)/drivers/serial.c \
+		$(USER_DIR)/drivers/serial_impl.c \
+		$(USER_DIR)/drivers/serial_uart.c \
+		$(USER_DIR)/io/serial_resource.c \
+		$(USER_DIR)/rx/crsf.c \
+		$(USER_DIR)/common/bitarray.c \
+		$(USER_DIR)/common/crc.c \
+		$(USER_DIR)/common/maths.c \
+		$(USER_DIR)/common/printf.c \
+		$(USER_DIR)/common/streambuf.c \
+		$(USER_DIR)/common/time.c \
+		$(USER_DIR)/common/typeconversion.c \
+		$(USER_DIR)/config/feature.c \
+		$(USER_DIR)/fc/runtime_config.c \
+		$(USER_DIR)/pg/pg.c \
+		$(USER_DIR)/pg/rx.c \
+		$(USER_DIR)/pg/autopilot.c \
+		$(USER_DIR)/flight/failsafe.c
+aries_batch3_rx_replay_unittest_DEFINES := \
+		$(ARIES_UNIT_DEFINES) \
+		USE_SERIALRX_CRSF= \
+		USE_CRSF_LINK_STATISTICS= \
+		USE_RX_LINK_QUALITY_INFO=
+aries_batch3_rx_replay_unittest_C_FLAGS := -ffunction-sections -fdata-sections
+aries_batch3_rx_replay_unittest_LDFLAGS := -Wl,--gc-sections
+aries_batch3_rx_replay_unittest_INCLUDE_DIRS := $(ARIES_UNIT_INCLUDE_DIRS)
+
+aries_batch4_battery_contract_unittest_SRC := \
+		$(ARIES_UNIT_COMMON_SRC) \
+		$(ARIES_DIR)/bus_i2c_aries.c \
+		$(ARIES_DIR)/adc_aries.c \
+		$(ARIES_DIR)/ina219_aries.c \
+		$(ARIES_DIR)/io_aries.c \
+		$(ARIES_DIR)/system.c \
+		$(ARIES_DIR)/stub_drivers.c \
+		$(USER_DIR)/drivers/bus.c \
+		$(USER_DIR)/drivers/bus_i2c_busdev.c \
+		$(USER_DIR)/drivers/io.c \
+		$(USER_DIR)/pg/bus_i2c.c \
+		$(USER_DIR)/pg/adc.c \
+		$(USER_DIR)/sensors/battery.c \
+		$(USER_DIR)/sensors/voltage.c \
+		$(USER_DIR)/sensors/current.c \
+		$(USER_DIR)/common/filter.c \
+		$(USER_DIR)/common/maths.c \
+		$(USER_DIR)/common/crc.c \
+		$(USER_DIR)/common/streambuf.c \
+		$(USER_DIR)/config/feature.c \
+		$(USER_DIR)/fc/runtime_config.c \
+		$(USER_DIR)/pg/pg.c \
+		$(USER_DIR)/build/debug.c
+aries_batch4_battery_contract_unittest_DEFINES := \
+		$(ARIES_UNIT_DEFINES) \
+		ARIES_INA219_VBAT=1 \
+		ARIES_FLIGHT_MODE_BENCH_DUAL_USB=1 \
+		USE_I2C= \
+		USE_I2C_DEVICE_0= \
+		USE_I2C_DEVICE_2= \
+		USE_ADC=
+aries_batch4_battery_contract_unittest_C_FLAGS := -ffunction-sections -fdata-sections
+aries_batch4_battery_contract_unittest_LDFLAGS := -Wl,--gc-sections
+aries_batch4_battery_contract_unittest_INCLUDE_DIRS := $(ARIES_UNIT_INCLUDE_DIRS)
+
+aries_batch4_pwm_contract_unittest_SRC := \
+		$(ARIES_UNIT_COMMON_SRC) \
+		$(ARIES_DIR)/pwm_motor_aries.c \
+		$(ARIES_DIR)/io_aries.c \
+		$(ARIES_DIR)/system.c \
+		$(USER_DIR)/drivers/io.c
+aries_batch4_pwm_contract_unittest_DEFINES := \
+		$(ARIES_UNIT_DEFINES)
+aries_batch4_pwm_contract_unittest_INCLUDE_DIRS := $(ARIES_UNIT_INCLUDE_DIRS)
+
 aries_phase8_mavlink_boot_unittest_SRC := \
 		$(ARIES_UNIT_COMMON_SRC) \
 		$(USER_DIR)/config/config.c \
@@ -1696,6 +1909,15 @@ aries_dual_usb_boot_unittest_DEFINES := \
 aries_dual_usb_boot_unittest_INCLUDE_DIRS := $(ARIES_UNIT_INCLUDE_DIRS)
 aries_dual_usb_boot_unittest_C_FLAGS := -ffunction-sections -fdata-sections
 aries_dual_usb_boot_unittest_LDFLAGS := -Wl,--gc-sections
+
+aries_batch1_config_coupling_unittest_SRC := \
+		$(aries_m10_mavlink_boot_unittest_SRC) \
+		$(USER_DIR)/io/serial_usb_mux.c
+aries_batch1_config_coupling_unittest_DEFINES := \
+		$(aries_dual_usb_boot_unittest_DEFINES)
+aries_batch1_config_coupling_unittest_INCLUDE_DIRS := $(ARIES_UNIT_INCLUDE_DIRS)
+aries_batch1_config_coupling_unittest_C_FLAGS := -ffunction-sections -fdata-sections
+aries_batch1_config_coupling_unittest_LDFLAGS := -Wl,--gc-sections
 
 aries_phase9_rate_and_nav_unittest_SRC := \
 		$(USER_DIR)/flight/position.c \
