@@ -231,8 +231,17 @@
 #define DEFAULT_VOLTAGE_METER_SCALE  110
 #define DEFAULT_CURRENT_METER_SCALE  400
 
+#if defined(ARIES_BARO_NONE)
+#undef USE_BARO
+#undef USE_BARO_BMP388
+#else
+#ifndef USE_BARO
 #define USE_BARO
+#endif
+#ifndef USE_BARO_BMP388
 #define USE_BARO_BMP388
+#endif
+#endif
 #define BARO_I2C_INSTANCE       I2CDEV_0
 
 #if defined(ARIES_MAG_NONE)
@@ -265,10 +274,25 @@
 #define TARGET_PREINIT
 #define USE_SPI
 #define USE_SPI_DEVICE_1
+#if defined(ARIES_IMU_NONE)
+#undef USE_GYRO
+#undef USE_GYRO_SPI_ICM42688P
+#undef USE_ACC
+#undef USE_ACC_SPI_ICM42688P
+#else
+#ifndef USE_GYRO
 #define USE_GYRO
+#endif
+#ifndef USE_GYRO_SPI_ICM42688P
 #define USE_GYRO_SPI_ICM42688P
+#endif
+#ifndef USE_ACC
 #define USE_ACC
+#endif
+#ifndef USE_ACC_SPI_ICM42688P
 #define USE_ACC_SPI_ICM42688P
+#endif
+#endif
 #define USE_CLI
 #define USE_SERIAL_UART
 #define USE_STACK_CHECK

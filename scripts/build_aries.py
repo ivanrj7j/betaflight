@@ -41,6 +41,10 @@ def main():
         parser.add_argument("--gps", choices=choices["ARIES_GPS"], default=None)
     if "ARIES_MAG" in choices:
         parser.add_argument("--mag", choices=choices["ARIES_MAG"], default=None)
+    if "ARIES_IMU" in choices:
+        parser.add_argument("--imu", choices=choices["ARIES_IMU"], default=None)
+    if "ARIES_BARO" in choices:
+        parser.add_argument("--baro", choices=choices["ARIES_BARO"], default=None)
     args = parser.parse_args()
 
     if args.list:
@@ -56,10 +60,10 @@ def main():
         f"ARIES_PROBE_DEBUG={args.probe}",
         f"ARIES_DEV_LOGGING={args.dev_log}",
     ]
-    if getattr(args, "gps", None) is not None:
-        make_vars.append(f"ARIES_GPS={args.gps}")
-    if getattr(args, "mag", None) is not None:
-        make_vars.append(f"ARIES_MAG={args.mag}")
+    for slot_arg, make_var in (("gps", "ARIES_GPS"), ("mag", "ARIES_MAG"), ("imu", "ARIES_IMU"), ("baro", "ARIES_BARO")):
+        val = getattr(args, slot_arg, None)
+        if val is not None:
+            make_vars.append(f"{make_var}={val}")
 
     # Default combined build alias when neither --gps nor --mag overrides it.
     if getattr(args, "gps", None) is None and getattr(args, "mag", None) is None:

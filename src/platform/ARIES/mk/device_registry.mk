@@ -1,12 +1,16 @@
 # Declarative per-slot device registry for ARIES v3.0 (Batches 1-4).
 # Single source of truth consumed by ARIES.mk and scripts/build_aries.py.
 #
-# Currently decoupled slots (Batch 1):
-#   ARIES_GPS := none | m10_ubx | ublox_auto
-#   ARIES_MAG := none | lis3mdl | ist8310
+# Currently decoupled slots:
+#   Batch 1: ARIES_GPS  := none | m10_ubx | ublox_auto
+#            ARIES_MAG  := none | lis3mdl | ist8310
+#   Batch 2: ARIES_IMU  := none | icm42688p
+#            ARIES_BARO := none | bmp388
 
 ARIES_GPS_CHOICES := none m10_ubx ublox_auto
 ARIES_MAG_CHOICES := none lis3mdl ist8310
+ARIES_IMU_CHOICES := none icm42688p
+ARIES_BARO_CHOICES := none bmp388
 
 # Legacy preset alias: map ARIES_M10_GPS_BENCH when explicit slot vars are unset.
 ifeq ($(ARIES_GPS),)
@@ -25,12 +29,26 @@ ARIES_MAG := lis3mdl
 endif
 endif
 
+ifeq ($(ARIES_IMU),)
+ARIES_IMU := icm42688p
+endif
+
+ifeq ($(ARIES_BARO),)
+ARIES_BARO := bmp388
+endif
+
 # Fail-fast validation on unknown slot names (no silent fallback).
 ifeq ($(filter $(ARIES_GPS),$(ARIES_GPS_CHOICES)),)
   $(error Invalid ARIES_GPS='$(ARIES_GPS)'; expected one of: $(ARIES_GPS_CHOICES))
 endif
 ifeq ($(filter $(ARIES_MAG),$(ARIES_MAG_CHOICES)),)
   $(error Invalid ARIES_MAG='$(ARIES_MAG)'; expected one of: $(ARIES_MAG_CHOICES))
+endif
+ifeq ($(filter $(ARIES_IMU),$(ARIES_IMU_CHOICES)),)
+  $(error Invalid ARIES_IMU='$(ARIES_IMU)'; expected one of: $(ARIES_IMU_CHOICES))
+endif
+ifeq ($(filter $(ARIES_BARO),$(ARIES_BARO_CHOICES)),)
+  $(error Invalid ARIES_BARO='$(ARIES_BARO)'; expected one of: $(ARIES_BARO_CHOICES))
 endif
 
 ifneq ($(ARIES_GPS),none)
@@ -81,4 +99,22 @@ else ifeq ($(ARIES_MAG),ist8310)
 else ifeq ($(ARIES_MAG),lis3mdl)
   MCU_EXCLUDES += drivers/compass/compass_ist8310.c
   ARIES_REGISTRY_FLAGS += -DUSE_MAG -DUSE_MAG_SINGLE_DRIVER -DUSE_MAG_LIS3MDL -DARIES_MAG_LIS3MDL=1
+endif
+
+# --- Slot: ARIES_IMU (Batch 2 — strictly single-driver linking) ---
+MCU_EXCLUDES := $(filter-out drivers/accgyro/accgyro_spi_icm426xx.c,$(MCU_EXCLUDES))
+ifeq ($(ARIES_IMU),none)
+  MCU_EXCLUDES += drivers/accgyro/accgyro_spi_icm426xx.c
+  ARIES_REGISTRY_FLAGS += -DARIES_IMU_NONE=1
+else ifeq ($(ARIES_IMU),icm42688p)
+  ARIES_REGISTRY_FLAGS += -DUSE_GYRO -DUSE_GYRO_SPI_ICM42688P -DUSE_ACC -DUSE_ACC_SPI_ICM42688P -DARIES_IMU_ICM42688P=1
+endif
+
+# --- Slot: ARIES_BARO (Batch 2 — strictly single-driver linking) ---
+MCU_EXCLUDES := $(filter-out drivers/barometer/barometer_bmp388.c,$(MCU_EXCLUDES))
+ifeq ($(ARIES_BARO),none)
+  MCU_EXCLUDES += drivers/barometer/barometer_bmp388.c
+  ARIES_REGISTRY_FLAGS += -DARIES_BARO_NONE=1
+else ifeq ($(ARIES_BARO),bmp388)
+  ARIES_REGISTRY_FLAGS += -DUSE_BARO -DUSE_BARO_BMP388 -DARIES_BARO_BMP388=1
 endif
