@@ -144,11 +144,15 @@ static bool lis3mdlInit(magDev_t *mag)
 
     busDeviceRegister(dev);
 
-    busWriteRegister(dev, LIS3MDL_REG_CTRL_REG2, LIS3MDL_FS_4GAUSS);
-    busWriteRegister(dev, LIS3MDL_REG_CTRL_REG1, LIS3MDL_TEMP_EN | LIS3MDL_OM_ULTRA_HI_PROF | LIS3MDL_DO_80);
-    busWriteRegister(dev, LIS3MDL_REG_CTRL_REG5, LIS3MDL_BDU);
-    busWriteRegister(dev, LIS3MDL_REG_CTRL_REG4, LIS3MDL_ZOM_UHP);
-    busWriteRegister(dev, LIS3MDL_REG_CTRL_REG3, 0x00);
+    // BEHAVIOR_FIX(GNSS-MAG-07): was ignoring all 5 config write return values; revert this commit to restore
+    bool ack = busWriteRegister(dev, LIS3MDL_REG_CTRL_REG2, LIS3MDL_FS_4GAUSS);
+    ack = ack && busWriteRegister(dev, LIS3MDL_REG_CTRL_REG1, LIS3MDL_TEMP_EN | LIS3MDL_OM_ULTRA_HI_PROF | LIS3MDL_DO_80);
+    ack = ack && busWriteRegister(dev, LIS3MDL_REG_CTRL_REG5, LIS3MDL_BDU);
+    ack = ack && busWriteRegister(dev, LIS3MDL_REG_CTRL_REG4, LIS3MDL_ZOM_UHP);
+    ack = ack && busWriteRegister(dev, LIS3MDL_REG_CTRL_REG3, 0x00);
+    if (!ack) {
+        return false;
+    }
 
     delay(100);
     mag->magOdrHz = 80; // LIS3MDL_DO_80
