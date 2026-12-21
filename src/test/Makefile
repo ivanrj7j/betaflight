@@ -278,7 +278,8 @@ aries_phase7_nav_pvt_unittest_LDFLAGS := -Wl,--gc-sections
 aries_m10_gps_startup_unittest_SRC := $(aries_phase7_nav_pvt_unittest_SRC)
 aries_m10_gps_startup_unittest_DEFINES := \
 		$(aries_phase7_nav_pvt_unittest_DEFINES) \
-		ARIES_M10_GPS_BENCH=1
+		ARIES_M10_GPS_BENCH=1 \
+		GPS_FIXED_STREAM_NO_AUTOCONFIG=1
 aries_m10_gps_startup_unittest_C_FLAGS := $(aries_phase7_nav_pvt_unittest_C_FLAGS)
 aries_m10_gps_startup_unittest_LDFLAGS := $(aries_phase7_nav_pvt_unittest_LDFLAGS)
 aries_m10_gps_startup_unittest_INCLUDE_DIRS := $(ARIES_DIR)/include
@@ -288,7 +289,8 @@ aries_replay_loader_unittest_SRC :=
 aries_batch1_gps_replay_unittest_SRC := $(aries_phase7_nav_pvt_unittest_SRC)
 aries_batch1_gps_replay_unittest_DEFINES := \
 		$(aries_phase7_nav_pvt_unittest_DEFINES) \
-		ARIES_M10_GPS_BENCH=1
+		ARIES_M10_GPS_BENCH=1 \
+		GPS_FIXED_STREAM_NO_AUTOCONFIG=1
 aries_batch1_gps_replay_unittest_C_FLAGS := $(aries_phase7_nav_pvt_unittest_C_FLAGS)
 aries_batch1_gps_replay_unittest_LDFLAGS := $(aries_phase7_nav_pvt_unittest_LDFLAGS)
 aries_batch1_gps_replay_unittest_INCLUDE_DIRS := $(ARIES_DIR)/include
