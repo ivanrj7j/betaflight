@@ -858,8 +858,8 @@ TEST_F(AriesRxCrsfTest, Category3_Test13_CrsfSubsetChannels0x17_BoundsAndResolut
     const uint8_t validSubset[] = { 0xC8, 0x09, 0x17, 0x24, 0x00, 0xA0, 0xD9, 0xE9, 0xFF, 0x0F, 0xD1 };
     feedFrameToCrsf(std::vector<uint8_t>(validSubset, validSubset + sizeof(validSubset)));
 
-    // Assert 1
-    EXPECT_EQ(RX_FRAME_COMPLETE, crsfFrameStatus(&rxRuntimeState));
+    // Assert 1: AUX-only subset (Ch4..Ch7) decodes values without refreshing flight-channel link status (RX8-07)
+    EXPECT_EQ(RX_FRAME_PENDING, crsfFrameStatus(&rxRuntimeState));
     EXPECT_EQ(0U, crsfChannelData[4]);
     EXPECT_EQ(820U, crsfChannelData[5]);
     EXPECT_EQ(1959U, crsfChannelData[6]);
@@ -1827,6 +1827,302 @@ TEST_F(AriesRxCrsfTest, Category1_Test27_RealSerialWriteBufBlocking_PolledTxDrai
 
 } // namespace
 
+// =============================================================================
+// Runtime Concurrency Audit Batch 2 — RT2-02 (Bounded serialWriteBufBlocking)
+// =============================================================================
+#include <errno.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+namespace {
+
+TEST_F(AriesRxCrsfTest, AuditRt2_02_SerialWriteBufBlocking_BoundsStuckTransmitter)
+{
+    // Arrange: Fill UART0's TX ring completely and hold THRE low (LSR = 0x00)
+    // so the hardware transmitter never reports ready.
+    thejas32_host_reset_all();
+    IOInitGlobal();
+    serialPinConfig_t pinCfg = {};
+    pinCfg.ioTagTx[0] = DEFIO_TAG_E__PA30;
+    pinCfg.ioTagRx[0] = DEFIO_TAG_E__PA31;
+    uartPinConfigure(&pinCfg);
+    serialPort_t *sp0 = uartOpen(SERIAL_PORT_UART0, nullptr, nullptr, 115200U, MODE_RXTX, SERIAL_NOT_INVERTED);
+    ASSERT_NE(sp0, nullptr);
+
+    THEJAS32_UART(0).UART_LSR = 0x00U;
+    uint8_t prefill[UART_TX_BUFFER_SIZE];
+    memset(prefill, 'X', sizeof(prefill));
+    serialWriteBuf(sp0, prefill, static_cast<int>(sizeof(prefill)));
+    ASSERT_EQ(serialTxBytesFree(sp0), 0U);
+
+    // Act: Invoke serialWriteBufBlocking inside a watchdog-guarded child so an
+    // unbounded spin fails deterministically instead of hanging the test runner.
+    const pid_t pid = fork();
+    ASSERT_GE(pid, 0);
+    if (pid == 0) {
+        uint8_t payload[8] = { 'B', 'L', 'O', 'C', 'K', 'E', 'D', '\n' };
+        serialWriteBufBlockingShim(sp0, payload, static_cast<int>(sizeof(payload)));
+        _exit(0);
+    }
+
+    int status = 0;
+    bool exited = false;
+    for (int poll = 0; poll < 30; ++poll) { // 300 ms max wall time
+        const pid_t r = waitpid(pid, &status, WNOHANG);
+        if (r == pid) {
+            exited = true;
+            break;
+        }
+        usleep(10000);
+    }
+    if (!exited) {
+        kill(pid, SIGKILL);
+        waitpid(pid, &status, 0);
+    }
+
+    // Assert: Must terminate cleanly within the bound instead of hanging forever.
+    EXPECT_TRUE(exited)
+        << "RT2-02: serialWriteBufBlocking spun indefinitely when TX ring was full and THRE stayed low";
+    if (exited) {
+        EXPECT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    }
+
+    // Real-world flight consequence:
+    // A permanently stalled UART transmitter hangs CLI/blocking serial writes
+    // forever while schedulerIgnoreTaskExecTime() hides the stall duration.
+}
+
+// =============================================================================
+// Runtime Concurrency Audit Batch 4 — RT4-02 (CRSF Link-Stats Timeout Race)
+// =============================================================================
+
+TEST_F(AriesRxCrsfTest, AuditRt4_02_CrsfCheckRssi_ProtectsExpiryCheckAndClearsAtomically)
+{
+    // Arrange: Verify runtime decay behavior still holds AND inspect crsfCheckRssi()
+    // in src/main/rx/crsf.c. Without interrupt exclusion (or an atomic epoch check)
+    // spanning cmpTimeUs(..., lastLinkStatisticsFrameUs) and the fallback writes,
+    // a fresh LINK_STATISTICS ISR arriving right after the expiry decision is
+    // overwritten with zeros/minimums while keeping its fresh timestamp.
+    rxInit();
+    feedFrameToCrsf(buildCrsfLinkStatsFrame(55, 58, 100, 12, 0, 2, 3));
+    for (int i = 0; i < 4; i++) {
+        g_mock.simTimeUs += 10000U;
+        updateRSSI(g_mock.simTimeUs);
+    }
+    ASSERT_EQ(-55, getRssiDbm());
+
+    g_mock.simTimeUs += CRSF_LINK_STATS_TIMEOUT + 10000U;
+    (void)crsfFrameStatus(&rxRuntimeState);
+    EXPECT_EQ(0U, getRssi());
+    EXPECT_EQ(CRSF_RSSI_MIN, getRssiDbm());
+    EXPECT_EQ(CRSF_SNR_MIN, getRsnr());
+
+    static const char *const prefixes[] = { "../../", "../", "./" };
+    std::string src;
+    for (const char *prefix : prefixes) {
+        std::string path = std::string(prefix) + "src/main/rx/crsf.c";
+        FILE *f = fopen(path.c_str(), "rb");
+        if (f) {
+            fseek(f, 0, SEEK_END);
+            const long sz = ftell(f);
+            rewind(f);
+            if (sz > 0) {
+                src.assign(static_cast<size_t>(sz), '\0');
+                const size_t n = fread(&src[0], 1, static_cast<size_t>(sz), f);
+                src.resize(n);
+            }
+            fclose(f);
+            break;
+        }
+    }
+    ASSERT_FALSE(src.empty()) << "Failed to locate src/main/rx/crsf.c";
+
+    const size_t fnStart = src.find("static void crsfCheckRssi(");
+    ASSERT_NE(fnStart, std::string::npos);
+    const size_t fnEnd = src.find("STATIC_UNIT_TESTED uint8_t crsfFrameCRC(", fnStart);
+    ASSERT_NE(fnEnd, std::string::npos);
+    const std::string fnBody = src.substr(fnStart, fnEnd - fnStart);
+
+    // Assert: Expiry check and fallback clears must be guarded atomically against the RX ISR
+    // (ATOMIC_BLOCK, thejas32_atomic_enter, or __disable_irq / NVIC mask), preventing
+    // stale timeout writes from clobbering a freshly received link-statistics sample.
+    const bool hasGuard = (fnBody.find("ATOMIC_BLOCK") != std::string::npos) ||
+                          (fnBody.find("thejas32_atomic_enter") != std::string::npos) ||
+                          (fnBody.find("__disable_irq") != std::string::npos);
+    EXPECT_TRUE(hasGuard)
+        << "RT4-02: crsfCheckRssi() checks lastLinkStatisticsFrameUs and clears RSSI/LQ/SNR without atomic exclusion against the CRSF ISR";
+
+    // Real-world flight consequence:
+    // A fresh link-statistics frame arriving during crsfCheckRssi() has its RSSI,
+    // LQ, and SNR overwritten to zero/minimum while retaining its new timestamp.
+}
+
+// =============================================================================
+// Runtime Concurrency Audit Batch 8 — RX8-02 & RX8-07 (CRSF Mailbox Snapshot,
+// Timestamp Pairing & Subset Channel Scaling/Freshness)
+// =============================================================================
+
+static std::vector<uint8_t> buildCrsfSubsetChannelsFrame(
+    uint8_t startChannel, uint8_t resConf, const uint16_t *values, uint8_t count, uint8_t channelBits)
+{
+    std::vector<uint8_t> payload;
+    payload.push_back((uint8_t)((startChannel & CRSF_SUBSET_RC_STARTING_CHANNEL_MASK) |
+                                ((resConf & CRSF_SUBSET_RC_RES_CONFIGURATION_MASK) << CRSF_SUBSET_RC_STARTING_CHANNEL_BITS)));
+    const size_t packedBytes = ((size_t)count * channelBits + 7U) / 8U;
+    std::vector<uint8_t> packed(packedBytes, 0U);
+    uint32_t bitPos = 0U;
+    for (uint8_t i = 0; i < count; ++i) {
+        const uint32_t mask = (1U << channelBits) - 1U;
+        const uint32_t v = values[i] & mask;
+        for (uint8_t b = 0; b < channelBits; ++b) {
+            if (v & (1U << b)) {
+                packed[bitPos / 8U] |= (uint8_t)(1U << (bitPos % 8U));
+            }
+            bitPos++;
+        }
+    }
+    payload.insert(payload.end(), packed.begin(), packed.end());
+
+    std::vector<uint8_t> frame;
+    frame.push_back(CRSF_ADDRESS_FLIGHT_CONTROLLER);
+    frame.push_back((uint8_t)(payload.size() + CRSF_FRAME_LENGTH_TYPE_CRC));
+    frame.push_back(CRSF_FRAMETYPE_SUBSET_RC_CHANNELS_PACKED);
+    frame.insert(frame.end(), payload.begin(), payload.end());
+    frame.push_back(computeCrsfDvbS2Crc(&frame[2], 1U + payload.size()));
+    return frame;
+}
+
+TEST_F(AriesRxCrsfTest, AuditRx8_02_CrsfFrameDecode_SnapshotsAtomicallyAgainstIsrOverwrite)
+{
+    // Arrange: Inspect crsfFrameStatus() in src/main/rx/crsf.c. Currently it
+    // clears crsfFrameDone and then unpacks type/payload directly from shared
+    // crsfChannelDataFrame with zero interrupt exclusion or private snapshot.
+    static const char *const prefixes[] = { "../../", "../", "./" };
+    std::string src;
+    for (const char *prefix : prefixes) {
+        std::string path = std::string(prefix) + "src/main/rx/crsf.c";
+        FILE *f = fopen(path.c_str(), "rb");
+        if (f) {
+            fseek(f, 0, SEEK_END);
+            const long sz = ftell(f);
+            rewind(f);
+            if (sz > 0) {
+                src.assign(static_cast<size_t>(sz), '\0');
+                const size_t n = fread(&src[0], 1, static_cast<size_t>(sz), f);
+                src.resize(n);
+            }
+            fclose(f);
+            break;
+        }
+    }
+    ASSERT_FALSE(src.empty()) << "Failed to locate src/main/rx/crsf.c";
+
+    const size_t fnStart = src.find("STATIC_UNIT_TESTED uint8_t crsfFrameStatus(");
+    const size_t fnEnd = src.find("STATIC_UNIT_TESTED float crsfReadRawRC(", fnStart);
+    ASSERT_TRUE(fnStart != std::string::npos && fnEnd != std::string::npos && fnStart < fnEnd);
+    const std::string fnBody = src.substr(fnStart, fnEnd - fnStart);
+
+    // Assert: Frame acquisition must either mask the ISR (ATOMIC_BLOCK /
+    // thejas32_atomic_enter / __disable_irq) or snapshot into a local buffer /
+    // double buffer before decoding type and channel fields.
+    const bool hasAtomicSnapshot = (fnBody.find("ATOMIC_BLOCK") != std::string::npos) ||
+                                   (fnBody.find("thejas32_atomic_enter") != std::string::npos) ||
+                                   (fnBody.find("__disable_irq") != std::string::npos) ||
+                                   (fnBody.find("memcpy(") != std::string::npos);
+    EXPECT_TRUE(hasAtomicSnapshot)
+        << "RX8-02: crsfFrameStatus() decodes shared crsfChannelDataFrame in place without atomic exclusion or a private snapshot";
+
+    // Real-world flight consequence:
+    // A CRSF frame completing in UART1 ISR mid-decode mixes bytes, type, and
+    // channel values from two different frames into a single stick sample.
+}
+
+TEST_F(AriesRxCrsfTest, AuditRx8_02_CrsfLastRcFrameTimeUs_PairedWithConsumedFrame)
+{
+    // Arrange: Feed Frame A (all 500) arriving at exactly t = 100,000 us and
+    // consume it via crsfFrameStatus().
+    rxInit();
+    uint16_t chA[CRSF_MAX_CHANNEL];
+    uint16_t chB[CRSF_MAX_CHANNEL];
+    makeDefaultChannels(chA, 500, 500, 500, 500, 500);
+    makeDefaultChannels(chB, 1500, 1500, 1500, 1500, 1500);
+    const auto frameA = buildRcChannelsFrame(CRSF_ADDRESS_FLIGHT_CONTROLLER, chA);
+    const auto frameB = buildRcChannelsFrame(CRSF_ADDRESS_FLIGHT_CONTROLLER, chB);
+
+    g_mock.simTimeUs = 100000U - (uint32_t)(frameA.size() * 21U);
+    feedFrameToCrsf(frameA, 21U);
+    ASSERT_EQ(RX_FRAME_COMPLETE, crsfFrameStatus(&rxRuntimeState));
+    const timeUs_t consumedTsA = rxRuntimeState.lastRcFrameTimeUs;
+    ASSERT_EQ(100000U, consumedTsA);
+
+    // Act: Frame B arrives at t = 104,000 us BEFORE foreground consumes Frame B
+    // (or finishes reading Frame A's refresh interval).
+    g_mock.simTimeUs = 104000U - (uint32_t)(frameB.size() * 21U);
+    feedFrameToCrsf(frameB, 21U);
+
+    // Assert: lastRcFrameTimeUs must remain paired with consumed Frame A until
+    // Frame B is actually consumed by crsfFrameStatus().
+    EXPECT_EQ(consumedTsA, rxRuntimeState.lastRcFrameTimeUs)
+        << "RX8-02: ISR overwrote rxRuntimeState.lastRcFrameTimeUs with unconsumed Frame B's timestamp while Frame A remained published";
+
+    ASSERT_EQ(RX_FRAME_COMPLETE, crsfFrameStatus(&rxRuntimeState));
+    EXPECT_EQ(104000U, rxRuntimeState.lastRcFrameTimeUs);
+}
+
+TEST_F(AriesRxCrsfTest, AuditRx8_07_CrsfSubsetFrame_PreservesScaleAndDoesNotCorruptRetainedChannels)
+{
+    // Arrange: Receive a legacy 0x16 full frame with all channels at mid-stick (992 -> ~1501 us).
+    rxInit();
+    uint16_t fullCh[CRSF_MAX_CHANNEL];
+    makeDefaultChannels(fullCh, 992, 992, 992, 992, 992);
+    feedFrameToCrsf(buildRcChannelsFrame(CRSF_ADDRESS_FLIGHT_CONTROLLER, fullCh));
+    ASSERT_EQ(RX_FRAME_COMPLETE, crsfFrameStatus(&rxRuntimeState));
+    ASSERT_NEAR(1501.0f, crsfReadRawRC(&rxRuntimeState, 0), 2.0f);
+
+    // Act: Receive a 10-bit 0x17 subset frame updating only AUX1..AUX2 (startChannel = 4).
+    const uint16_t subsetVals[2] = { 1023U, 512U };
+    const auto subsetFrame = buildCrsfSubsetChannelsFrame(4U, CRSF_SUBSET_RC_RES_CONF_10B, subsetVals, 2U, 10U);
+    g_mock.simTimeUs += 3000U;
+    feedFrameToCrsf(subsetFrame);
+    (void)crsfFrameStatus(&rxRuntimeState);
+
+    // Assert: Updated AUX1 uses the 10-bit subset scaling (~2011 us), while
+    // retained primary channel ROLL (chan 0, raw 992 from 0x16) MUST still read ~1501 us
+    // instead of jumping to 992 * 1.0 + 988 = 1980 us.
+    EXPECT_NEAR(2011.0f, crsfReadRawRC(&rxRuntimeState, 4), 2.0f);
+    EXPECT_NEAR(1501.0f, crsfReadRawRC(&rxRuntimeState, 0), 2.0f)
+        << "RX8-07: Subset 0x17 frame overwrote global channelScale and corrupted retained legacy 0x16 ROLL channel";
+
+    // Real-world flight consequence:
+    // A partial high-res or 10-bit AUX subset frame silently jumps retained roll,
+    // pitch, yaw, and throttle encodings to unrelated PWM commands.
+}
+
+TEST_F(AriesRxCrsfTest, AuditRx8_07_CrsfAuxOnlySubset_DoesNotRefreshStaleFlightChannels)
+{
+    // Arrange: Establish a valid full 0x16 frame covering flight channels 0..3.
+    rxInit();
+    uint16_t fullCh[CRSF_MAX_CHANNEL];
+    makeDefaultChannels(fullCh, 992, 992, 992, 172, 172);
+    feedFrameToCrsf(buildRcChannelsFrame(CRSF_ADDRESS_FLIGHT_CONTROLLER, fullCh));
+    ASSERT_EQ(RX_FRAME_COMPLETE, crsfFrameStatus(&rxRuntimeState));
+
+    // Act: Receive an AUX-only 0x17 subset frame (channels 4..5 only; no ROLL/PITCH/YAW/THROTTLE).
+    const uint16_t auxVals[2] = { 1023U, 512U };
+    const auto auxOnlyFrame = buildCrsfSubsetChannelsFrame(4U, CRSF_SUBSET_RC_RES_CONF_10B, auxVals, 2U, 10U);
+    g_mock.simTimeUs += 3000U;
+    feedFrameToCrsf(auxOnlyFrame);
+    const uint8_t status = crsfFrameStatus(&rxRuntimeState);
+
+    // Assert: Without per-channel freshness tracking in rx.c, returning RX_FRAME_COMPLETE
+    // on an AUX-only subset refreshes RXLOSS and held primary flight channels indefinitely.
+    EXPECT_EQ(0U, status & RX_FRAME_COMPLETE)
+        << "RX8-07: AUX-only subset 0x17 frame reported RX_FRAME_COMPLETE, keeping stale primary flight channels fresh";
+}
+
+} // namespace
+
 extern "C" {
 void thejas32_uart1_isr(void);
 }
@@ -2144,6 +2440,7 @@ void schedulerSetNextStateTime(timeDelta_t) {}
 bool failsafeIsActive(void) { return g_mock.failsafeActive; }
 bool failsafeIsReceivingRxData(void) { return true; }
 void failsafeOnValidDataReceived(void) { g_mock.failsafeValidCount++; }
+void failsafeOnValidDataReceivedAt(uint32_t) { g_mock.failsafeValidCount++; }
 void failsafeOnValidDataFailed(void) { g_mock.failsafeFailedCount++; }
 void failsafeOnRxSuspend(uint32_t) {}
 void failsafeOnRxResume(void) {}

@@ -183,6 +183,8 @@ extern "C" {
 
     float rcData[MAX_SUPPORTED_RC_CHANNEL_COUNT];
     void setRebootRequired(void) {}
+    #include "flight/aries_logger.h"
+    ariesLogResult_e ariesLoggerFlushPendingClose(uint32_t) { return ARIES_LOG_OK; }
     void motorShutdown(void) {}
 
     serialPort_t *openSerialPort(serialPortIdentifier_e id, serialPortFunction_e,

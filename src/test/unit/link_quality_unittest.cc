@@ -532,6 +532,7 @@ extern "C" {
     bool isPWMDataBeingReceived(void) { return false; }
     void resetPPMDataReceivedState(void){ }
     void failsafeOnValidDataReceived(void) { }
+    void failsafeOnValidDataReceivedAt(uint32_t) { }
     void failsafeOnValidDataFailed(void) { }
     void pinioBoxTaskControl(void) { }
     bool taskUpdateRxMainInProgress(void) { return true; }

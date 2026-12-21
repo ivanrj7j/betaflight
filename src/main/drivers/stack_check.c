@@ -31,7 +31,11 @@
 #include "drivers/stack_check.h"
 
 #define STACK_FILL_CHAR 0xa5
-#define STACK_LOW_MARGIN_BYTES 256U
+#define STACK_FILL_WORD 0xa5a5a5a5U
+// Must strictly exceed the 304 B UART1+CRSF RX interrupt frame chain on ARIESV3 (RT7-01)
+#define STACK_LOW_MARGIN_BYTES 512U
+// Bound each 10 Hz watermark pass to 512 B (128 words) so it fits inside a 125 us gyro slot (RT7-03)
+#define STACK_SCAN_BYTES_PER_TICK 512U
 
 extern char _estack; // end of stack, declared in .LD file
 extern char _Min_Stack_Size; // declared in .LD file
@@ -78,15 +82,73 @@ void taskStackCheck(timeUs_t currentTimeUs)
             ? stackCurrent
             : stackHighMem;
 
-    char *p;
-    for (p = stackLowMem; p < scanLimit; ++p) {
-        if (*p != (char)STACK_FILL_CHAR) {
-            break;
-        }
+    static char *trackedLowMem;
+    static char *trackedHighMem;
+    static char *lowWaterPtr;
+    static char *scanCursor;
+
+    if (trackedLowMem != stackLowMem || trackedHighMem != stackHighMem) {
+        trackedLowMem = stackLowMem;
+        trackedHighMem = stackHighMem;
+        lowWaterPtr = stackHighMem;
+        scanCursor = stackLowMem;
     }
 
-    const uint32_t used = (uint32_t)(stackHighMem - p);
-    const uint32_t remaining = (uint32_t)(p - stackLowMem);
+    if (scanLimit < lowWaterPtr) {
+        lowWaterPtr = (char *)scanLimit;
+    }
+
+    if (scanCursor < stackLowMem || scanCursor >= lowWaterPtr) {
+        scanCursor = stackLowMem;
+    }
+
+    const size_t remainingSlice = (size_t)(lowWaterPtr - scanCursor);
+    const size_t sliceBytes = (remainingSlice > STACK_SCAN_BYTES_PER_TICK) ? STACK_SCAN_BYTES_PER_TICK : remainingSlice;
+    char * const chunkEnd = scanCursor + sliceBytes;
+    char *p = scanCursor;
+    bool foundModified = false;
+
+    while (p < chunkEnd && ((uintptr_t)p & 3U) != 0U) {
+        if (*p != (char)STACK_FILL_CHAR) {
+            foundModified = true;
+            break;
+        }
+        ++p;
+    }
+
+    while (!foundModified && (size_t)(chunkEnd - p) >= sizeof(uint32_t)) {
+        uint32_t word = 0U;
+        memcpy(&word, p, sizeof(word));
+        if (word != STACK_FILL_WORD) {
+            for (size_t i = 0; i < sizeof(uint32_t); i++) {
+                if (p[i] != (char)STACK_FILL_CHAR) {
+                    p += i;
+                    foundModified = true;
+                    break;
+                }
+            }
+            break;
+        }
+        p += sizeof(uint32_t);
+    }
+
+    while (!foundModified && p < chunkEnd) {
+        if (*p != (char)STACK_FILL_CHAR) {
+            foundModified = true;
+            break;
+        }
+        ++p;
+    }
+
+    if (foundModified) {
+        lowWaterPtr = p;
+        scanCursor = stackLowMem;
+    } else {
+        scanCursor = (chunkEnd >= lowWaterPtr) ? stackLowMem : chunkEnd;
+    }
+
+    const uint32_t used = (uint32_t)(stackHighMem - lowWaterPtr);
+    const uint32_t remaining = (uint32_t)(lowWaterPtr - stackLowMem);
     usedStackSize = (used > stackSize) ? stackSize : used;
     freeStackMargin = remaining;
     if (remaining < STACK_LOW_MARGIN_BYTES) {
@@ -96,7 +158,7 @@ void taskStackCheck(timeUs_t currentTimeUs)
     DEBUG_SET(DEBUG_STACK, 0, (uint32_t)(uintptr_t)stackHighMem & 0xffff);  //!< Stack High Address
     DEBUG_SET(DEBUG_STACK, 1, (uint32_t)(uintptr_t)stackLowMem & 0xffff);   //!< Stack Low Address
     DEBUG_SET(DEBUG_STACK, 2, (uint32_t)(uintptr_t)stackCurrent & 0xffff);  //!< Current Stack Pointer
-    DEBUG_SET(DEBUG_STACK, 3, (uint32_t)(uintptr_t)p & 0xffff);             //!< Lowest Untouched Address
+    DEBUG_SET(DEBUG_STACK, 3, (uint32_t)(uintptr_t)lowWaterPtr & 0xffff);   //!< Lowest Untouched Address
 }
 
 uint32_t stackUsedSize(void)

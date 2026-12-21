@@ -244,6 +244,16 @@ void spiWriteReg(const extDevice_t *dev, uint8_t reg, uint8_t val) {
     g_mockIcm.WriteReg(reg, val);
 }
 
+bool spiWriteRegRB(const extDevice_t *dev, uint8_t reg, uint8_t val) {
+    (void)dev;
+    if (g_mockIcm.bus_timeout_injected) {
+        g_mockIcm.bus_timeout_counter++;
+        return false;
+    }
+    g_mockIcm.WriteReg(reg, val);
+    return true;
+}
+
 uint8_t spiReadRegMsk(const extDevice_t *dev, uint8_t reg) {
     (void)dev;
     if (g_mockIcm.bus_timeout_injected) {

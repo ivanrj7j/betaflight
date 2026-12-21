@@ -745,4 +745,60 @@ TEST_F(AriesIoTest, Test_GPIO_OpenDrain_LoAndConfigClearDataBeforeDirForI2cUnsti
     EXPECT_EQ(thejas32_host_gpio_data[0][1], 0U);
 }
 
+// =============================================================================
+// Runtime Concurrency Audit Batch 5 — RT5-01 (Atomic IOToggle on Shared PA22)
+// =============================================================================
+
+TEST_F(AriesIoTest, AuditRt5_01_IoToggle_ProtectsReadModifyWriteAgainstIsrPreemption)
+{
+    // Arrange: Load io_aries.c and verify IOToggle() cannot lose a transition when
+    // Timer 2 freeze probe ISR toggles PA22 between foreground IORead() and IOLo()/IOHi().
+    static char ioBuf[16384];
+    static const char *const prefixes[] = { "../../", "../", "./", "../../../" };
+    bool loaded = false;
+    for (size_t i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]) && !loaded; i++) {
+        char path[512];
+        snprintf(path, sizeof(path), "%ssrc/platform/ARIES/io_aries.c", prefixes[i]);
+        FILE *f = fopen(path, "rb");
+        if (f) {
+            size_t n = fread(ioBuf, 1, sizeof(ioBuf) - 1U, f);
+            ioBuf[n] = '\0';
+            fclose(f);
+            loaded = (n > 0U);
+        }
+    }
+    ASSERT_TRUE(loaded);
+
+    const char *toggleFn = strstr(ioBuf, "void IOToggle(");
+    const char *readFn = strstr(ioBuf, "bool IORead(");
+    ASSERT_TRUE(toggleFn != nullptr && readFn != nullptr && toggleFn < readFn);
+    const std::string toggleBody(toggleFn, static_cast<size_t>(readFn - toggleFn));
+
+    // Assert: Must wrap read-modify-write in an atomic guard (or avoid IORead entirely
+    // via a hardware atomic toggle register).
+    const bool hasGuard = (toggleBody.find("thejas32_atomic_enter") != std::string::npos) ||
+                          (toggleBody.find("ATOMIC_BLOCK") != std::string::npos) ||
+                          (toggleBody.find("__disable_irq") != std::string::npos) ||
+                          (toggleBody.find("IORead") == std::string::npos);
+    EXPECT_TRUE(hasGuard)
+        << "RT5-01: IOToggle() performs an unguarded IORead() -> IOLo()/IOHi() read-modify-write";
+
+    // Runtime sanity: sequential toggles on PA22 still flip cleanly 0 -> 1 -> 0.
+    thejas32_host_reset_all();
+    IOInitGlobal();
+    IO_t led = IOGetByTag(DEFIO_TAG_E__PA22);
+    ASSERT_NE(led, nullptr);
+    IOConfigGPIO(led, IOCFG_OUT_PP);
+    IOLo(led);
+    ASSERT_FALSE(IORead(led));
+    IOToggle(led);
+    EXPECT_TRUE(IORead(led));
+    IOToggle(led);
+    EXPECT_FALSE(IORead(led));
+
+    // Real-world flight consequence:
+    // After a recoverable stall latches the Timer 2 freeze probe, concurrent warning
+    // LED and Timer 2 ISR toggles on PA22 can turn two toggles into one transition.
+}
+
 } // namespace

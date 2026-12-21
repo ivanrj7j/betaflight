@@ -182,6 +182,8 @@ extern "C" {
     uint8_t i2cGetRegisteredDeviceCount(void) { return 0; }
 
     void setRebootRequired(void) {}
+    #include "flight/aries_logger.h"
+    ariesLogResult_e ariesLoggerFlushPendingClose(uint32_t) { return ARIES_LOG_OK; }
     void motorShutdown(void) {}
 
     serialPort_t *openSerialPort(serialPortIdentifier_e id, serialPortFunction_e,

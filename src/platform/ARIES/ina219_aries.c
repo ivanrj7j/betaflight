@@ -87,6 +87,7 @@ void ariesIna219Update(timeUs_t now)
 
     // Poll I2C0 so a completed transfer from another client can release the bus.
     if (i2cBusy(I2CDEV_0, NULL)) {
+        ariesI2cRequestTurn(I2CDEV_0, ARIES_INA219_ADDRESS);
         return;
     }
 

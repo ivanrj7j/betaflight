@@ -117,4 +117,5 @@ bool failsafeIsReceivingRxData(void);
 void failsafeOnRxSuspend(uint32_t suspendPeriod);
 void failsafeOnRxResume(void);
 void failsafeOnValidDataReceived(void);
+void failsafeOnValidDataReceivedAt(uint32_t receivedAtMs);
 void failsafeOnValidDataFailed(void);

@@ -211,6 +211,7 @@ TEST(RxTest, TestInvalidFlightChannels)
 extern "C" {
     void failsafeOnValidDataFailed() {}
     void failsafeOnValidDataReceived() {}
+    void failsafeOnValidDataReceivedAt(uint32_t) {}
 
     void failsafeOnRxSuspend(uint32_t ) {}
     void failsafeOnRxResume(void) {}

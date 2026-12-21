@@ -179,7 +179,7 @@ typedef enum {
     RX_PROVIDER_SPI,
     RX_PROVIDER_UDP,
 } rxProvider_t;
-
+// Shared interface between receiver drivers and the flight-control RX pipeline.
 typedef struct rxRuntimeState_s {
     rxProvider_t        rxProvider;
     SerialRXType        serialrxProvider;

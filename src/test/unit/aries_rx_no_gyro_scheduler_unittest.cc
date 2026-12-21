@@ -212,6 +212,7 @@ extern "C" {
     void warningLedDisable(void) {}
     void warningLedUpdate(void) {}
     ariesLogResult_e ariesLoggerStopLog(void) { return (ariesLogResult_e)0; }
+    ariesLogResult_e ariesLoggerFlushPendingClose(uint32_t) { return ARIES_LOG_OK; }
     void ariesLoggerSetArmed(bool) {}
     void processRcStickPositions(void) {}
     bool imuQuaternionHeadfreeOffsetSet(void) { return false; }
@@ -769,6 +770,114 @@ TEST_F(AriesRxNoGyroSchedulerTest, GyroEnabledMode_PreservesSingleConsumerPerGyr
     EXPECT_NEAR(2012U, ch[ROLL], 1U);
     // One received CRSF packet must trigger one RX consumption pass, not repeated stale reads
     EXPECT_EQ(beforeRefreshCalls + 1U, s_rxRefreshCalls);
+}
+
+// =============================================================================
+// Runtime Concurrency Audit Batch 8 — RX8-03 & RX8-04 (Multi-Stage RX Latency
+// & Late-Consumed Frame Link-Loss Timer Shift)
+// =============================================================================
+
+TEST_F(AriesRxNoGyroSchedulerTest, AuditRx8_03_RxStateMachine_PublishesCommandWithoutMultiDispatchOrBlockingRxLoss)
+{
+    // Arrange: Boot system in receiver-only mode (clearing SENSOR_GYRO left by
+    // the preceding test) and establish a neutral frame.
+    sensorsClear(SENSOR_GYRO);
+    bootNoGyroSystem();
+    injectUart1AndSchedule(er8IdleFrame);
+    ASSERT_NEAR(1501.0f, rcData[ROLL], 2.0f);
+    const uint32_t cmdCallsBefore = s_updateRcCommandsCalls;
+
+    // Act: Inject a high-roll CRSF frame through UART1 ISR, then step scheduler()
+    // until rcData[ROLL] first reflects the new frame.
+    for (uint8_t byte : er8RollHighFrame) {
+        advanceUs(24U);
+        THEJAS32_UART(1).UART_DR = byte;
+        THEJAS32_UART(1).UART_LSR = 0x61U;
+        THEJAS32_INTR_CTRL.INTR_STATUS = (1UL << THEJAS32_IRQ_UART1);
+        handle_trap(0x8000000BUL, 0U, nullptr);
+    }
+
+    bool observedNewRcData = false;
+    for (int i = 0; i < 20; ++i) {
+        advanceUs(500U);
+        scheduler();
+        if (rcData[ROLL] > 1900.0f) {
+            observedNewRcData = true;
+            break;
+        }
+    }
+    ASSERT_TRUE(observedNewRcData);
+
+    // Assert 1: rcCommand publication (updateRcCommands) must not lag behind rcData
+    // across separate cooperative RX_STATE_MODES / RX_STATE_UPDATE dispatches.
+    EXPECT_EQ(cmdCallsBefore + 1U, s_updateRcCommandsCalls)
+        << "RX8-03: rcData[ROLL] updated while updateRcCommands() remained deferred behind multi-stage RX_STATE_* dispatches";
+
+    // Assert 2: Leaving RX_STATE_MODES/UPDATE pending must not block rxFrameCheck()
+    // from triggering RXLOSS once 150 ms pass without a new frame.
+    advanceUs(200000U);
+    rxFrameCheck(micros(), 200000);
+    EXPECT_FALSE(isRxReceivingSignal())
+        << "RX8-03: taskUpdateRxMainInProgress() blocked rxFrameCheck() past the 150 ms RXLOSS deadline";
+
+    // Drain static rxState back to RX_STATE_CHECK so subsequent tests start cleanly.
+    pumpSchedulerMs(10U, 500U);
+}
+
+TEST_F(AriesRxNoGyroSchedulerTest, AuditRx8_04_LateConsumedCrsfFrame_DoesNotExtendRxLossOrStage2FromArrivalTime)
+{
+    // Arrange: Clear SENSOR_GYRO left by earlier tests, start beyond
+    // FAILSAFE_POWER_ON_DELAY_US (5 s), configure Stage 2 = 500 ms and recovery = 100 ms.
+    sensorsClear(SENSOR_GYRO);
+    thejas32_host_mcycle_set(6000000ULL * 100ULL);
+    failsafeConfigMutable()->failsafe_delay = 5;           // 0.5 s -> 500 ms
+    failsafeConfigMutable()->failsafe_recovery_delay = 1;  // 0.1 s -> 100 ms
+    bootNoGyroSystem();
+
+    for (int i = 0; i < 60; ++i) {
+        injectUart1AndSchedule(er8ThrottleFrame);
+        pumpSchedulerMs(6U, 500U); // ~12 ms cadence
+    }
+    ASSERT_TRUE(failsafeIsMonitoring());
+    ASSERT_TRUE(isRxReceivingSignal());
+    ASSERT_TRUE(failsafeIsReceivingRxData());
+
+    // Act: Final good CRSF frame arrives in UART1 ISR at tArriveUs, then waits
+    // 20 ms pending before TASK_RX consumes it (simulating scheduler backlog).
+    for (uint8_t byte : er8RollHighFrame) {
+        advanceUs(24U);
+        THEJAS32_UART(1).UART_DR = byte;
+        THEJAS32_UART(1).UART_LSR = 0x61U;
+        THEJAS32_INTR_CTRL.INTR_STATUS = (1UL << THEJAS32_IRQ_UART1);
+        handle_trap(0x8000000BUL, 0U, nullptr);
+    }
+    const timeUs_t tArriveUs = micros();
+
+    advanceUs(20000U); // 20 ms deferred consumption
+    pumpSchedulerMs(6U, 500U);
+    ASSERT_NEAR(2012.0f, rcData[ROLL], 2.0f);
+
+    // Advance with zero new frames to tArriveUs + 151 ms (only 125 ms after consumption pump).
+    while (cmpTimeUs(micros(), tArriveUs) < 151000) {
+        advanceUs(1000U);
+        THEJAS32_UART(0).UART_LSR = 0x60U;
+        scheduler();
+    }
+    // Assert 1: 150 ms RXLOSS must expire relative to ISR arrival tArriveUs, not late check time.
+    EXPECT_FALSE(isRxReceivingSignal())
+        << "RX8-04: Late-consumed CRSF frame shifted the 150 ms RXLOSS deadline forward from arrival time";
+
+    // Advance with zero new frames to tArriveUs + 512 ms: covers the 11 ms
+    // scheduler failsafe-check cadence while remaining strictly before the old
+    // late-consumed deadline (tArriveUs + 20 ms + 500 ms = tArriveUs + 520 ms).
+    while (cmpTimeUs(micros(), tArriveUs) < 512000) {
+        advanceUs(1000U);
+        THEJAS32_UART(0).UART_LSR = 0x60U;
+        scheduler();
+    }
+    // Assert 2: 500 ms Stage 2 timer must expire relative to ISR arrival tArriveUs, not late millis().
+    EXPECT_FALSE(failsafeIsReceivingRxData())
+        << "RX8-04: Late-consumed CRSF frame refreshed Stage 2 validRxDataReceivedAt with consumer millis() instead of ISR arrival time";
 }
 
 } // namespace

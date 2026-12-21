@@ -795,6 +795,70 @@ TEST_F(RcControlsAdjustmentsTest, processPIDIncreasePidController0)
     EXPECT_EQ(28, pidProfile.pid[PID_YAW].D);
 }
 
+// =============================================================================
+// Runtime Concurrency Audit Batch 8 — RX8-06 (Stick Hold Fractional ms Loss)
+// =============================================================================
+
+static timeDelta_t s_testTaskDeltaTimeUs = 20000;
+static uint32_t s_tryArmCalls = 0U;
+
+TEST(RcControlsStickTimerTest, AuditRx8_06_StickHoldDwellTimer_PreservesFractionalMilliseconds)
+{
+    // Arrange: Enable stick arming and reset static rcSticks / rcDelayMs state via neutral sticks.
+    pgResetAll();
+    armingFlags = 0;
+    flightModeFlags = 0;
+    systemConfigMutable()->enableStickArming = true;
+    rxConfigMutable()->mincheck = 1050;
+    rxConfigMutable()->maxcheck = 1900;
+    rxConfigMutable()->midrc = 1500;
+    boxBitmask_t emptyMask{};
+    rcModeUpdate(&emptyMask);
+    rcControlsInit();
+
+    rcData[ROLL] = 1500.0f;
+    rcData[PITCH] = 1500.0f;
+    rcData[YAW] = 1500.0f;
+    rcData[THROTTLE] = 1000.0f;
+    s_testTaskDeltaTimeUs = 20000;
+    processRcStickPositions();
+
+    // Case A: Alternating 3.5 ms and 4.5 ms intervals = 8.0 ms per pair.
+    // 63 pairs = 504 ms elapsed (> 500 ms ARM_DELAY_MS), whereas integer division
+    // accumulates only 63 * (3 + 4) = 441 ms.
+    s_tryArmCalls = 0U;
+    rcData[YAW] = 2000.0f; // THR_LO + YAW_HI + PIT_CE + ROL_CE
+    processRcStickPositions(); // latches stick combo with rcDelayMs = 0
+    for (int pair = 0; pair < 63; ++pair) {
+        s_testTaskDeltaTimeUs = 3500;
+        processRcStickPositions();
+        s_testTaskDeltaTimeUs = 4500;
+        processRcStickPositions();
+    }
+    EXPECT_GE(s_tryArmCalls, 1U)
+        << "RX8-06: Alternating 3.5/4.5 ms intervals (504 ms elapsed) failed to reach 500 ms stick-arm threshold due to integer /1000 truncation";
+
+    // Reset combo state before Case B.
+    rcData[YAW] = 1500.0f;
+    processRcStickPositions();
+
+    // Case B: Sub-millisecond 500 us intervals across 501 ms elapsed.
+    s_tryArmCalls = 0U;
+    rcData[YAW] = 2000.0f;
+    s_testTaskDeltaTimeUs = 500;
+    processRcStickPositions(); // latches stick combo with rcDelayMs = 0
+    for (int i = 0; i < 1002; ++i) {
+        processRcStickPositions();
+    }
+    EXPECT_GE(s_tryArmCalls, 1U)
+        << "RX8-06: Sub-millisecond 500 us intervals (501 ms elapsed) added 0 ms per call due to integer /1000 truncation";
+
+    // Cleanup global stub state.
+    s_testTaskDeltaTimeUs = 20000;
+    s_tryArmCalls = 0U;
+    systemConfigMutable()->enableStickArming = false;
+}
+
 extern "C" {
 void setConfigDirty(void) {}
 void saveConfigAndNotify(void) {}
@@ -813,7 +877,7 @@ void applyAccelerometerTrimsDelta(rollAndPitchTrims_t*) {}
 void handleInflightCalibrationStickPosition(void) {}
 bool featureIsEnabled(uint32_t) { return false;}
 bool sensors(uint32_t) { return false;}
-void tryArm(void) {}
+void tryArm(void) { s_tryArmCalls++; }
 void disarm(flightLogDisarmReason_e) {}
 void dashboardDisablePageCycling() {}
 void dashboardEnablePageCycling() {}
@@ -842,7 +906,7 @@ rxRuntimeState_t rxRuntimeState;
 PG_REGISTER(blackboxConfig_t, blackboxConfig, PG_BLACKBOX_CONFIG, 0);
 PG_REGISTER(systemConfig_t, systemConfig, PG_SYSTEM_CONFIG, 2);
 void resetArmingDisabled(void) {}
-timeDelta_t getTaskDeltaTimeUs(taskId_e) { return 20000; }
+timeDelta_t getTaskDeltaTimeUs(taskId_e) { return s_testTaskDeltaTimeUs; }
 armingDisableFlags_e getArmingDisableFlags(void)
 {
     return (armingDisableFlags_e) 0;

@@ -424,4 +424,40 @@ TEST_F(AriesSiliconRuntimeEdgeTest, Runtime12_HandleTrap_UnhandledIrqClearedSafe
     EXPECT_EQ(thejas32_host_mstatus, 0x00001880U);
 }
 
+// =============================================================================
+// Runtime Concurrency Audit Batch 6 — RT6-03 (Close Active I2C Before Reset)
+// =============================================================================
+
+TEST_F(AriesSiliconRuntimeEdgeTest, AuditRt6_03_SystemReset_ClosesActiveI2c0AndI2c2TransactionsBeforeJump)
+{
+    // Arrange: Simulate active polled I2C0 and I2C2 transactions mid-phase
+    // (START asserted, STPS still 0, IER enabled) right before a warm reboot.
+    THEJAS32_I2C(0).IER = 0xFFU;
+    THEJAS32_I2C(0).CR  = 0x01U; // START
+    THEJAS32_I2C(0).SR0 = 0x01U; // STAS active, STPS = 0
+
+    THEJAS32_I2C(2).IER = 0xFFU;
+    THEJAS32_I2C(2).CR  = 0x1DU; // START + RDLEN (mid-ADS1015 read)
+    THEJAS32_I2C(2).SR0 = 0x80U; // RxC unread, STPS = 0
+
+    // Act: Execute software reset (warm jump to _start clears BSS state).
+    systemReset();
+
+    // Assert: Both I2C controllers must disable interrupts, clear active START,
+    // and issue STOP (0x02) before discarding software state across warm reboot.
+    for (uint8_t ch : {uint8_t(0), uint8_t(2)}) {
+        SCOPED_TRACE(unsigned(ch));
+        EXPECT_EQ(THEJAS32_I2C(ch).IER, 0U)
+            << "RT6-03: systemReset() left I2C" << unsigned(ch) << " IER enabled across warm reset";
+        EXPECT_EQ(THEJAS32_I2C(ch).CR & 0x01U, 0U)
+            << "RT6-03: systemReset() left I2C" << unsigned(ch) << " START active across warm reset";
+        EXPECT_NE(THEJAS32_I2C(ch).CR & 0x02U, 0U)
+            << "RT6-03: systemReset() did not issue STOP on I2C" << unsigned(ch) << " before reboot";
+    }
+
+    // Real-world flight consequence:
+    // Discarding active polled I2C state across warm jump without closing the
+    // bus phase can leave sensors or RX FIFOs mid-transfer on the next boot.
+}
+
 } // namespace

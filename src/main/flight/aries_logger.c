@@ -24,7 +24,9 @@
 #define ARIES_LOG_DISPATCH_CLOCK_US(fallbackUs) (fallbackUs)
 #endif
 
-#define ARIES_LOG_DISPATCH_BUDGET_US 500U
+#define ARIES_LOG_DISPATCH_BUDGET_US 100U
+#define ARIES_LOG_GYRO_WINDOW_US     125U
+#define ARIES_LOG_MAX_SPI_DATA_BYTES 128U // 4B cmd+addr + 128B data = 132B (84.48 us @ 12.5 MHz)
 
 #if defined(USE_ARIES_SPI3_LOGGER) || defined(UNIT_TEST)
 
@@ -125,6 +127,7 @@ typedef struct {
 
     // Probe and partition recovery scan state
     probeSubStep_e probeStep;
+    bool probeGapStrict;
     uint32_t scanAddr;
     uint32_t probeCandidateCursor;
     uint32_t writeCursor;
@@ -214,6 +217,23 @@ static bool loggerDispatchBudgetAvailable(uint32_t txBudget)
         const uint32_t elapsedUs =
             (uint32_t)(ARIES_LOG_DISPATCH_CLOCK_US(s_log.dispatchStartUs) - s_log.dispatchStartUs);
         if (elapsedUs >= ARIES_LOG_DISPATCH_BUDGET_US) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool loggerCanStartTransfer(uint32_t txBudget, size_t wireBytes)
+{
+    if (!loggerDispatchBudgetAvailable(txBudget)) {
+        return false;
+    }
+    if (s_log.dispatchBudgetActive) {
+        const uint32_t elapsedUs =
+            (uint32_t)(ARIES_LOG_DISPATCH_CLOCK_US(s_log.dispatchStartUs) - s_log.dispatchStartUs);
+        // ceil(wireBytes * 0.64 us) at 12.5 MHz SPI3 clock (integer arithmetic, zero float)
+        const uint32_t estWireUs = (uint32_t)((wireBytes * 64U + 99U) / 100U);
+        if ((elapsedUs + estWireUs) > ARIES_LOG_GYRO_WINDOW_US) {
             return false;
         }
     }
@@ -506,7 +526,10 @@ static ariesLogResult_e stepLowLevelFlash(uint32_t *txBudget)
             return ARIES_LOG_OK;
 
         case FLASH_STEP_READ_CHUNK: {
-            const uint32_t chunk = MIN(s_log.flashRemaining, ARIES_FLASH_PAGE_SIZE);
+            const uint32_t chunk = MIN(s_log.flashRemaining, ARIES_LOG_MAX_SPI_DATA_BYTES);
+            if (!loggerCanStartTransfer(*txBudget, 4U + chunk)) {
+                return ARIES_LOG_BUSY;
+            }
             encodeAddressCmd(s_log.spiTx, SPI3_CMD_READ, s_log.flashAddr);
             memset(s_log.spiTx + 4U, 0xFF, chunk);
             if (!spiXfer(txBudget, s_log.spiTx, s_log.spiRx, 4U + chunk)) {
@@ -567,6 +590,9 @@ static ariesLogResult_e stepLowLevelFlash(uint32_t *txBudget)
                 if (s_log.armed && !s_log.flashOwnedByUser) {
                     return ARIES_LOG_IO_ERROR;
                 }
+                if (!loggerCanStartTransfer(*txBudget, 4U)) {
+                    return ARIES_LOG_BUSY;
+                }
                 encodeAddressCmd(s_log.spiTx, SPI3_CMD_SECTOR_ERASE_4K, s_log.flashAddr);
                 if (!spiXfer(txBudget, s_log.spiTx, NULL, 4U)) {
                     return ARIES_LOG_IO_ERROR;
@@ -575,7 +601,10 @@ static ariesLogResult_e stepLowLevelFlash(uint32_t *txBudget)
                 s_log.flashChunkLen = ARIES_FLASH_SECTOR_SIZE;
             } else {
                 const uint32_t pageSpace = ARIES_FLASH_PAGE_SIZE - (s_log.flashAddr & (ARIES_FLASH_PAGE_SIZE - 1U));
-                const uint32_t chunk = MIN(s_log.flashRemaining, pageSpace);
+                const uint32_t chunk = MIN(MIN(s_log.flashRemaining, pageSpace), ARIES_LOG_MAX_SPI_DATA_BYTES);
+                if (!loggerCanStartTransfer(*txBudget, 4U + chunk)) {
+                    return ARIES_LOG_BUSY;
+                }
                 if (!s_log.flashOwnedByUser) {
                     const uint32_t endAddr = s_log.flashAddr + chunk;
                     s_log.writerUncertainPending = true;
@@ -619,6 +648,9 @@ static ariesLogResult_e stepLowLevelFlash(uint32_t *txBudget)
         }
 
         case FLASH_STEP_VERIFY_READBACK: {
+            if (!loggerCanStartTransfer(*txBudget, 4U + s_log.flashChunkLen)) {
+                return ARIES_LOG_BUSY;
+            }
             encodeAddressCmd(s_log.spiTx, SPI3_CMD_READ, s_log.flashChunkAddr);
             memset(s_log.spiTx + 4U, 0xFF, s_log.flashChunkLen);
             if (!spiXfer(txBudget, s_log.spiTx, s_log.spiRx, 4U + s_log.flashChunkLen)) {
@@ -647,6 +679,7 @@ static ariesLogResult_e finishProbeScan(uint32_t nextWriteCursor)
 {
     s_log.pendingLogValid = false;
     s_log.probeFailed = false;
+    s_log.probeGapStrict = false;
     s_log.writeCursor = nextWriteCursor;
     s_log.writerUncertainPending = false;
     s_log.writerUncertainEnd = nextWriteCursor;
@@ -655,6 +688,18 @@ static ariesLogResult_e finishProbeScan(uint32_t nextWriteCursor)
     s_log.flashBusy = false;
     s_log.probeStep = PROBE_STEP_NONE;
     return ARIES_LOG_OK;
+}
+
+static ariesLogResult_e failProbeScan(void)
+{
+    s_log.storageReady = false;
+    s_log.probeFailed = true;
+    s_log.probeGapStrict = false;
+    s_log.logCount = 0U;
+    s_log.pendingLogValid = false;
+    s_log.probeStep = PROBE_STEP_NONE;
+    s_log.flashBusy = false;
+    return ARIES_LOG_IO_ERROR;
 }
 
 static ariesLogResult_e stepProbeAndRecover(uint32_t *txBudget)
@@ -699,7 +744,12 @@ static ariesLogResult_e stepProbeAndRecover(uint32_t *txBudget)
                 return ARIES_LOG_IO_ERROR;
             }
             if (bytesAllErased(s_log.spiRx + 4U, ARIES_LOG_HDR_SIZE)) {
-                // Verify the remaining partition tail is truly erased so partial erase suffixes require explicit recovery
+                if (s_log.probeGapStrict) {
+                    return failProbeScan();
+                }
+                // Verify the remaining partition tail; allow resync only onto a valid authenticated frame
+                // after a writer-skipped erased gap while rejecting partial-erase residue.
+                s_log.pendingLogValid = false;
                 s_log.probeCandidateCursor = s_log.writeCursor;
                 s_log.probeStep = PROBE_STEP_VERIFY_ERASED_TAIL;
                 break;
@@ -717,6 +767,9 @@ static ariesLogResult_e stepProbeAndRecover(uint32_t *txBudget)
                 s_log.scanHdr.logId == 0U ||
                 !validType || !validLen ||
                 s_log.scanHdr.payloadLen > (s_log.config.partitionEnd - s_log.scanAddr - ARIES_LOG_HDR_SIZE)) {
+                if (s_log.probeGapStrict) {
+                    return failProbeScan();
+                }
                 s_log.pendingLogValid = false;
                 s_log.scanAddr = (s_log.scanAddr + ARIES_FLASH_PAGE_SIZE) & ~(ARIES_FLASH_PAGE_SIZE - 1U);
                 s_log.probeStep = PROBE_STEP_SKIP_TORN_PAGE;
@@ -733,7 +786,10 @@ static ariesLogResult_e stepProbeAndRecover(uint32_t *txBudget)
         }
 
         case PROBE_STEP_SCAN_PAYLOAD: {
-            const uint32_t chunk = MIN(s_log.scanPayloadRem, ARIES_FLASH_PAGE_SIZE);
+            const uint32_t chunk = MIN(s_log.scanPayloadRem, ARIES_LOG_MAX_SPI_DATA_BYTES);
+            if (!loggerCanStartTransfer(*txBudget, 4U + chunk)) {
+                return ARIES_LOG_BUSY;
+            }
             encodeAddressCmd(s_log.spiTx, SPI3_CMD_READ, s_log.scanPayloadAddr);
             memset(s_log.spiTx + 4U, 0xFF, chunk);
             if (!spiXfer(txBudget, s_log.spiTx, s_log.spiRx, 4U + chunk)) {
@@ -752,11 +808,15 @@ static ariesLogResult_e stepProbeAndRecover(uint32_t *txBudget)
 
             const uint16_t hash16 = (uint16_t)((s_log.scanFnv ^ (s_log.scanFnv >> 16)) & 0xFFFFU);
             if (s_log.scanCrc16 != s_log.scanHdr.crc16 || hash16 != s_log.scanHdr.hash16) {
+                if (s_log.probeGapStrict) {
+                    return failProbeScan();
+                }
                 s_log.pendingLogValid = false;
                 s_log.scanAddr = (s_log.scanAddr + ARIES_FLASH_PAGE_SIZE) & ~(ARIES_FLASH_PAGE_SIZE - 1U);
                 s_log.probeStep = PROBE_STEP_SKIP_TORN_PAGE;
                 break;
             }
+            s_log.probeGapStrict = false;
 
             const uint32_t nextFrameAddr = s_log.scanAddr + ARIES_LOG_HDR_SIZE + s_log.scanHdr.payloadLen;
             if (s_log.scanHdr.logId >= s_log.nextLogId) {
@@ -816,20 +876,32 @@ static ariesLogResult_e stepProbeAndRecover(uint32_t *txBudget)
             if (s_log.scanAddr >= s_log.config.partitionEnd) {
                 return finishProbeScan(s_log.probeCandidateCursor);
             }
-            const uint32_t chunk = MIN(s_log.config.partitionEnd - s_log.scanAddr, ARIES_FLASH_PAGE_SIZE);
+            const uint32_t chunk = MIN(s_log.config.partitionEnd - s_log.scanAddr, ARIES_LOG_MAX_SPI_DATA_BYTES);
+            if (!loggerCanStartTransfer(*txBudget, 4U + chunk)) {
+                return ARIES_LOG_BUSY;
+            }
             encodeAddressCmd(s_log.spiTx, SPI3_CMD_READ, s_log.scanAddr);
             memset(s_log.spiTx + 4U, 0xFF, chunk);
             if (!spiXfer(txBudget, s_log.spiTx, s_log.spiRx, 4U + chunk)) {
                 return ARIES_LOG_IO_ERROR;
             }
             if (!bytesAllErased(s_log.spiRx + 4U, chunk)) {
-                s_log.storageReady = false;
-                s_log.probeFailed = true;
-                s_log.logCount = 0U;
-                s_log.pendingLogValid = false;
-                s_log.probeStep = PROBE_STEP_NONE;
-                s_log.flashBusy = false;
-                return ARIES_LOG_IO_ERROR;
+                uint32_t firstNonErased = 0U;
+                while (firstNonErased < chunk && s_log.spiRx[4U + firstNonErased] == 0xFFU) {
+                    firstNonErased++;
+                }
+                const uint32_t foundAddr = s_log.scanAddr + firstNonErased;
+                // Reject erased leading sector(s) followed by older data (interrupted eraseAllLogs)
+                // and any stray residue too short to hold a frame header.
+                if ((s_log.logCount == 0U && s_log.probeCandidateCursor == s_log.config.partitionStart &&
+                     (foundAddr - s_log.config.partitionStart) >= ARIES_FLASH_SECTOR_SIZE) ||
+                    (foundAddr + ARIES_LOG_HDR_SIZE > s_log.config.partitionEnd)) {
+                    return failProbeScan();
+                }
+                s_log.scanAddr = foundAddr;
+                s_log.probeGapStrict = true;
+                s_log.probeStep = PROBE_STEP_SCAN_HDR;
+                break;
             }
             s_log.scanAddr += chunk;
             if (s_log.scanAddr >= s_log.config.partitionEnd) {
@@ -897,7 +969,10 @@ static ariesLogResult_e stepReadLog(uint32_t *txBudget)
             s_log.readLogStep = READ_LOG_DATA;
         } else {
             const uint32_t needed = s_log.readLogRequested - s_log.readLogDone;
-            const uint32_t chunk = MIN(needed, MIN(s_log.readLogChunkRemain, ARIES_FLASH_PAGE_SIZE));
+            const uint32_t chunk = MIN(needed, MIN(s_log.readLogChunkRemain, ARIES_LOG_MAX_SPI_DATA_BYTES));
+            if (!loggerCanStartTransfer(*txBudget, 4U + chunk)) {
+                return ARIES_LOG_BUSY;
+            }
             encodeAddressCmd(s_log.spiTx, SPI3_CMD_READ, s_log.readLogScanAddr);
             memset(s_log.spiTx + 4U, 0xFF, chunk);
             if (!spiXfer(txBudget, s_log.spiTx, s_log.spiRx, 4U + chunk)) {
@@ -1428,6 +1503,31 @@ ariesLogResult_e ariesLoggerRecordSample(const ariesLogRecord_t *record)
         return ARIES_LOG_INVALID;
     }
     return ariesLoggerAppend((const uint8_t *)record, sizeof(*record));
+}
+
+ariesLogResult_e ariesLoggerFlushPendingClose(uint32_t maxWaitUs)
+{
+    if (!s_log.configValid || (!s_log.sessionClosing && !s_log.writerBusy && !s_log.writerCommitting)) {
+        return ARIES_LOG_OK;
+    }
+
+    const uint32_t startUs = ARIES_LOG_DISPATCH_CLOCK_US(0U);
+    uint32_t stepUs = startUs;
+    for (uint32_t steps = 0U; steps < 4096U; steps++) {
+        const uint32_t nowUs = ARIES_LOG_DISPATCH_CLOCK_US(stepUs);
+        const ariesLogResult_e res = ariesLoggerService(nowUs);
+        if (!s_log.sessionClosing && !s_log.writerBusy && !s_log.writerCommitting) {
+            return (res == ARIES_LOG_BUSY) ? ARIES_LOG_OK : res;
+        }
+        if (res != ARIES_LOG_BUSY && res != ARIES_LOG_OK) {
+            return res;
+        }
+        if ((uint32_t)(nowUs - startUs) >= maxWaitUs) {
+            return ARIES_LOG_TIMEOUT;
+        }
+        stepUs += 100U;
+    }
+    return ARIES_LOG_TIMEOUT;
 }
 
 #endif // USE_ARIES_SPI3_LOGGER || UNIT_TEST

@@ -1415,3 +1415,146 @@ TEST_F(AriesPwmMotorTest, AuditDrv4_AlreadyOwnedPadRejectsTheWholeMotorConfigura
     EXPECT_EQ(IOGetOwner(IOGetByTag(DEFIO_TAG_E__PA1)), OWNER_FREE);
     EXPECT_EQ(thejas32_host_gpio_dir[0], initialDirection);
 }
+
+// =============================================================================
+// Runtime Concurrency Audit Batch 1 — RT1-02 (Timer 1 Falling-Edge Latency)
+// =============================================================================
+
+TEST_F(AriesPwmMotorTest, AuditRt1_02_LateFirstTimer1Isr_CompensatesNextDeadlineInsteadOfCarryingLatency)
+{
+    // Arrange: Start a 4-motor PWM frame at t = 0 with edges at 1100, 1500, 1900, 1900 us.
+    // Tolerance of 100 cycles (1.0 us) accepts either mcycle or micros()-based correction.
+    constexpr uint32_t kToleranceCycles = 100UL;
+    motorDevice_t dev = initRealAriesPwm(400U, PWM_TYPE_PWM);
+    thejas32_host_mcycle_set(0ULL);
+    armMidPulseAllFourMotors(&dev, 1100U, 1500U, 1900U, 1900U);
+    ASSERT_EQ(THEJAS32_TIMER(1).LoadCount, 110000UL);
+
+    // Act: First Timer 1 ISR enters 25 us late (1125 us instead of 1100 us).
+    thejas32_host_mcycle_set(1125ULL * 100ULL);
+    THEJAS32_INTR_CTRL.INTR_STATUS = (1UL << THEJAS32_IRQ_TIMER1);
+    handle_trap(0x8000000BUL, 0x00203F00U, nullptr);
+
+    // Assert: PA1 fell LOW, PA2..PA4 stay HIGH, and the next countdown targets
+    // the absolute 1500 us edge (375 us left = 37,500 cycles), NOT the raw
+    // planned delta of 400 us (40,000 cycles) that carries +25 us forward.
+    EXPECT_EQ(thejas32_host_gpio_data[0][1], 0U);
+    EXPECT_NE(thejas32_host_gpio_data[0][2], 0U);
+    EXPECT_NE(thejas32_host_gpio_data[0][3], 0U);
+    EXPECT_NE(thejas32_host_gpio_data[0][4], 0U);
+    EXPECT_NEAR(static_cast<double>(THEJAS32_TIMER(1).LoadCount), 37500.0, static_cast<double>(kToleranceCycles))
+        << "RT1-02: First ISR latency (+25 us) carried forward into motor 2 reload";
+
+    // Second ISR enters 10 us late relative to 1500 us (1510 us): remaining to 1900 us is 390 us.
+    thejas32_host_mcycle_set(1510ULL * 100ULL);
+    THEJAS32_INTR_CTRL.INTR_STATUS = (1UL << THEJAS32_IRQ_TIMER1);
+    handle_trap(0x8000000BUL, 0x00203F00U, nullptr);
+    EXPECT_EQ(thejas32_host_gpio_data[0][2], 0U);
+    EXPECT_NE(thejas32_host_gpio_data[0][3], 0U);
+    EXPECT_NE(thejas32_host_gpio_data[0][4], 0U);
+    EXPECT_NEAR(static_cast<double>(THEJAS32_TIMER(1).LoadCount), 39000.0, static_cast<double>(kToleranceCycles))
+        << "RT1-02: Second ISR latency (+10 us) carried forward into motor 3/4 reload";
+
+    // Final ISR at 1900 us drops both PA3 and PA4 and stops Timer 1.
+    thejas32_host_mcycle_set(1900ULL * 100ULL);
+    THEJAS32_INTR_CTRL.INTR_STATUS = (1UL << THEJAS32_IRQ_TIMER1);
+    handle_trap(0x8000000BUL, 0x00203F00U, nullptr);
+    EXPECT_EQ(thejas32_host_gpio_data[0][3], 0U);
+    EXPECT_EQ(thejas32_host_gpio_data[0][4], 0U);
+    EXPECT_EQ(THEJAS32_TIMER(1).Control, 0U);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN & (1UL << THEJAS32_IRQ_TIMER1), 0U);
+}
+
+TEST_F(AriesPwmMotorTest, AuditRt1_02_SeverelyLateTimer1Isr_DropsOverdueEdgesAndRecoversRemainingAndAllOverdue)
+{
+    constexpr uint32_t kToleranceCycles = 100UL;
+    motorDevice_t dev = initRealAriesPwm(400U, PWM_TYPE_PWM);
+
+    // Case A: ISR enters at 1550 us, past both M0 (1100 us) and M1 (1500 us).
+    thejas32_host_mcycle_set(0ULL);
+    armMidPulseAllFourMotors(&dev, 1100U, 1500U, 1900U, 1900U);
+    thejas32_host_mcycle_set(1550ULL * 100ULL);
+    THEJAS32_INTR_CTRL.INTR_STATUS = (1UL << THEJAS32_IRQ_TIMER1);
+    handle_trap(0x8000000BUL, 0x00203F00U, nullptr);
+
+    EXPECT_EQ(thejas32_host_gpio_data[0][1], 0U);
+    EXPECT_EQ(thejas32_host_gpio_data[0][2], 0U)
+        << "RT1-02: Overdue 1500 us edge was not retired immediately at 1550 us";
+    EXPECT_NE(thejas32_host_gpio_data[0][3], 0U);
+    EXPECT_NE(thejas32_host_gpio_data[0][4], 0U);
+    EXPECT_NEAR(static_cast<double>(THEJAS32_TIMER(1).LoadCount), 35000.0, static_cast<double>(kToleranceCycles));
+
+    // Complete frame cleanly at 1900 us.
+    thejas32_host_mcycle_set(1900ULL * 100ULL);
+    THEJAS32_INTR_CTRL.INTR_STATUS = (1UL << THEJAS32_IRQ_TIMER1);
+    handle_trap(0x8000000BUL, 0x00203F00U, nullptr);
+    EXPECT_EQ(THEJAS32_TIMER(1).Control, 0U);
+
+    // Case B: ISR enters at 2100 us, past every planned falling edge.
+    // Reinitialize cleanly so Case B exercises the all-overdue path independently of Case A.
+    dev = initRealAriesPwm(400U, PWM_TYPE_PWM);
+    thejas32_host_mcycle_set(5000ULL * 100ULL);
+    armMidPulseAllFourMotors(&dev, 1100U, 1500U, 1900U, 1900U);
+    thejas32_host_mcycle_set((5000ULL + 2100ULL) * 100ULL);
+    THEJAS32_INTR_CTRL.INTR_STATUS = (1UL << THEJAS32_IRQ_TIMER1);
+    handle_trap(0x8000000BUL, 0x00203F00U, nullptr);
+
+    for (uint8_t pin = 1U; pin <= 4U; pin++) {
+        EXPECT_EQ(thejas32_host_gpio_data[0][pin], 0U)
+            << "RT1-02: Overdue motor pin PA" << unsigned(pin) << " stayed HIGH past 2100 us";
+    }
+    EXPECT_EQ(THEJAS32_TIMER(1).Control, 0U);
+    EXPECT_EQ(THEJAS32_INTR_CTRL.INTR_EN & (1UL << THEJAS32_IRQ_TIMER1), 0U);
+}
+
+TEST_F(AriesPwmMotorTest, AuditRt1_02_ChainedGroupedDeadlines_DoNotPullNextEdgeEarlier)
+{
+    // Arrange: Three chained deadlines separated by 0.9 us (< 100 cycle grouping
+    // threshold): 1100.0, 1100.9, 1101.8 us, followed by M3 at 1500.0 us.
+    constexpr uint32_t kToleranceCycles = 100UL;
+    motorDevice_t dev = initRealAriesPwm(400U, PWM_TYPE_PWM);
+    thejas32_host_mcycle_set(0ULL);
+    dev.vTable->write(0U, 1100.0f);
+    dev.vTable->write(1U, 1100.9f);
+    dev.vTable->write(2U, 1101.8f);
+    dev.vTable->write(3U, 1500.0f);
+    dev.vTable->updateComplete();
+
+    // Act: First ISR enters on time at 1100.0 us and groups M0, M1, and M2 together.
+    thejas32_host_mcycle_set(1100ULL * 100ULL);
+    THEJAS32_INTR_CTRL.INTR_STATUS = (1UL << THEJAS32_IRQ_TIMER1);
+    handle_trap(0x8000000BUL, 0x00203F00U, nullptr);
+
+    // Assert: M0..M2 fell LOW together, and M3 still waits the full 400 us
+    // (40,000 cycles) until 1500.0 us — NOT 39,820 cycles (180-cycle early pull).
+    EXPECT_EQ(thejas32_host_gpio_data[0][1], 0U);
+    EXPECT_EQ(thejas32_host_gpio_data[0][2], 0U);
+    EXPECT_EQ(thejas32_host_gpio_data[0][3], 0U);
+    EXPECT_NE(thejas32_host_gpio_data[0][4], 0U);
+    EXPECT_NEAR(static_cast<double>(THEJAS32_TIMER(1).LoadCount), 40000.0, static_cast<double>(kToleranceCycles))
+        << "RT1-02: Chained grouping subtracted last planned edge (1101.8 us), pulling M4 early";
+}
+
+TEST_F(AriesPwmMotorTest, AuditRt1_02_Timer1LatencyCompensation_Handles32BitMcycleWrap)
+{
+    // Arrange: Start frame 500 us before 32-bit mcycle wrap so edges land after wrap.
+    constexpr uint32_t kToleranceCycles = 100UL;
+    constexpr uint64_t kStartCycles = 0xFFFFFFFFULL - 50000ULL;
+    motorDevice_t dev = initRealAriesPwm(400U, PWM_TYPE_PWM);
+    thejas32_host_mcycle_set(kStartCycles);
+    armMidPulseAllFourMotors(&dev, 1100U, 1500U, 1900U, 1900U);
+
+    // Act: First ISR enters 20 us late (1120 us after frame start, post-rollover).
+    thejas32_host_mcycle_set(kStartCycles + 112000ULL);
+    THEJAS32_INTR_CTRL.INTR_STATUS = (1UL << THEJAS32_IRQ_TIMER1);
+    handle_trap(0x8000000BUL, 0x00203F00U, nullptr);
+
+    // Assert: Remaining time to 1500 us is 380 us (38,000 cycles) across wrap.
+    EXPECT_EQ(thejas32_host_gpio_data[0][1], 0U);
+    EXPECT_NE(thejas32_host_gpio_data[0][2], 0U);
+    EXPECT_NEAR(static_cast<double>(THEJAS32_TIMER(1).LoadCount), 38000.0, static_cast<double>(kToleranceCycles));
+
+    // Real-world flight consequence:
+    // Without wrap-safe frame-start elapsed subtraction, Timer 1 carries ISR delay
+    // across every subsequent motor falling edge and creates asymmetric ESC PWM error.
+}

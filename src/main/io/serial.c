@@ -702,7 +702,11 @@ bool serialIsPortAvailable(serialPortIdentifier_e identifier)
 
 void waitForSerialPortToFinishTransmitting(serialPort_t *serialPort)
 {
+    const uint32_t startMs = millis();
     while (!isSerialTransmitBufferEmpty(serialPort)) {
+        if ((uint32_t)(millis() - startMs) >= 250U) {
+            break;
+        }
 #ifdef USE_UART_POLLED_DRAIN
         uartPollTx();
         delay(1);
@@ -753,11 +757,12 @@ void serialPassthrough(serialPort_t *left, serialPort_t *right, serialConsumer *
     int escCount = 0;                 // consecutive '+' since the idle guard
 
     while (1) {
-        if (serialRxBytesWaiting(left)) {
+#ifdef USE_UART_POLLED_DRAIN
+        uartPollTx();
+#endif
+        if (serialRxBytesWaiting(left) && serialTxBytesFree(right)) {
             LED0_ON;
             uint8_t c = serialRead(left);
-            // Make sure there is space in the tx buffer
-            while (!serialTxBytesFree(right));
             serialWrite(right, c);
             leftC(c);
             LED0_OFF;
@@ -765,10 +770,10 @@ void serialPassthrough(serialPort_t *left, serialPort_t *right, serialConsumer *
          if (serialRxBytesWaiting(right)) {
              LED0_ON;
              uint8_t c = serialRead(right);
-             // Make sure there is space in the tx buffer
-             while (!serialTxBytesFree(left));
-             serialWrite(left, c);
-             rightC(c);
+             if (serialTxBytesFree(left)) {
+                 serialWrite(left, c);
+                 rightC(c);
+             }
              if (escEnabled) {
                  const uint32_t nowMs = millis();
                  // first '+' must follow a >=1 s gap; '+++' then reboots

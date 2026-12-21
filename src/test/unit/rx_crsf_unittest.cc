@@ -47,7 +47,7 @@ extern "C" {
     void crsfDataReceive(uint16_t c, void *data);
     uint8_t crsfFrameCRC(void);
     uint8_t crsfFrameCmdCRC(void);
-    uint8_t crsfFrameStatus(void);
+    uint8_t crsfFrameStatus(rxRuntimeState_t *rxRuntimeState);
     float crsfReadRawRC(const rxRuntimeState_t *rxRuntimeState, uint8_t chan);
 
     extern bool crsfFrameDone;
@@ -131,7 +131,7 @@ TEST(CrossFireTest, TestCrsfFrameStatus)
     const uint8_t crc = crsfFrameCRC();
     crsfFrame.frame.payload[CRSF_FRAME_RC_CHANNELS_PAYLOAD_SIZE] = crc;
     memcpy(&crsfChannelDataFrame, &crsfFrame, sizeof(crsfFrame));
-    const uint8_t status = crsfFrameStatus();
+    const uint8_t status = crsfFrameStatus(NULL);
     EXPECT_EQ(RX_FRAME_COMPLETE, status);
     EXPECT_FALSE(crsfFrameDone);
 
@@ -196,7 +196,7 @@ TEST(CrossFireTest, TestCrsfFrameStatusUnpacking)
     crsfFrame.frame.payload[CRSF_FRAME_RC_CHANNELS_PAYLOAD_SIZE] = crc;
 
     memcpy(&crsfChannelDataFrame, &crsfFrame, sizeof(crsfFrame));
-    const uint8_t status = crsfFrameStatus();
+    const uint8_t status = crsfFrameStatus(NULL);
     EXPECT_EQ(RX_FRAME_COMPLETE, status);
     EXPECT_FALSE(crsfFrameDone);
 
@@ -268,9 +268,7 @@ TEST(CrossFireTest, TestCapturedData)
     crsfFrame = *(const crsfFrame_t*)framePtr;
     crsfFrameDone = true;
     memcpy(&crsfChannelDataFrame, &crsfFrame, sizeof(crsfFrame));
-    uint8_t status = crsfFrameStatus();
-    EXPECT_EQ(RX_FRAME_COMPLETE, status);
-    EXPECT_FALSE(crsfFrameDone);
+    uint8_t status = crsfFrameStatus(NULL);
     EXPECT_EQ(RX_FRAME_COMPLETE, status);
     EXPECT_FALSE(crsfFrameDone);
     EXPECT_EQ(CRSF_ADDRESS_BROADCAST, crsfFrame.frame.deviceAddress);
@@ -291,7 +289,7 @@ TEST(CrossFireTest, TestCapturedData)
     crsfFrame = *(const crsfFrame_t*)framePtr;
     crsfFrameDone = true;
     memcpy(&crsfChannelDataFrame, &crsfFrame, sizeof(crsfFrame));
-    status = crsfFrameStatus();
+    status = crsfFrameStatus(NULL);
     EXPECT_EQ(RX_FRAME_COMPLETE, status);
     EXPECT_FALSE(crsfFrameDone);
     EXPECT_EQ(RX_FRAME_COMPLETE, status);
@@ -328,8 +326,9 @@ TEST(CrossFireTest, TestCapturedSubsetData)
     crsfFrameDone = true;
     memcpy(&crsfChannelDataFrame, &crsfFrame, sizeof(crsfFrame));
 
-    uint8_t status = crsfFrameStatus();
-    EXPECT_EQ(RX_FRAME_COMPLETE, status);
+    uint8_t status = crsfFrameStatus(NULL);
+    // AUX-only subset (Ch4..Ch7) must not report RX_FRAME_COMPLETE (RX8-07)
+    EXPECT_EQ(RX_FRAME_PENDING, status);
     EXPECT_FALSE(crsfFrameDone);
     EXPECT_EQ(CRSF_SYNC_BYTE, crsfFrame.frame.deviceAddress);
     EXPECT_EQ(CRSF_FRAMETYPE_SUBSET_RC_CHANNELS_PACKED, crsfFrame.frame.type);
@@ -371,8 +370,8 @@ TEST(CrossFireTest, TestSubsetDataIgnoresUnsupportedChannels)
     crsfFrameDone = true;
     memcpy(&crsfChannelDataFrame, &crsfFrame, sizeof(crsfFrame));
 
-    const uint8_t status = crsfFrameStatus();
-    EXPECT_EQ(RX_FRAME_COMPLETE, status);
+    const uint8_t status = crsfFrameStatus(NULL);
+    EXPECT_EQ(RX_FRAME_PENDING, status);
     EXPECT_FALSE(crsfFrameDone);
     for (int ii = 0; ii < CRSF_MAX_CHANNEL - 1; ++ii) {
         EXPECT_EQ(0, crsfChannelData[ii]);
@@ -397,7 +396,7 @@ TEST(CrossFireTest, TestSubsetDataDropsUnsupportedChannels)
     crsfFrameDone = true;
     memcpy(&crsfChannelDataFrame, &crsfFrame, sizeof(crsfFrame));
 
-    const uint8_t status = crsfFrameStatus();
+    const uint8_t status = crsfFrameStatus(NULL);
     EXPECT_EQ(RX_FRAME_DROPPED, status);
     EXPECT_FALSE(crsfFrameDone);
     for (int ii = 0; ii < CRSF_MAX_CHANNEL; ++ii) {
@@ -459,6 +458,9 @@ TEST(CrossFireTest, TestValidFrameLengthBoundsAreReceived)
         receiveCrsfFrameBytes(frame, frameSize, &rxRuntimeState);
 
         EXPECT_TRUE(crsfFrameDone);
+        // Timestamp publishes when the buffered frame is consumed (RX8-02)
+        EXPECT_EQ(0U, rxRuntimeState.lastRcFrameTimeUs);
+        EXPECT_EQ(RX_FRAME_COMPLETE, crsfFrameStatus(&rxRuntimeState));
         EXPECT_EQ(dummyTimeUs, rxRuntimeState.lastRcFrameTimeUs);
         EXPECT_EQ(CRSF_ADDRESS_FLIGHT_CONTROLLER, crsfFrame.frame.deviceAddress);
         EXPECT_EQ(validFrameLengths[ii], crsfFrame.frame.frameLength);
@@ -500,6 +502,9 @@ TEST(CrossFireTest, TestInvalidFrameLengthBoundsAreRejectedAndRecover)
         receiveCrsfFrameBytes(frame, frameSize, &rxRuntimeState);
 
         EXPECT_TRUE(crsfFrameDone);
+        // Timestamp publishes when the buffered frame is consumed (RX8-02)
+        EXPECT_EQ(0U, rxRuntimeState.lastRcFrameTimeUs);
+        EXPECT_EQ(RX_FRAME_COMPLETE, crsfFrameStatus(&rxRuntimeState));
         EXPECT_EQ(dummyTimeUs, rxRuntimeState.lastRcFrameTimeUs);
         EXPECT_EQ(CRSF_ADDRESS_FLIGHT_CONTROLLER, crsfFrame.frame.deviceAddress);
         EXPECT_EQ(CRSF_FRAME_LENGTH_TYPE_CRC, crsfFrame.frame.frameLength);

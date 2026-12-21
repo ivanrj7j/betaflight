@@ -135,6 +135,7 @@ static bool rxFlightChannelsValid = false;
 static uint8_t rxChannelCount;
 
 static timeUs_t needRxSignalBefore = 0;
+static timeUs_t lastValidRxFrameTimeUs = 0;
 static timeUs_t suspendRxSignalUntil = 0;
 static uint8_t  skipRxSamples = 0;
 
@@ -664,6 +665,7 @@ bool rxApplySerialReceiverConfig(const rxConfig_t *candidate)
     rxSignalReceived = false;
     rxFlightChannelsValid = false;
     needRxSignalBefore = 0;
+    lastValidRxFrameTimeUs = 0;
     suspendRxSignalUntil = 0;
     skipRxSamples = 0;
     rcSampleIndex = 0;
@@ -816,7 +818,12 @@ FAST_CODE_NOINLINE void rxFrameCheck(timeUs_t currentTimeUs, timeDelta_t current
     DEBUG_SET(DEBUG_RX_SIGNAL_LOSS, 2, MIN(2000, currentDeltaTimeUs / 100));  //!< Rx Task Interval [unit:0.1ms]
 
     if (taskUpdateRxMainInProgress()) {
-        //  no need to check for new data as a packet is being processed already
+        // Still enforce the RXLOSS deadline even while a previous RX state is pending (RX8-03).
+        if (cmpTimeUs(currentTimeUs, needRxSignalBefore) > 0) {
+            rxSignalReceived = false;
+            needRxSignalBefore += reCheckRxSignalInterval;
+            rxDataProcessingRequired = true;
+        }
         return;
     }
 
@@ -856,8 +863,16 @@ FAST_CODE_NOINLINE void rxFrameCheck(timeUs_t currentTimeUs, timeDelta_t current
     }
 
     if (rxDataReceived) {
-        //  true only when a new packet arrives
-        needRxSignalBefore = currentTimeUs + needRxSignalMaxDelayUs;
+        // Anchor RXLOSS and Stage 2 reference to ISR frame arrival when available so
+        // late-consumed frames cannot extend link-loss deadlines (RX8-04).
+        timeUs_t frameTimeUs = currentTimeUs;
+        if (rxRuntimeState.lastRcFrameTimeUs != 0U &&
+            cmpTimeUs(currentTimeUs, rxRuntimeState.lastRcFrameTimeUs) >= 0 &&
+            cmpTimeUs(currentTimeUs, rxRuntimeState.lastRcFrameTimeUs) <= 1000000) {
+            frameTimeUs = rxRuntimeState.lastRcFrameTimeUs;
+        }
+        lastValidRxFrameTimeUs = frameTimeUs;
+        needRxSignalBefore = frameTimeUs + needRxSignalMaxDelayUs;
         rxSignalReceived = true; // immediately process packet data
         if (useDataDrivenProcessing) {
             rxDataProcessingRequired = true;
@@ -1064,7 +1079,11 @@ static void detectAndApplySignalLossBehaviour(void)
     }
 
     if (rxFlightChannelsValid) {
-        failsafeOnValidDataReceived();
+        if (lastValidRxFrameTimeUs != 0U) {
+            failsafeOnValidDataReceivedAt(lastValidRxFrameTimeUs / 1000U);
+        } else {
+            failsafeOnValidDataReceived();
+        }
         //  --> start the timer to exit stage 2 failsafe 100ms after losing all packets or the BOXFAILSAFE switch is actioned
     } else {
         failsafeOnValidDataFailed();

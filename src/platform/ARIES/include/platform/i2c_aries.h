@@ -45,6 +45,7 @@ extern "C" {
 bool ariesI2cPoll(i2cDevice_e device);
 uint32_t ariesI2cGetLastSeq(i2cDevice_e device);
 bool ariesI2cQuerySeq(i2cDevice_e device, uint32_t seq, bool *error);
+void ariesI2cRequestTurn(i2cDevice_e device, uint8_t addr7);
 
 #ifdef __cplusplus
 }

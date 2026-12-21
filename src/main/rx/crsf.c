@@ -29,6 +29,10 @@
 
 #include "build/build_config.h"
 #include "build/debug.h"
+#if !defined(UNIT_TEST) || defined(ARIES)
+#include "build/atomic.h"
+#include "drivers/nvic.h"
+#endif
 
 #include "common/crc.h"
 #include "common/maths.h"
@@ -75,6 +79,7 @@ STATIC_UNIT_TESTED bool crsfFrameDone = false;
 STATIC_UNIT_TESTED crsfFrame_t crsfFrame;
 STATIC_UNIT_TESTED crsfFrame_t crsfChannelDataFrame;
 STATIC_UNIT_TESTED uint32_t crsfChannelData[CRSF_MAX_CHANNEL];
+static volatile timeUs_t crsfChannelDataFrameTimeUs = 0;
 
 static serialPort_t *serialPort;
 static timeUs_t crsfFrameStartAtUs = 0;
@@ -85,7 +90,8 @@ static bool eventDrivenTelemetry = false;
 #endif
 static uint8_t telemetryBuf[CRSF_FRAME_SIZE_MAX];
 static uint8_t telemetryBufLen = 0;
-static float channelScale = CRSF_RC_CHANNEL_SCALE_LEGACY;
+static float crsfChannelScale[CRSF_MAX_CHANNEL];
+static float crsfChannelOffset[CRSF_MAX_CHANNEL];
 static timeDelta_t frameTimeNeededUs = CRSF_TIME_NEEDED_PER_FRAME_US;
 
 #ifdef USE_RX_LINK_UPLINK_POWER
@@ -319,23 +325,29 @@ static void handleCrsfLinkStatisticsTxFrame(const crsfLinkStatisticsTx_t* statsP
 #if defined(USE_CRSF_LINK_STATISTICS)
 static void crsfCheckRssi(uint32_t currentTimeUs)
 {
-
-    if (cmpTimeUs(currentTimeUs, lastLinkStatisticsFrameUs) > CRSF_LINK_STATUS_UPDATE_TIMEOUT_US) {
-        if (rssiSource == RSSI_SOURCE_RX_PROTOCOL_CRSF) {
-            setRssiDirect(0, RSSI_SOURCE_RX_PROTOCOL_CRSF);
+    // Guard expiry check and fallback clears against concurrent LINK_STATISTICS ISR (RT4-02).
+#if !defined(UNIT_TEST) || defined(ARIES)
+    ATOMIC_BLOCK(NVIC_PRIO_MAX) {
+#endif
+        if (cmpTimeUs(currentTimeUs, lastLinkStatisticsFrameUs) > CRSF_LINK_STATUS_UPDATE_TIMEOUT_US) {
+            if (rssiSource == RSSI_SOURCE_RX_PROTOCOL_CRSF) {
+                setRssiDirect(0, RSSI_SOURCE_RX_PROTOCOL_CRSF);
 #ifdef USE_RX_RSSI_DBM
-            setRssiDbmDirect(CRSF_RSSI_MIN, RSSI_SOURCE_RX_PROTOCOL_CRSF);
+                setRssiDbmDirect(CRSF_RSSI_MIN, RSSI_SOURCE_RX_PROTOCOL_CRSF);
 #endif
 #ifdef USE_RX_RSNR
-            setRsnrDirect(CRSF_SNR_MIN);
+                setRsnrDirect(CRSF_SNR_MIN);
 #endif
-        }
+            }
 #ifdef USE_RX_LINK_QUALITY_INFO
-        if (linkQualitySource == LQ_SOURCE_RX_PROTOCOL_CRSF) {
-            setLinkQualityDirect(0);
-        }
+            if (linkQualitySource == LQ_SOURCE_RX_PROTOCOL_CRSF) {
+                setLinkQualityDirect(0);
+            }
 #endif
+        }
+#if !defined(UNIT_TEST) || defined(ARIES)
     }
+#endif
 }
 #endif
 
@@ -368,10 +380,11 @@ static bool crsfFrameLengthIsValid(void)
         frameLength <= CRSF_FRAME_SIZE_MAX - CRSF_FRAME_LENGTH_ADDRESS - CRSF_FRAME_LENGTH_FRAMELENGTH;
 }
 
-// Receive ISR callback, called back from serial port
+// CRSF byte parser. The target serial driver supplies bytes through this callback.
 STATIC_UNIT_TESTED void crsfDataReceive(uint16_t c, void *data)
 {
     rxRuntimeState_t *const rxRuntimeState = (rxRuntimeState_t *const)data;
+    UNUSED(rxRuntimeState);
 
     const timeUs_t currentTimeUs = microsISR();
 
@@ -424,9 +437,9 @@ STATIC_UNIT_TESTED void crsfDataReceive(uint16_t c, void *data)
                 case CRSF_FRAMETYPE_SUBSET_RC_CHANNELS_PACKED:
                     if (crsfFrame.frame.deviceAddress == CRSF_ADDRESS_FLIGHT_CONTROLLER) {
                         ariesProbeRecordCrsfRcFrame();
-                        rxRuntimeState->lastRcFrameTimeUs = currentTimeUs;
-                        // IMPORTANT: Copy frame data BEFORE setting flag to avoid race condition
-                        // where crsfFrameStatus() could see flag=true but read stale data
+                        // Pair frame timestamp with the buffered frame; foreground publishes
+                        // rxRuntimeState->lastRcFrameTimeUs only when consuming the snapshot (RX8-02).
+                        crsfChannelDataFrameTimeUs = currentTimeUs;
                         memcpy(&crsfChannelDataFrame, &crsfFrame, sizeof(crsfFrame));
                         crsfFrameDone = true;
                     }
@@ -517,19 +530,41 @@ STATIC_UNIT_TESTED void crsfDataReceive(uint16_t c, void *data)
 
 STATIC_UNIT_TESTED uint8_t crsfFrameStatus(rxRuntimeState_t *rxRuntimeState)
 {
-    UNUSED(rxRuntimeState);
-
 #if defined(USE_CRSF_LINK_STATISTICS)
     crsfCheckRssi(micros());
 #endif
-    if (crsfFrameDone) {
-        crsfFrameDone = false;
+    crsfFrame_t localFrame;
+    timeUs_t localFrameTimeUs = 0;
+    bool haveFrame = false;
 
-        // unpack the RC channels
-        if (crsfChannelDataFrame.frame.type == CRSF_FRAMETYPE_RC_CHANNELS_PACKED) {
+    // Atomically snapshot frame bytes and paired arrival timestamp so UART1 ISR
+    // cannot tear or overwrite fields mid-decode (RX8-02).
+#if !defined(UNIT_TEST) || defined(ARIES)
+    ATOMIC_BLOCK(NVIC_PRIO_MAX) {
+#endif
+        if (crsfFrameDone) {
+            crsfFrameDone = false;
+            memcpy(&localFrame, &crsfChannelDataFrame, sizeof(localFrame));
+            localFrameTimeUs = crsfChannelDataFrameTimeUs;
+            haveFrame = true;
+        }
+#if !defined(UNIT_TEST) || defined(ARIES)
+    }
+#endif
+
+    if (haveFrame) {
+        if (rxRuntimeState && localFrameTimeUs != 0U) {
+            rxRuntimeState->lastRcFrameTimeUs = localFrameTimeUs;
+        }
+
+        // unpack the RC channels from the private snapshot
+        if (localFrame.frame.type == CRSF_FRAMETYPE_RC_CHANNELS_PACKED) {
             // use ordinary RC frame structure (0x16)
-            const crsfPayloadRcChannelsPacked_t* const rcChannels = (crsfPayloadRcChannelsPacked_t*)&crsfChannelDataFrame.frame.payload;
-            channelScale = CRSF_RC_CHANNEL_SCALE_LEGACY;
+            const crsfPayloadRcChannelsPacked_t* const rcChannels = (const crsfPayloadRcChannelsPacked_t*)&localFrame.frame.payload;
+            for (uint8_t i = 0; i < CRSF_MAX_CHANNEL; i++) {
+                crsfChannelScale[i] = CRSF_RC_CHANNEL_SCALE_LEGACY;
+                crsfChannelOffset[i] = 881.0f;
+            }
             crsfChannelData[0] = rcChannels->chan0;
             crsfChannelData[1] = rcChannels->chan1;
             crsfChannelData[2] = rcChannels->chan2;
@@ -546,10 +581,11 @@ STATIC_UNIT_TESTED uint8_t crsfFrameStatus(rxRuntimeState_t *rxRuntimeState)
             crsfChannelData[13] = rcChannels->chan13;
             crsfChannelData[14] = rcChannels->chan14;
             crsfChannelData[15] = rcChannels->chan15;
+            return RX_FRAME_COMPLETE;
         } else {
             // use subset RC frame structure (0x17)
             uint8_t readByteIndex = 0;
-            const uint8_t *payload = crsfChannelDataFrame.frame.payload;
+            const uint8_t *payload = localFrame.frame.payload;
 
             // get the configuration byte
             uint8_t configByte = payload[readByteIndex++];
@@ -592,15 +628,15 @@ STATIC_UNIT_TESTED uint8_t crsfFrameStatus(rxRuntimeState_t *rxRuntimeState)
             configByte >>= CRSF_SUBSET_RC_RESERVED_CONFIGURATION_BITS;
 
             // calculate the number of channels packed
-            const int packedChannelDataLength = crsfChannelDataFrame.frame.frameLength - CRSF_FRAME_LENGTH_TYPE_CRC - 1;
+            const int packedChannelDataLength = localFrame.frame.frameLength - CRSF_FRAME_LENGTH_TYPE_CRC - 1;
             const uint8_t numOfChannels = packedChannelDataLength > 0 ? (packedChannelDataLength * 8) / channelBits : 0;
             if (numOfChannels == 0 || startChannel >= CRSF_MAX_CHANNEL) {
                 return RX_FRAME_DROPPED;
             }
             const uint8_t channelsToProcess = MIN(numOfChannels, CRSF_MAX_CHANNEL - startChannel);
-            channelScale = subsetChannelScale;
 
-            // unpack the channel data
+            // unpack the channel data and record per-channel scale/offset so retained
+            // channels from earlier encodings are never rescaled (RX8-07).
             uint8_t bitsMerged = 0;
             uint32_t readValue = 0;
             for (uint8_t n = 0; n < channelsToProcess; n++) {
@@ -609,12 +645,17 @@ STATIC_UNIT_TESTED uint8_t crsfFrameStatus(rxRuntimeState_t *rxRuntimeState)
                     readValue |= ((uint32_t) readByte) << bitsMerged;
                     bitsMerged += 8;
                 }
-                crsfChannelData[startChannel + n] = readValue & channelMask;
+                const uint8_t ch = startChannel + n;
+                crsfChannelData[ch] = readValue & channelMask;
+                crsfChannelScale[ch] = subsetChannelScale;
+                crsfChannelOffset[ch] = 988.0f;
                 readValue >>= channelBits;
                 bitsMerged -= channelBits;
             }
+            // Do not report RX_FRAME_COMPLETE on AUX-only subsets so RXLOSS and held
+            // primary flight channels are not refreshed without new flight-channel data (RX8-07).
+            return (startChannel < NON_AUX_CHANNEL_COUNT) ? RX_FRAME_COMPLETE : RX_FRAME_PENDING;
         }
-        return RX_FRAME_COMPLETE;
     }
     return RX_FRAME_PENDING;
 }
@@ -622,23 +663,13 @@ STATIC_UNIT_TESTED uint8_t crsfFrameStatus(rxRuntimeState_t *rxRuntimeState)
 STATIC_UNIT_TESTED float crsfReadRawRC(const rxRuntimeState_t *rxRuntimeState, uint8_t chan)
 {
     UNUSED(rxRuntimeState);
-    if (channelScale == CRSF_RC_CHANNEL_SCALE_LEGACY) {
-        /* conversion from RC value to PWM
-        * for 0x16 RC frame
-        *       RC     PWM
-        * min  172 ->  988us
-        * mid  992 -> 1500us
-        * max 1811 -> 2012us
-        * scale factor = (2012-988) / (1811-172) = 0.62477120195241
-        * offset = 988 - 172 * 0.62477120195241 = 880.53935326418548
-        */
-        return (channelScale * (float)crsfChannelData[chan]) + 881;
-    } else {
-        /* conversion from RC value to PWM
-        * for 0x17 Subset RC frame
-        */
-        return (channelScale * (float)crsfChannelData[chan]) + 988;
+    if (chan >= CRSF_MAX_CHANNEL) {
+        return 0.0f;
     }
+    if (crsfChannelScale[chan] == 0.0f) {
+        return (CRSF_RC_CHANNEL_SCALE_LEGACY * (float)crsfChannelData[chan]) + 881.0f;
+    }
+    return (crsfChannelScale[chan] * (float)crsfChannelData[chan]) + crsfChannelOffset[chan];
 }
 
 void crsfRxWriteTelemetryData(const void *data, int len)
@@ -671,7 +702,7 @@ static void crsfResetSessionState(const rxConfig_t *rxConfig)
     crsfFrameStartAtUs = 0;
     memset(&crsfFrame, 0, sizeof(crsfFrame));
     memset(&crsfChannelDataFrame, 0, sizeof(crsfChannelDataFrame));
-    channelScale = CRSF_RC_CHANNEL_SCALE_LEGACY;
+    crsfChannelDataFrameTimeUs = 0;
     frameTimeNeededUs = CRSF_TIME_NEEDED_PER_FRAME_US;
     telemetryBufLen = 0;
 #if defined(USE_CRSF_V3)
@@ -684,6 +715,8 @@ static void crsfResetSessionState(const rxConfig_t *rxConfig)
 
     for (int ii = 0; ii < CRSF_MAX_CHANNEL; ++ii) {
         crsfChannelData[ii] = rxConfig ? (uint32_t)((16 * rxConfig->midrc) / 10 - 1408) : 0U;
+        crsfChannelScale[ii] = CRSF_RC_CHANNEL_SCALE_LEGACY;
+        crsfChannelOffset[ii] = 881.0f;
     }
 }
 
@@ -692,7 +725,7 @@ void crsfRxDeinit(void)
     serialPort = NULL;
     crsfResetSessionState(NULL);
 }
-
+// CRSF protocol adapter. openSerialPort() supplies the configured target UART.
 bool crsfRxInit(const rxConfig_t *rxConfig, rxRuntimeState_t *rxRuntimeState)
 {
     crsfResetSessionState(rxConfig);

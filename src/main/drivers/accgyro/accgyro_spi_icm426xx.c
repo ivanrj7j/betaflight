@@ -184,9 +184,14 @@ static aafConfig_t aafLUT42605[AAF_CONFIG_COUNT] = {  // see table in section 5.
     [AAF_CONFIG_1962HZ] = { 63, 3968,  3 }, // 995 Hz is the max cutoff on the 42605
 };
 
-static void setUserBank(const extDevice_t *dev, const uint8_t user_bank)
+static bool icm426xxWriteRegChecked(const extDevice_t *dev, uint8_t reg, uint8_t value)
 {
-    spiWriteReg(dev, ICM426XX_RA_REG_BANK_SEL, user_bank & 7);
+    return spiWriteRegRB(dev, reg, value);
+}
+
+static bool setUserBank(const extDevice_t *dev, const uint8_t user_bank)
+{
+    return icm426xxWriteRegChecked(dev, ICM426XX_RA_REG_BANK_SEL, user_bank & 7);
 }
 
 #if defined(USE_GYRO_CLKIN)
@@ -373,16 +378,19 @@ bool icm426xxSpiAccDetect(accDev_t *acc)
 
 STATIC_UNIT_TESTED aafConfig_t getGyroAafConfig(const mpuSensor_e, const aafConfig_e);
 
-static void turnGyroAccOff(const extDevice_t *dev)
+static bool turnGyroAccOff(const extDevice_t *dev)
 {
-    spiWriteReg(dev, ICM426XX_RA_PWR_MGMT0, ICM426XX_PWR_MGMT0_GYRO_ACCEL_MODE_OFF);
+    return icm426xxWriteRegChecked(dev, ICM426XX_RA_PWR_MGMT0, ICM426XX_PWR_MGMT0_GYRO_ACCEL_MODE_OFF);
 }
 
 // Turn on gyro and acc on in Low Noise mode
-static void turnGyroAccOn(const extDevice_t *dev)
+static bool turnGyroAccOn(const extDevice_t *dev)
 {
-    spiWriteReg(dev, ICM426XX_RA_PWR_MGMT0, ICM426XX_PWR_MGMT0_TEMP_DISABLE_OFF | ICM426XX_PWR_MGMT0_ACCEL_MODE_LN | ICM426XX_PWR_MGMT0_GYRO_MODE_LN);
+    if (!icm426xxWriteRegChecked(dev, ICM426XX_RA_PWR_MGMT0, ICM426XX_PWR_MGMT0_TEMP_DISABLE_OFF | ICM426XX_PWR_MGMT0_ACCEL_MODE_LN | ICM426XX_PWR_MGMT0_GYRO_MODE_LN)) {
+        return false;
+    }
     delay(1);
+    return true;
 }
 
 void icm426xxGyroInit(gyroDev_t *gyro)
@@ -399,63 +407,73 @@ void icm426xxGyroInit(gyroDev_t *gyro)
 
     // Turn off ACC and GYRO so they can be configured
     // See section 12.9 in ICM-42688-P datasheet v1.7
-    setUserBank(dev, ICM426XX_BANK_SELECT0);
-    turnGyroAccOff(dev);
+    // Abort immediately on any SPI write failure so bus->transferFailed stays latched.
+    if (!setUserBank(dev, ICM426XX_BANK_SELECT0) || !turnGyroAccOff(dev)) {
+        return;
+    }
 
     // Configure gyro Anti-Alias Filter (see section 5.3 "ANTI-ALIAS FILTER")
     const mpuSensor_e gyroModel = gyro->mpuDetectionResult.sensor;
     aafConfig_t aafConfig = getGyroAafConfig(gyroModel, gyroConfig()->gyro_hardware_lpf);
-    setUserBank(dev, ICM426XX_BANK_SELECT1);
-    spiWriteReg(dev, ICM426XX_RA_GYRO_CONFIG_STATIC3, aafConfig.delt);
-    spiWriteReg(dev, ICM426XX_RA_GYRO_CONFIG_STATIC4, aafConfig.deltSqr & 0xFF);
-    spiWriteReg(dev, ICM426XX_RA_GYRO_CONFIG_STATIC5, (aafConfig.deltSqr >> 8) | (aafConfig.bitshift << 4));
+    if (!setUserBank(dev, ICM426XX_BANK_SELECT1) ||
+        !icm426xxWriteRegChecked(dev, ICM426XX_RA_GYRO_CONFIG_STATIC3, aafConfig.delt) ||
+        !icm426xxWriteRegChecked(dev, ICM426XX_RA_GYRO_CONFIG_STATIC4, aafConfig.deltSqr & 0xFF) ||
+        !icm426xxWriteRegChecked(dev, ICM426XX_RA_GYRO_CONFIG_STATIC5, (aafConfig.deltSqr >> 8) | (aafConfig.bitshift << 4))) {
+        return;
+    }
 
     // Configure acc Anti-Alias Filter for 1kHz sample rate (see tasks.c)
     aafConfig = getGyroAafConfig(gyroModel, AAF_CONFIG_258HZ);
-    setUserBank(dev, ICM426XX_BANK_SELECT2);
-    spiWriteReg(dev, ICM426XX_RA_ACCEL_CONFIG_STATIC2, aafConfig.delt << 1);
-    spiWriteReg(dev, ICM426XX_RA_ACCEL_CONFIG_STATIC3, aafConfig.deltSqr & 0xFF);
-    spiWriteReg(dev, ICM426XX_RA_ACCEL_CONFIG_STATIC4, (aafConfig.deltSqr >> 8) | (aafConfig.bitshift << 4));
+    if (!setUserBank(dev, ICM426XX_BANK_SELECT2) ||
+        !icm426xxWriteRegChecked(dev, ICM426XX_RA_ACCEL_CONFIG_STATIC2, aafConfig.delt << 1) ||
+        !icm426xxWriteRegChecked(dev, ICM426XX_RA_ACCEL_CONFIG_STATIC3, aafConfig.deltSqr & 0xFF) ||
+        !icm426xxWriteRegChecked(dev, ICM426XX_RA_ACCEL_CONFIG_STATIC4, (aafConfig.deltSqr >> 8) | (aafConfig.bitshift << 4))) {
+        return;
+    }
 
-    // Configure gyro and acc UI Filters
-    setUserBank(dev, ICM426XX_BANK_SELECT0);
-    spiWriteReg(dev, ICM426XX_RA_GYRO_ACCEL_CONFIG0, ICM426XX_ACCEL_UI_FILT_BW_LOW_LATENCY | ICM426XX_GYRO_UI_FILT_BW_LOW_LATENCY);
-
-    // Configure interrupt pin
-    spiWriteReg(dev, ICM426XX_RA_INT_CONFIG, ICM426XX_INT1_MODE_PULSED | ICM426XX_INT1_DRIVE_CIRCUIT_PP | ICM426XX_INT1_POLARITY_ACTIVE_HIGH);
-    spiWriteReg(dev, ICM426XX_RA_INT_CONFIG0, ICM426XX_UI_DRDY_INT_CLEAR_ON_SBR);
-
-    spiWriteReg(dev, ICM426XX_RA_INT_SOURCE0, ICM426XX_UI_DRDY_INT1_EN_ENABLED);
+    // Configure gyro and acc UI Filters and interrupt pin
+    if (!setUserBank(dev, ICM426XX_BANK_SELECT0) ||
+        !icm426xxWriteRegChecked(dev, ICM426XX_RA_GYRO_ACCEL_CONFIG0, ICM426XX_ACCEL_UI_FILT_BW_LOW_LATENCY | ICM426XX_GYRO_UI_FILT_BW_LOW_LATENCY) ||
+        !icm426xxWriteRegChecked(dev, ICM426XX_RA_INT_CONFIG, ICM426XX_INT1_MODE_PULSED | ICM426XX_INT1_DRIVE_CIRCUIT_PP | ICM426XX_INT1_POLARITY_ACTIVE_HIGH) ||
+        !icm426xxWriteRegChecked(dev, ICM426XX_RA_INT_CONFIG0, ICM426XX_UI_DRDY_INT_CLEAR_ON_SBR) ||
+        !icm426xxWriteRegChecked(dev, ICM426XX_RA_INT_SOURCE0, ICM426XX_UI_DRDY_INT1_EN_ENABLED)) {
+        return;
+    }
 
     uint8_t intConfig1Value = 0;
 #if defined(ARIES)
-    if (spiReadRegMskBufRB(dev, ICM426XX_RA_INT_CONFIG1, &intConfig1Value, 1)) {
+    if (!spiReadRegMskBufRB(dev, ICM426XX_RA_INT_CONFIG1, &intConfig1Value, 1)) {
+        return;
+    }
 #else
     intConfig1Value = spiReadRegMsk(dev, ICM426XX_RA_INT_CONFIG1);
-    {
 #endif
-        // Datasheet says: "User should change setting to 0 from default setting of 1, for proper INT1 and INT2 pin operation"
-        intConfig1Value &= ~(1 << ICM426XX_INT_ASYNC_RESET_BIT);
-        intConfig1Value |= (ICM426XX_INT_TPULSE_DURATION_8 | ICM426XX_INT_TDEASSERT_DISABLED);
-
-        spiWriteReg(dev, ICM426XX_RA_INT_CONFIG1, intConfig1Value);
+    // Datasheet says: "User should change setting to 0 from default setting of 1, for proper INT1 and INT2 pin operation"
+    intConfig1Value &= ~(1 << ICM426XX_INT_ASYNC_RESET_BIT);
+    intConfig1Value |= (ICM426XX_INT_TPULSE_DURATION_8 | ICM426XX_INT_TDEASSERT_DISABLED);
+    if (!icm426xxWriteRegChecked(dev, ICM426XX_RA_INT_CONFIG1, intConfig1Value)) {
+        return;
     }
 
     // Disable AFSR to prevent stalls in gyro output
     uint8_t intfConfig1Value = 0;
 #if defined(ARIES)
-    if (spiReadRegMskBufRB(dev, ICM426XX_INTF_CONFIG1, &intfConfig1Value, 1)) {
+    if (!spiReadRegMskBufRB(dev, ICM426XX_INTF_CONFIG1, &intfConfig1Value, 1)) {
+        return;
+    }
 #else
     intfConfig1Value = spiReadRegMsk(dev, ICM426XX_INTF_CONFIG1);
-    {
 #endif
-        intfConfig1Value &= ~ICM426XX_INTF_CONFIG1_AFSR_MASK;
-        intfConfig1Value |= ICM426XX_INTF_CONFIG1_AFSR_DISABLE;
-        spiWriteReg(dev, ICM426XX_INTF_CONFIG1, intfConfig1Value);
+    intfConfig1Value &= ~ICM426XX_INTF_CONFIG1_AFSR_MASK;
+    intfConfig1Value |= ICM426XX_INTF_CONFIG1_AFSR_DISABLE;
+    if (!icm426xxWriteRegChecked(dev, ICM426XX_INTF_CONFIG1, intfConfig1Value)) {
+        return;
     }
 
     // Turn on gyro and acc on again so ODR and FSR can be configured
-    turnGyroAccOn(dev);
+    if (!turnGyroAccOn(dev)) {
+        return;
+    }
 
     // Get desired output data rate
     uint8_t odrConfig;
@@ -490,9 +508,13 @@ void icm426xxGyroInit(gyroDev_t *gyro)
     //   ICM-42605/ICM-42622P/ICM-42688-P/IIM-42652 → ±2000DPS / ±16G
     //   IIM-42653                                  → ±4000DPS / ±32G
 
-    spiWriteReg(dev, ICM426XX_RA_GYRO_CONFIG0, (fsSel << 5) | (odrConfig & 0x0F));
+    if (!icm426xxWriteRegChecked(dev, ICM426XX_RA_GYRO_CONFIG0, (fsSel << 5) | (odrConfig & 0x0F))) {
+        return;
+    }
     delay(15);
-    spiWriteReg(dev, ICM426XX_RA_ACCEL_CONFIG0, (fsSel << 5) | (odrConfig & 0x0F));
+    if (!icm426xxWriteRegChecked(dev, ICM426XX_RA_ACCEL_CONFIG0, (fsSel << 5) | (odrConfig & 0x0F))) {
+        return;
+    }
     delay(15);
 }
 

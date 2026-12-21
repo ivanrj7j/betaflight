@@ -379,7 +379,15 @@ TEST_F(Phase10LoggerTest, ProgramsSplitAtEveryPageBoundaryWithoutChangingNeighbo
             SCOPED_TRACE(offset);
             SCOPED_TRACE(length);
             const uint32_t address = PartitionStart + offset;
-            const uint32_t pageCount = (offset + length + PageSize - 1) / PageSize;
+            // Programs split at both 256 B NOR page boundaries and 128 B max SPI3 transfer size (RT1-01).
+            uint32_t pageCount = 0U;
+            for (uint32_t cur = address, rem = length; rem > 0U; ) {
+                const uint32_t pageSpace = PageSize - (cur & (PageSize - 1U));
+                const uint32_t chunk = std::min({rem, pageSpace, 128U});
+                cur += chunk;
+                rem -= chunk;
+                pageCount++;
+            }
             std::fill_n(nor.contents.begin() + PartitionStart, SectorSize, 0xff);
             const size_t initialPrograms = nor.count(ProgramPage);
             const size_t initialWriteEnables = nor.count(WriteEnable);
@@ -863,6 +871,120 @@ TEST_F(Phase10LoggerTest, AuditTel3_RebootAfterPartialEraseDoesNotTreatTheSuffix
     EXPECT_EQ(nor.count(EraseSector), 0U);
     EXPECT_EQ(nor.count(ProgramPage), 0U);
     expectProtected();
+}
+
+// =============================================================================
+// Runtime Concurrency Audit Batch 1 — RT1-01 (SPI3 Transfer Wire-Time Bound)
+// =============================================================================
+
+TEST_F(Phase10LoggerTest, AuditRt1_01_ArmedRecordingAndVerify_SingleSpiTransferFitsInGyroWindow)
+{
+    // Arrange: Probe empty partition, enter armed flight state, and prepare a
+    // 600-byte payload spanning multiple 240-byte DATA frames and 256-byte NOR
+    // page boundaries. At 12.5 MHz SPI3 clock (0.64 us/byte), an entire 125 us
+    // 8 kHz gyro interval holds at most floor(125 / 0.64) = 195 wire bytes.
+    constexpr size_t MaxWireBytesPer125Us = 195U;
+    ASSERT_NO_FATAL_FAILURE(probe());
+    std::vector<uint8_t> payload(600U);
+    for (size_t i = 0; i < payload.size(); ++i) {
+        payload[i] = static_cast<uint8_t>((i * 37U + 0x5AU) & 0xFFU);
+    }
+    const size_t firstCmdIdx = nor.commands.size();
+
+    // Act: Record and commit the full armed burst through the production writer.
+    ariesLoggerSetArmed(true);
+    ASSERT_EQ(api->startLog(), PHASE10_OK);
+    ASSERT_EQ(api->append(payload.data(), static_cast<uint32_t>(payload.size())), PHASE10_OK);
+    ASSERT_EQ(api->stopLog(), PHASE10_OK);
+    ASSERT_EQ(finish(), PHASE10_OK);
+    ariesLoggerSetArmed(false);
+
+    // Assert: Every synchronous SPI3 command (program, verify readback, status,
+    // WREN) stays within one 125 us gyro window on the wire, and reboot recovery
+    // still returns the exact 600-byte payload without touching protected sectors.
+    ASSERT_GT(nor.commands.size(), firstCmdIdx);
+    for (size_t idx = firstCmdIdx; idx < nor.commands.size(); ++idx) {
+        const Command &cmd = nor.commands[idx];
+        const bool addressed = (cmd.opcode == ReadData || cmd.opcode == ProgramPage || cmd.opcode == EraseSector);
+        const size_t wireBytes = addressed ? (4U + cmd.size) : cmd.size;
+        EXPECT_LE(wireBytes, MaxWireBytesPer125Us)
+            << "RT1-01: SPI3 cmd 0x" << std::hex << unsigned(cmd.opcode) << std::dec
+            << " at idx " << idx << " transfers " << wireBytes << " bytes (~"
+            << (wireBytes * 0.64) << " us @ 12.5 MHz), exceeding the 125 us gyro period";
+    }
+
+    nor.powerCycle();
+    nowUs = 0;
+    ASSERT_NO_FATAL_FAILURE(probe());
+    phase10LogInfo_t recovered{};
+    ASSERT_EQ(api->logAt(0, &recovered), PHASE10_OK);
+    EXPECT_EQ(recovered.length, payload.size());
+    ASSERT_NO_FATAL_FAILURE(expectLogBytes(recovered.id, 0, payload, static_cast<uint32_t>(payload.size())));
+    expectProtected();
+
+    // Real-world flight consequence:
+    // A 260-byte synchronous page program or verify readback takes 166.4 us on
+    // the wire alone at 12.5 MHz, guaranteeing missed 125 us gyro releases and
+    // distorting filter/PID timing whenever an armed flight logs a full frame.
+}
+
+// =============================================================================
+// Runtime Concurrency Audit Batch 6 — RT6-01 (Erased Gap From Failed Program)
+// =============================================================================
+
+TEST_F(Phase10LoggerTest, AuditRt6_01_BootRecovery_RecoversCommittedLogsAcrossWriterCreatedErasedGap)
+{
+    // Arrange: Commit log #1, then fail session #2 before any bytes hit NOR
+    // (cutProgramAfterBytes = 0). abortActiveWork() advances writeCursor past
+    // the 41-byte uncertain extent, leaving an all-0xFF erased gap. Restore the
+    // transport while retaining logger RAM state and commit log #3 after the gap.
+    ASSERT_NO_FATAL_FAILURE(probe());
+    const std::vector<uint8_t> firstPayload{0x11, 0x22, 0x33};
+    ASSERT_NO_FATAL_FAILURE(writeLog(firstPayload));
+    phase10LogInfo_t firstInfo{};
+    ASSERT_EQ(api->logAt(0, &firstInfo), PHASE10_OK);
+
+    const std::vector<uint8_t> failedPayload(25U, 0x47U);
+    nor.cutProgramAfterBytes = 0U;
+    ASSERT_EQ(api->startLog(), PHASE10_OK);
+    ASSERT_EQ(api->append(failedPayload.data(), static_cast<uint32_t>(failedPayload.size())), PHASE10_OK);
+    ASSERT_EQ(api->stopLog(), PHASE10_OK);
+    ASSERT_EQ(finish(), PHASE10_IO_ERROR);
+
+    nor.powerCycle(); // Transport recovers; logger RAM keeps advanced writeCursor
+    const std::vector<uint8_t> thirdPayload{0x91, 0x92, 0x93, 0x94};
+    ASSERT_NO_FATAL_FAILURE(writeLog(thirdPayload));
+    phase10LogInfo_t thirdInfo{};
+    ASSERT_EQ(api->logAt(1, &thirdInfo), PHASE10_OK);
+    ASSERT_EQ(ariesLoggerLogCount(), 2U);
+
+    // Act: Simulate reboot and run full partition recovery scan.
+    nor.powerCycle();
+    nowUs = 0;
+    ASSERT_EQ(api->reset(&config, FakeNor::transfer, &nor), PHASE10_OK);
+    ASSERT_EQ(queue(PHASE10_PROBE), PHASE10_OK);
+    const phase10Result_e probeRes = finish();
+
+    // Assert: Boot recovery must accept a wholly erased gap followed by valid
+    // committed frames instead of discarding every earlier and later flight log.
+    EXPECT_EQ(probeRes, PHASE10_OK)
+        << "RT6-01: Boot recovery rejected an erased gap created by its own uncertain-write cursor advance";
+    EXPECT_TRUE(ariesLoggerIsStorageReady());
+    EXPECT_EQ(ariesLoggerLogCount(), 2U);
+
+    phase10LogInfo_t recovered0{}, recovered1{};
+    ASSERT_EQ(api->logAt(0, &recovered0), PHASE10_OK);
+    EXPECT_EQ(recovered0.id, firstInfo.id);
+    ASSERT_NO_FATAL_FAILURE(expectLogBytes(recovered0.id, 0, firstPayload, static_cast<uint32_t>(firstPayload.size())));
+
+    ASSERT_EQ(api->logAt(1, &recovered1), PHASE10_OK);
+    EXPECT_EQ(recovered1.id, thirdInfo.id);
+    ASSERT_NO_FATAL_FAILURE(expectLogBytes(recovered1.id, 0, thirdPayload, static_cast<uint32_t>(thirdPayload.size())));
+    expectProtected();
+
+    // Real-world flight consequence:
+    // One failed SPI page program followed by a later valid flight turns the next
+    // reboot into ARIES_LOG_IO_ERROR and hides all previously committed flights.
 }
 
 } // namespace

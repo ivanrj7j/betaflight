@@ -32,6 +32,10 @@
 
 #include "build/build_config.h"
 #include "build/debug.h"
+#if !defined(UNIT_TEST)
+#include "build/atomic.h"
+#include "drivers/nvic.h"
+#endif
 
 #include "common/maths.h"
 #include "common/time.h"
@@ -541,6 +545,8 @@ FAST_CODE void scheduler(void)
     timeUs_t taskExecutionTimeUs = 0;
     task_t *selectedTask = NULL;
     uint16_t selectedTaskDynamicPriority = 0;
+    task_t *bestFittingTask = NULL;
+    uint16_t bestFittingDynamicPriority = 0;
     uint32_t nextTargetCycles = 0;
     int32_t schedLoopRemainingCycles;
     bool firstSchedulingOpportunity = false;
@@ -653,19 +659,35 @@ FAST_CODE void scheduler(void)
 
             // Bring the scheduler into lock with the gyro
             if (gyro->gyroModeSPI != GYRO_EXTI_NO_INT) {
+                // Capture a coherent snapshot of ISR-updated EXTI fields once (RT4-01).
+                uint32_t detectedEXTI;
+                uint32_t gyroSyncEXTI;
+#if !defined(UNIT_TEST)
+                ATOMIC_BLOCK(NVIC_PRIO_MAX) {
+                    detectedEXTI = gyro->detectedEXTI;
+                    gyroSyncEXTI = gyro->gyroSyncEXTI;
+                }
+#else
+                detectedEXTI = gyro->detectedEXTI;
+                gyroSyncEXTI = gyro->gyroSyncEXTI;
+#endif
+
                 // Track the actual gyro rate over given number of cycle times and set the expected timebase
                 static uint32_t terminalGyroRateCount = 0;
                 static int32_t sampleRateStartCycles;
 
                 if (terminalGyroRateCount == 0) {
-                    terminalGyroRateCount = gyro->detectedEXTI + GYRO_RATE_COUNT;
+                    terminalGyroRateCount = detectedEXTI + GYRO_RATE_COUNT;
                     sampleRateStartCycles = nowCycles;
                 }
 
-                if (gyro->detectedEXTI >= terminalGyroRateCount) {
+                if ((int32_t)(detectedEXTI - terminalGyroRateCount) >= 0) {
                     // Calculate the number of clock cycles on average between gyro interrupts
                     uint32_t sampleCycles = nowCycles - sampleRateStartCycles;
-                    desiredPeriodCycles = sampleCycles / GYRO_RATE_COUNT;
+                    const int32_t newPeriodCycles = (int32_t)(sampleCycles / GYRO_RATE_COUNT);
+                    if (newPeriodCycles > 0) {
+                        desiredPeriodCycles = newPeriodCycles;
+                    }
                     sampleRateStartCycles = nowCycles;
                     terminalGyroRateCount += GYRO_RATE_COUNT;
                 }
@@ -674,7 +696,9 @@ FAST_CODE void scheduler(void)
                 static uint32_t terminalGyroLockCount = 0;
                 static int32_t accGyroSkew = 0;
 
-                int32_t gyroSkew = cmpTimeCycles(nextTargetCycles, gyro->gyroSyncEXTI) % desiredPeriodCycles;
+                int32_t gyroSkew = (desiredPeriodCycles > 0)
+                    ? (cmpTimeCycles(nextTargetCycles, gyroSyncEXTI) % desiredPeriodCycles)
+                    : 0;
                 if (gyroSkew > (desiredPeriodCycles / 2)) {
                     gyroSkew -= desiredPeriodCycles;
                 }
@@ -686,10 +710,10 @@ FAST_CODE void scheduler(void)
                 static int32_t maxGyroPeriod = (int32_t)INT_MIN;
                 static uint32_t lastGyroSyncEXTI;
 
-                gyroCyclesNow = cmpTimeCycles(gyro->gyroSyncEXTI, lastGyroSyncEXTI);
+                gyroCyclesNow = cmpTimeCycles(gyroSyncEXTI, lastGyroSyncEXTI);
 
                 if (gyroCyclesNow) {
-                    lastGyroSyncEXTI = gyro->gyroSyncEXTI;
+                    lastGyroSyncEXTI = gyroSyncEXTI;
                     // If we're syncing to a short cycle, divide by eight
                     if (gyro->gyroShortPeriod != 0) {
                         gyroCyclesNow /= 8;
@@ -705,10 +729,10 @@ FAST_CODE void scheduler(void)
 #endif
 
                 if (terminalGyroLockCount == 0) {
-                    terminalGyroLockCount = gyro->detectedEXTI + GYRO_LOCK_COUNT;
+                    terminalGyroLockCount = detectedEXTI + GYRO_LOCK_COUNT;
                 }
 
-                if (gyro->detectedEXTI >= terminalGyroLockCount) {
+                if ((int32_t)(detectedEXTI - terminalGyroLockCount) >= 0) {
                     terminalGyroLockCount += GYRO_LOCK_COUNT;
 
                     // Move the desired start time of the gyroTask
@@ -725,6 +749,9 @@ FAST_CODE void scheduler(void)
                     accGyroSkew = 0;
                 }
             }
+
+            // Advance target to the next gyro release before background admission (RT1-04).
+            nextTargetCycles = lastTargetCycles + desiredPeriodCycles;
        }
     }
 
@@ -773,17 +800,24 @@ FAST_CODE void scheduler(void)
                     }
                 }
 
-                if (task->dynamicPriority > selectedTaskDynamicPriority) {
+                if (task->dynamicPriority > 0) {
                     timeDelta_t taskRequiredTimeUs = task->anticipatedExecutionTime >> TASK_EXEC_TIME_SHIFT;
                     int32_t taskRequiredTimeCycles = (int32_t)clockMicrosToCycles((uint32_t)taskRequiredTimeUs);
                     // Allow a little extra time
                     taskRequiredTimeCycles += checkCycles + taskGuardCycles;
 
+                    const bool fitsNow = (taskRequiredTimeCycles < schedLoopRemainingCycles);
+                    if (fitsNow && (task->dynamicPriority > bestFittingDynamicPriority)) {
+                        bestFittingDynamicPriority = task->dynamicPriority;
+                        bestFittingTask = task;
+                    }
+
                     // If there's no time to run the task, discount it from prioritisation unless aged sufficiently
                     // Don't block the SERIAL task.
-                    if ((taskRequiredTimeCycles < schedLoopRemainingCycles) ||
-                        ((scheduleCount & SCHED_TASK_DEFER_MASK) == 0) ||
-                        ((task - tasks) == TASK_SERIAL)) {
+                    if ((task->dynamicPriority > selectedTaskDynamicPriority) &&
+                        (fitsNow ||
+                         ((scheduleCount & SCHED_TASK_DEFER_MASK) == 0) ||
+                         ((task - tasks) == TASK_SERIAL))) {
                         selectedTaskDynamicPriority = task->dynamicPriority;
                         selectedTask = task;
                     }
@@ -810,7 +844,34 @@ FAST_CODE void scheduler(void)
             // Allow a little extra time
             taskRequiredTimeCycles += taskGuardCycles;
 
-            if (!gyroEnabled || firstSchedulingOpportunity || (taskRequiredTimeCycles < schedLoopRemainingCycles)) {
+            bool canRunSelected = (!gyroEnabled || firstSchedulingOpportunity || (taskRequiredTimeCycles < schedLoopRemainingCycles));
+            if (!canRunSelected) {
+                if ((selectedTask->taskAgePeriods > TASK_AGE_EXPEDITE_COUNT) ||
+#ifdef USE_OSD
+                    (((selectedTask - tasks) == TASK_OSD) && (TASK_AGE_EXPEDITE_OSD != 0) && (++skippedOSDAttempts > TASK_AGE_EXPEDITE_OSD)) ||
+#endif
+                    (((selectedTask - tasks) == TASK_RX) && (TASK_AGE_EXPEDITE_RX != 0) && (++skippedRxAttempts > TASK_AGE_EXPEDITE_RX))) {
+                    // If a task has been unable to run, then reduce it's recorded estimated run time to ensure
+                    // it's ultimate scheduling
+                    selectedTask->anticipatedExecutionTime *= TASK_AGE_EXPEDITE_SCALE;
+                }
+                // Fall back to the highest-priority task that actually fits this window (RT2-03).
+                if (bestFittingTask && (bestFittingTask != selectedTask)) {
+                    const timeDelta_t fitTimeUs = bestFittingTask->anticipatedExecutionTime >> TASK_EXEC_TIME_SHIFT;
+                    const int32_t fitCycles = (int32_t)clockMicrosToCycles((uint32_t)fitTimeUs) + taskGuardCycles;
+                    if (fitCycles < schedLoopRemainingCycles) {
+                        selectedTask = bestFittingTask;
+                        selectedTaskDynamicPriority = bestFittingDynamicPriority;
+                        taskRequiredTimeCycles = fitCycles;
+#if defined(USE_LATE_TASK_STATISTICS)
+                        selectedTask->execTime = fitTimeUs;
+#endif
+                        canRunSelected = true;
+                    }
+                }
+            }
+
+            if (canRunSelected) {
                 uint32_t antipatedEndCycles = nowCycles + taskRequiredTimeCycles;
                 taskExecutionTimeUs += schedulerExecuteTask(selectedTask, currentTimeUs);
                 nowCycles = getCycleCounter();
@@ -847,14 +908,6 @@ FAST_CODE void scheduler(void)
 #if defined(USE_LATE_TASK_STATISTICS)
                 taskCount++;
 #endif  // USE_LATE_TASK_STATISTICS
-            } else if ((selectedTask->taskAgePeriods > TASK_AGE_EXPEDITE_COUNT) ||
-#ifdef USE_OSD
-                       (((selectedTask - tasks) == TASK_OSD) && (TASK_AGE_EXPEDITE_OSD != 0) && (++skippedOSDAttempts > TASK_AGE_EXPEDITE_OSD)) ||
-#endif
-                       (((selectedTask - tasks) == TASK_RX) && (TASK_AGE_EXPEDITE_RX != 0) && (++skippedRxAttempts > TASK_AGE_EXPEDITE_RX))) {
-                // If a task has been unable to run, then reduce it's recorded estimated run time to ensure
-                // it's ultimate scheduling
-                selectedTask->anticipatedExecutionTime *= TASK_AGE_EXPEDITE_SCALE;
             }
         }
     }

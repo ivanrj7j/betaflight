@@ -337,7 +337,7 @@
 #define MSP_UART                SERIAL_PORT_UART0
 #endif
 
-// RC Receiver Interface (CRSF / ExpressLRS @ 420k Baud, dedicated SoC pins 45/50 on Header J2_13/15)
+// ARIESV3 receiver wiring (UART1, dedicated SoC pins 45/50 on Header J2_13/15)
 #define USE_UART1
 #define UART1_TX_PIN            PB2
 #define UART1_RX_PIN            PB3
@@ -377,7 +377,7 @@
 #define GYRO_1_ALIGN            CW0_DEG
 #define ACC_1_ALIGN             CW0_DEG
 
-// Serial RX Protocol Selection
+// Receiver protocol selection for the device connected to the target UART
 #define USE_SERIALRX
 #define USE_SERIALRX_CRSF
 #define SERIALRX_PROVIDER       SERIALRX_CRSF

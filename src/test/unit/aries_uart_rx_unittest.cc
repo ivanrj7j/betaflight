@@ -1379,3 +1379,141 @@ TEST_F(AriesUartRxTest, AuditDrv5_LiveUartMasksOnlyItsIrqWhileDivisorAliasesAreV
     // The timer must still be enabled at the observed divisor fences themselves.
     EXPECT_EQ(maskedTimerFences, 0U);
 }
+
+// =============================================================================
+// Runtime Concurrency Audit Batch 3 — RT3-01 & RT3-03
+// =============================================================================
+#include <atomic>
+#include <thread>
+
+TEST_F(AriesUartRxTest, AuditRt3_01_UartTotalRxBytesWaiting_NeverExceedsCapacityAcrossIsrWrap)
+{
+    // Arrange: Position tail at the last slot (N - 1). A simulated ISR toggles
+    // head between N - 1 (0 bytes waiting) and 0 (1 byte waiting), reproducing
+    // the exact wrap transition between the comparison and subtraction reads in
+    // uartTotalRxBytesWaiting().
+    thejas32_host_reset_all();
+    IOInitGlobal();
+    serialPinConfig_t pins{};
+    pins.ioTagTx[0] = DEFIO_TAG_E__PA30;
+    pins.ioTagRx[0] = DEFIO_TAG_E__PA31;
+    uartPinConfigure(&pins);
+    auto *sp0 = uartOpen(SERIAL_PORT_UART0, nullptr, nullptr, 115200U, MODE_RXTX, SERIAL_NOT_INVERTED);
+    ASSERT_NE(sp0, nullptr);
+    const uint32_t lastIdx = sp0->rxBufferSize - 1U;
+    sp0->rxBufferTail = lastIdx;
+    sp0->rxBufferHead = lastIdx;
+
+    std::atomic<bool> stop{false};
+    std::thread producer([&]() {
+        bool wrapped = false;
+        while (!stop.load(std::memory_order_relaxed)) {
+            const uint32_t nextHead = wrapped ? 0U : lastIdx;
+            __atomic_store_n(&sp0->rxBufferHead, nextHead, __ATOMIC_RELAXED);
+            wrapped = !wrapped;
+        }
+    });
+
+    // Act: Poll waiting count repeatedly while producer wraps head across N - 1 -> 0.
+    uint32_t worstCount = 0U;
+    uint32_t badCount = 0U;
+    for (uint32_t iter = 0U; iter < 1000000U; ++iter) {
+        const uint32_t waiting = sp0->vTable->serialTotalRxWaiting(sp0);
+        if (waiting > 1U) {
+            worstCount = waiting;
+            badCount++;
+            break;
+        }
+    }
+    stop.store(true, std::memory_order_relaxed);
+    producer.join();
+
+    // Assert: Snapshotting head/tail once permits only 0 or 1 bytes waiting.
+    EXPECT_EQ(badCount, 0U)
+        << "RT3-01: uartTotalRxBytesWaiting() returned out-of-range count " << worstCount
+        << " (buffer capacity " << lastIdx << ") across ISR head wrap";
+}
+
+TEST_F(AriesUartRxTest, AuditRt3_03_UartIrqHandler_TrailingTxCheckDoesNotClearRxErrorWhenTxEmpty)
+{
+    // Arrange: Inspect uartIrqHandler()'s trailing opportunistic TX drain gate.
+    // On THEJAS32 16550 UART, reading UART_LSR clears latched OE/PE/FE/BI flags,
+    // so checking (THEJAS32_UART(ch).UART_LSR & 0x20) as the left operand of &&
+    // consumes RX error indications even when the TX ring is completely empty.
+    static char srcBuf[32768];
+    ASSERT_TRUE(uart_rx_read_repo_file("src/platform/ARIES/serial_uart_aries.c", srcBuf, sizeof(srcBuf)));
+    const char *irqFn = strstr(srcBuf, "void uartIrqHandler(");
+    const char *irqEnd = strstr(srcBuf, "thejas32_uart_isr_common(");
+    ASSERT_TRUE(irqFn != nullptr && irqEnd != nullptr && irqFn < irqEnd);
+    const std::string irqBody(irqFn, static_cast<size_t>(irqEnd - irqFn));
+
+    const size_t txGatePos = irqBody.find("Opportunistically drain TX");
+    ASSERT_NE(txGatePos, std::string::npos);
+    const size_t ifPos = irqBody.find("if (", txGatePos);
+    const size_t bracePos = irqBody.find("{", ifPos);
+    ASSERT_TRUE(ifPos != std::string::npos && bracePos != std::string::npos && ifPos < bracePos);
+    const std::string txCond = irqBody.substr(ifPos, bracePos - ifPos);
+
+    // Assert: Either reuse cached `lsr` (no UART_LSR read at all) or short-circuit
+    // on `txBufferTail != txBufferHead` BEFORE any hardware UART_LSR read.
+    const size_t hwLsrPos = txCond.find("UART_LSR");
+    const size_t emptyCheckPos = txCond.find("txBufferTail != s->port.txBufferHead");
+    const bool safe = (hwLsrPos == std::string::npos) ||
+                      (emptyCheckPos != std::string::npos && emptyCheckPos < hwLsrPos);
+    EXPECT_TRUE(safe)
+        << "RT3-03: uartIrqHandler() reads clear-on-read UART_LSR before checking TX non-empty: " << txCond;
+
+    // Real-world flight consequence:
+    // A line error arriving right after the RX loop is silently cleared by the
+    // trailing THRE check even with nothing queued to transmit, hiding noise on UART1/2.
+}
+
+// =============================================================================
+// Runtime Concurrency Audit Batch 8 — RX8-01 (UART1 Noise Rearm Cadence)
+// =============================================================================
+
+TEST_F(AriesUartRxTest, AuditRx8_01_Uart1NoiseRecovery_RearmsWithin5MsWithoutWaitingFiveSerialTicks)
+{
+    // Arrange: Open UART1 at 420 kbaud CRSF and drive 16 consecutive framing errors
+    // to trip the noise-storm IRQ suppression threshold.
+    thejas32_host_reset_all();
+    IOInitGlobal();
+    thejas32_host_mcycle_set(1000000ULL * 100ULL);
+    serialPinConfig_t pins{};
+    pins.ioTagTx[1] = DEFIO_TAG_E__PB2;
+    pins.ioTagRx[1] = DEFIO_TAG_E__PB3;
+    uartPinConfigure(&pins);
+    auto *sp1 = uartOpen(SERIAL_PORT_USART1, uart1_storm_rx_callback, nullptr, 420000U, MODE_RXTX, SERIAL_NOT_INVERTED);
+    ASSERT_NE(sp1, nullptr);
+
+    for (uint32_t i = 0U; i < 16U; ++i) {
+        THEJAS32_UART(1).UART_DR = 0x00U;
+        THEJAS32_UART(1).UART_LSR = 0x09U; // DR | FE
+        thejas32_uart_poll_rx();
+    }
+    ASSERT_EQ(THEJAS32_UART(1).UART_IE & 0xFFU, 0x00U);
+    ASSERT_EQ(THEJAS32_INTR_CTRL.INTR_EN & (1UL << THEJAS32_IRQ_UART1), 0U);
+
+    // Ongoing noise must keep the IRQ suppressed (safety control).
+    THEJAS32_UART(1).UART_DR = 0x00U;
+    THEJAS32_UART(1).UART_LSR = 0x09U;
+    thejas32_uart_poll_rx();
+    EXPECT_EQ(THEJAS32_UART(1).UART_IE & 0xFFU, 0x00U);
+
+    // Act: Clear line noise and wait 4 ms across two clean poll visits (well below
+    // 5 x 10 ms = 40-50 ms TASK_SERIAL rearm latency).
+    THEJAS32_UART(1).UART_LSR = 0x60U;
+    thejas32_host_mcycle_advance(2000ULL * 100ULL);
+    thejas32_uart_poll_rx();
+    thejas32_host_mcycle_advance(2000ULL * 100ULL);
+    thejas32_uart_poll_rx();
+
+    // Assert: UART1 RX IRQ must already be rearmed once the line has been clean for 4 ms.
+    EXPECT_EQ(THEJAS32_UART(1).UART_IE & 0x01U, 0x01U)
+        << "RX8-01: UART1 RX IRQ remained suppressed after 4 ms of clean idle because rearm requires 5 serial poll visits (40-50 ms at 100 Hz)";
+    EXPECT_NE(THEJAS32_INTR_CTRL.INTR_EN & (1UL << THEJAS32_IRQ_UART1), 0U);
+
+    // Real-world flight consequence:
+    // After a transient noise burst clears, 40-50 ms of masked UART1 IRQ drops
+    // multiple 26-byte CRSF frames (0.619 ms each) and freezes pilot stick input.
+}

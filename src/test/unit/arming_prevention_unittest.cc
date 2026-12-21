@@ -1222,6 +1222,54 @@ TEST_F(RescueDispatchRegressionTest, ReleasingRescueBeforeEngagementPreservesThe
     EXPECT_FALSE(flightPlanNavIsInjectedPlanActive());
 }
 
+// =============================================================================
+// Runtime Concurrency Audit Batch 8 — RX8-05 (Mode Mask Order Before Disarm Tick)
+// =============================================================================
+
+TEST(ArmingPreventionTest, AuditRx8_05_ProcessRxModes_UpdatesModesBeforeEvaluatingArmSwitchDisarmTicks)
+{
+    // Arrange: Configure AUX arming on AUX1 (1700..2100), settle BOXARM active
+    // (which resets static rcDisarmTicks to 0), then mark craft ARMED with live RX.
+    armingFlags = 0;
+    flightModeFlags = 0;
+    simulationFeatureFlags = 0;
+    simulationHaveRx = true;
+    simulationValidChannels = true;
+    systemConfigMutable()->enableStickArming = false;
+    memset(modeActivationConditionsMutable(0), 0, sizeof(modeActivationCondition_t) * MAX_MODE_ACTIVATION_CONDITION_COUNT);
+    auto *armMac = modeActivationConditionsMutable(0);
+    armMac->modeId = BOXARM;
+    armMac->auxChannelIndex = AUX1 - NON_AUX_CHANNEL_COUNT;
+    armMac->range.startStep = CHANNEL_VALUE_TO_STEP(1700);
+    armMac->range.endStep = CHANNEL_VALUE_TO_STEP(2100);
+    analyzeModeActivationConditions();
+    rcControlsInit();
+    ASSERT_FALSE(isUsingSticksForArming());
+
+    rcData[AUX1] = 1800.0f;
+    simulationTime = 1000000U;
+    processRxModes(simulationTime);
+    ASSERT_TRUE(IS_RC_MODE_ACTIVE(BOXARM));
+    ENABLE_ARMING_FLAG(ARMED);
+
+    // Act: Drop AUX1 to OFF (1000) and deliver exactly 4 consumed RX mode ticks
+    // (N, N+1, N+2, N+3). Because the disarm guard requires rcDisarmTicks > 3
+    // (4 consecutive OFF samples), sample N+3 must disarm without a 1-sample lag.
+    rcData[AUX1] = 1000.0f;
+    for (int sample = 0; sample < 4; ++sample) {
+        simulationTime += 4000U; // 250 Hz CRSF frame cadence
+        processRxModes(simulationTime);
+    }
+
+    // Assert: Must already be disarmed on the 4th OFF sample (N+3), not N+4.
+    EXPECT_FALSE(ARMING_FLAG(ARMED))
+        << "RX8-05: processRxModes() called processRcStickPositions() before updateActivatedModes(), adding 1 extra sample of ARM-OFF lag";
+
+    // Real-world flight consequence:
+    // At 250 Hz CRSF, reading the stale mode mask adds an extra 4 ms (16 ms total)
+    // before an AUX arm-switch disarm takes effect.
+}
+
 // STUBS
 extern "C" {
     void sincosf_approx(float x, float *out_s, float *out_c) {

@@ -235,7 +235,7 @@ static bool mavlinkWritePacket(const uint8_t *buf, uint16_t length, bool isPerio
         return false;
     }
     mavlinkFlushTxQueue();
-    if (mavTxQueueUsed() == 0U && serialTxBytesFree(mavlinkPort) >= length) {
+    if ((mavTxQueueUsed() == 0U || !isPeriodicTelemetry) && serialTxBytesFree(mavlinkPort) >= length) {
         for (uint16_t i = 0; i < length; i++) {
             serialWrite(mavlinkPort, buf[i]);
         }
@@ -1334,6 +1334,8 @@ static void mavlinkSendAttitude(void)
     transmitCounter = (transmitCounter + 1) % 100;
 }
 
+static bool mavlinkSendHeartbeatBypass = false;
+
 static void mavlinkSendHeartbeat(void)
 {
     uint8_t mavModes = MAV_MODE_MANUAL_DISARMED;
@@ -1401,7 +1403,19 @@ static void mavlinkSendHeartbeat(void)
         mavModes,
         mavCustomMode,
         mavSystemState);
-    mavlinkSendMavMsg(true);
+    if (mavlinkSendHeartbeatBypass) {
+        const uint16_t length = mavlink_msg_to_send_buffer(mavBuffer, &mavMsg);
+        if (serialTxBytesFree(mavlinkPort) >= length) {
+            for (uint16_t i = 0; i < length; i++) {
+                serialWrite(mavlinkPort, mavBuffer[i]);
+            }
+            lastTelemetrySendOk = true;
+        } else {
+            lastTelemetrySendOk = false;
+        }
+    } else {
+        mavlinkSendMavMsg(true);
+    }
 
     // Packets transmit counter to debug actual data rate
     static uint32_t transmitCounter = 0;
@@ -1760,6 +1774,21 @@ void handleMAVLinkTelemetry(void)
     if (mavTxQueueUsed() > 0U) {
         mavlinkFlushTxQueue();
         if (mavTxQueueUsed() > 0U) {
+            // Keep heartbeat alive directly when a bulk frame is backpressured at queue head (RT2-05).
+            const timeMs_t currentTimeMs = millis();
+            for (uint16_t i = 0; i < TELEMETRIES_OUTPUT_MESSAGES_COUNT; i++) {
+                if (mavTelemetryOutputMessages[i].id == MAVLINK_MSG_ID_HEARTBEAT &&
+                    mavTelemetryOutputMessages[i].updateInterval != UINT32_MAX &&
+                    cmpTimeMs(currentTimeMs, mavTelemetryOutputMessages[i].updateTime) >= 0) {
+                    mavlinkSendHeartbeatBypass = true;
+                    mavlinkSendHeartbeat();
+                    mavlinkSendHeartbeatBypass = false;
+                    if (lastTelemetrySendOk) {
+                        mavTelemetryOutputMessages[i].updateTime = currentTimeMs + mavTelemetryOutputMessages[i].updateInterval;
+                    }
+                    break;
+                }
+            }
             return;
         }
     }

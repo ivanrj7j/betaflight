@@ -380,10 +380,12 @@ static uint32_t uartTotalRxBytesWaiting(const serialPort_t *instance)
     }
 #endif
 
-    if (uartPort->port.rxBufferHead >= uartPort->port.rxBufferTail) {
-        return uartPort->port.rxBufferHead - uartPort->port.rxBufferTail;
+    const uint32_t head = uartPort->port.rxBufferHead;
+    const uint32_t tail = uartPort->port.rxBufferTail;
+    if (head >= tail) {
+        return head - tail;
     } else {
-        return uartPort->port.rxBufferSize + uartPort->port.rxBufferHead - uartPort->port.rxBufferTail;
+        return uartPort->port.rxBufferSize + head - tail;
     }
 }
 
@@ -391,12 +393,14 @@ static uint32_t uartTotalTxBytesFree(const serialPort_t *instance)
 {
     const uartPort_t *uartPort = (const uartPort_t*)instance;
 
+    const uint32_t head = uartPort->port.txBufferHead;
+    const uint32_t tail = uartPort->port.txBufferTail;
     uint32_t bytesUsed;
 
-    if (uartPort->port.txBufferHead >= uartPort->port.txBufferTail) {
-        bytesUsed = uartPort->port.txBufferHead - uartPort->port.txBufferTail;
+    if (head >= tail) {
+        bytesUsed = head - tail;
     } else {
-        bytesUsed = uartPort->port.txBufferSize + uartPort->port.txBufferHead - uartPort->port.txBufferTail;
+        bytesUsed = uartPort->port.txBufferSize + head - tail;
     }
 
 #ifdef USE_DMA
@@ -421,7 +425,8 @@ static uint32_t uartTotalTxBytesFree(const serialPort_t *instance)
     }
 #endif
 
-    return (uartPort->port.txBufferSize - 1) - bytesUsed;
+    const uint32_t capacity = uartPort->port.txBufferSize - 1U;
+    return (bytesUsed >= capacity) ? 0U : (capacity - bytesUsed);
 }
 
 static bool isUartTransmitBufferEmpty(const serialPort_t *instance)

@@ -88,25 +88,80 @@ TEST(IoSerialTest, TestPortSharing)
 
 
 struct ResetCalled {};
+struct PassthroughSpinTimeout {};
+struct WaitSpinTimeout {};
 static const serialPort_t *hostPort = NULL;
+static const serialPort_t *gpsPort = NULL;
 static uint32_t fakeMillis = 0;
 static int plusToSend = 0;
+static int leftBytesToSend = 0;
+static bool txEmptyOverride = true;
+static int txFreeOverride = -1;
+static unsigned txFreeZeroPolls = 0;
+static unsigned txFreeSpinLimit = 0;
+static unsigned delayCallCount = 0;
+static unsigned delayThrowAfter = 0;
+static bool advanceMillisOnDelay = false;
+
+static void resetSerialTestStubs(void)
+{
+    hostPort = NULL;
+    gpsPort = NULL;
+    fakeMillis = 0;
+    plusToSend = 0;
+    leftBytesToSend = 0;
+    txEmptyOverride = true;
+    txFreeOverride = -1;
+    txFreeZeroPolls = 0;
+    txFreeSpinLimit = 0;
+    delayCallCount = 0;
+    delayThrowAfter = 0;
+    advanceMillisOnDelay = false;
+}
 
 // STUBS
 extern "C" {
-    void delay(uint32_t) {}
+    void delay(uint32_t ms)
+    {
+        if (advanceMillisOnDelay) {
+            fakeMillis += ms;
+        }
+        if (delayThrowAfter > 0 && ++delayCallCount >= delayThrowAfter) {
+            throw WaitSpinTimeout();
+        }
+    }
 
-    bool isSerialTransmitBufferEmpty(const serialPort_t *) { return true; }
+    bool isSerialTransmitBufferEmpty(const serialPort_t *) { return txEmptyOverride; }
 
     void systemResetToBootloader(void) {}
 
     bool telemetryCheckRxPortShared(serialPortIdentifier_e, SerialRXType) { return false; }
 
-    uint32_t serialRxBytesWaiting(const serialPort_t *p) { return p == hostPort ? plusToSend : 0; }
-    uint8_t serialRead(serialPort_t *) { plusToSend--; return '+'; }
+    uint32_t serialRxBytesWaiting(const serialPort_t *p)
+    {
+        if (p == hostPort) {
+            return plusToSend;
+        }
+        if (p == gpsPort) {
+            return leftBytesToSend;
+        }
+        return 0;
+    }
+    uint8_t serialRead(serialPort_t *p)
+    {
+        if (p == gpsPort && leftBytesToSend > 0) {
+            leftBytesToSend--;
+            return 'G';
+        }
+        plusToSend--;
+        return '+';
+    }
     void serialWrite(serialPort_t *, uint8_t) {}
 
-    uint32_t millis(void) { return fakeMillis += 1000; }  // advance so the "+++" idle guard always passes
+    uint32_t millis(void)
+    {
+        return advanceMillisOnDelay ? fakeMillis : (fakeMillis += 1000);  // preserve "+++" idle guard in existing test
+    }
     void systemReset(void) { throw ResetCalled(); }
 
     serialPort_t *usbVcpOpen(void) { return NULL; }
@@ -121,7 +176,16 @@ extern "C" {
 
     void serialSetCtrlLineStateCb(serialPort_t *, void (*)(void *, uint16_t ), void *) {}
     void serialSetCtrlLineState(serialPort_t *, uint16_t ) {}
-    uint32_t serialTxBytesFree(const serialPort_t *) {return 1;}
+    uint32_t serialTxBytesFree(const serialPort_t *p)
+    {
+        if (p == hostPort && txFreeOverride >= 0) {
+            if (txFreeOverride == 0 && txFreeSpinLimit > 0 && ++txFreeZeroPolls >= txFreeSpinLimit) {
+                throw PassthroughSpinTimeout();
+            }
+            return static_cast<uint32_t>(txFreeOverride);
+        }
+        return 1;
+    }
 
     void serialSetBaudRateCb(serialPort_t *, void (*)(serialPort_t *context, uint32_t baud), serialPort_t *) {}
 
@@ -168,6 +232,7 @@ TEST(IoSerialTest, TestFunctionsConflict)
 TEST(IoSerialTest, TestPassthroughEscape)
 {
     // given
+    resetSerialTestStubs();
     serialPort_t left = {}, right = {};
     right.identifier = SERIAL_PORT_UART1;   // non-USB host -> "+++" escape enabled
     hostPort = &right;
@@ -175,4 +240,53 @@ TEST(IoSerialTest, TestPassthroughEscape)
     plusToSend = 3;
     // when "+++" arrives after an idle gap, then it must reboot out of passthrough
     EXPECT_THROW(serialPassthrough(&left, &right, NULL, NULL), ResetCalled);
+    resetSerialTestStubs();
+}
+
+// =============================================================================
+// Runtime Concurrency Audit Batch 2 — RT2-01 & RT2-02 (Serial Progress Bounds)
+// =============================================================================
+
+TEST(IoSerialTest, AuditRt2_01_Passthrough_FullHostTxStillProcessesReverseEscape)
+{
+    // Arrange: Simulate a busy GPS stream (left) feeding a host link (right)
+    // whose TX ring is completely full, while the host sends "+++" to escape.
+    resetSerialTestStubs();
+    serialPort_t left = {}, right = {};
+    left.identifier = SERIAL_PORT_UART2;
+    right.identifier = SERIAL_PORT_UART1;   // non-USB host -> "+++" escape enabled
+    gpsPort = &left;
+    hostPort = &right;
+    leftBytesToSend = 4;
+    plusToSend = 3;
+    txFreeOverride = 0;
+    txFreeSpinLimit = 10000U;               // Escape harness if passthrough busy-spins
+
+    // Act & Assert: Passthrough must NOT deadlock in while (!serialTxBytesFree(right));
+    // it must still service the reverse direction so "+++" triggers ResetCalled.
+    EXPECT_THROW(serialPassthrough(&left, &right, NULL, NULL), ResetCalled)
+        << "RT2-01: serialPassthrough deadlocked on full destination TX and never serviced reverse '+++' escape";
+    resetSerialTestStubs();
+}
+
+TEST(IoSerialTest, AuditRt2_02_WaitForSerialPortToFinishTransmitting_BoundsStuckTransmitter)
+{
+    // Arrange: Transmitter never drains (isSerialTransmitBufferEmpty stays false).
+    // delay(ms) advances fakeMillis so either elapsed-time or retry-count bounds work.
+    resetSerialTestStubs();
+    serialPort_t port = {};
+    txEmptyOverride = false;
+    advanceMillisOnDelay = true;
+    delayThrowAfter = 1000U;
+
+    // Act & Assert: waitForSerialPortToFinishTransmitting must exit cleanly within
+    // a finite timeout rather than monopolizing the cooperative foreground forever.
+    EXPECT_NO_THROW(waitForSerialPortToFinishTransmitting(&port))
+        << "RT2-02: waitForSerialPortToFinishTransmitting spun past 1000 delay intervals on a stuck TX";
+    EXPECT_LE(fakeMillis, 10000U);
+    resetSerialTestStubs();
+
+    // Real-world flight consequence:
+    // Both GPS passthrough and blocking TX drain helpers have no progress bound,
+    // locking out CLI/MSP escape or freezing the cooperative foreground if TX stalls.
 }

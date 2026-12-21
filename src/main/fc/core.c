@@ -1104,6 +1104,9 @@ void processRxModes(timeUs_t currentTimeUs)
         disarmAt = currentTimeUs + autoDisarmDelayUs;  // extend auto-disarm timer
     }
 
+    // Refresh active mode mask before evaluating BOXPARALYZE / BOXARM disarm ticks (RX8-05).
+    updateActivatedModes();
+
     if (!(IS_RC_MODE_ACTIVE(BOXPARALYZE) && !ARMING_FLAG(ARMED))
 #ifdef USE_CMS
         && !cmsInMenu
@@ -1115,8 +1118,6 @@ void processRxModes(timeUs_t currentTimeUs)
     if (featureIsEnabled(FEATURE_INFLIGHT_ACC_CAL)) {
         updateInflightCalibrationState();
     }
-
-    updateActivatedModes();
 
 #ifdef USE_DSHOT
     if (crashFlipModeActive) {

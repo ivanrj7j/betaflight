@@ -25,6 +25,7 @@
 
 #include "io/serial.h"
 #include "scheduler/scheduler.h"
+#include "drivers/time.h"
 #include "serial.h"
 #ifdef USE_UART_POLLED_DRAIN
 #include "serial_uart.h"
@@ -137,6 +138,8 @@ void serialWriteBufBlocking(serialPort_t *instance, const uint8_t *data, int cou
 {
     const uint8_t *ptr = data;
     int remaining = count;
+    uint32_t stallStartUs = micros();
+    uint32_t idleSpins = 0U;
     while (remaining > 0) {
         uint32_t free = serialTxBytesFree(instance);
         if (free == 0U) {
@@ -144,7 +147,11 @@ void serialWriteBufBlocking(serialPort_t *instance, const uint8_t *data, int cou
             // Poll TX shift register while blocking (UART TX interrupt is suppressed for THRE erratum)
             uartPollTx();
 #endif
-            // Waiting on TX backpressure is not task execution time.
+            // Bound wait on a stalled transmitter by both elapsed time and spin count (RT2-02).
+            if (++idleSpins >= 50000U || (uint32_t)(micros() - stallStartUs) >= 100000U) {
+                break;
+            }
+            // Waiting on bounded TX backpressure is not normal task execution time.
             schedulerIgnoreTaskExecTime();
             continue;
         }
@@ -152,6 +159,8 @@ void serialWriteBufBlocking(serialPort_t *instance, const uint8_t *data, int cou
         serialWriteBuf(instance, ptr, chunk);
         ptr += chunk;
         remaining -= chunk;
+        stallStartUs = micros();
+        idleSpins = 0U;
     }
 }
 

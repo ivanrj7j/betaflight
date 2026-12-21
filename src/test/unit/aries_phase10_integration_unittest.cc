@@ -85,6 +85,7 @@ struct HostNorModel {
     unsigned busyPollsLeft = 0U;
     unsigned xferCount = 0U;
     uint32_t transferTimeUs = 0;
+    bool chargeWireTimeAt12_5MHz = false;
     int cutAfterXfer = -1;
     std::vector<std::vector<uint8_t>> history;
 
@@ -98,6 +99,7 @@ struct HostNorModel {
         busyPollsLeft = 0U;
         xferCount = 0U;
         transferTimeUs = 0U;
+        chargeWireTimeAt12_5MHz = false;
         cutAfterXfer = -1;
         history.clear();
     }
@@ -112,7 +114,10 @@ struct HostNorModel {
             return false;
         }
         self->xferCount++;
-        simTimeUs += self->transferTimeUs;
+        const uint32_t wireUs = self->chargeWireTimeAt12_5MHz
+            ? static_cast<uint32_t>((static_cast<uint64_t>(len) * 64ULL + 99ULL) / 100ULL)
+            : self->transferTimeUs;
+        simTimeUs += wireUs;
         self->history.emplace_back(tx, tx + len);
         if (rx != nullptr) {
             std::fill(rx, rx + len, 0xFFU);
@@ -357,7 +362,7 @@ protected:
                        uint32_t timeoutUs = 500000U, uint16_t txPerService = 16U)
     {
         ASSERT_NO_FATAL_FAILURE(queueProbe(partStart, partEnd, timeoutUs, txPerService));
-        for (int i = 0; i < 300; i++) {
+        for (int i = 0; i < 600; i++) {
             simTimeUs += 1000U;
             const ariesLogResult_e res = ariesLoggerService(simTimeUs);
             if (res == ARIES_LOG_OK) {
@@ -447,9 +452,122 @@ TEST_F(Phase10IntegrationTest, AuditDrv8_PopulatedProbeYieldsWithinAFlightLoopPe
 
     EXPECT_LE(simTimeUs - start, 1000U);
     EXPECT_TRUE(ariesLoggerIsBusy());
-    ASSERT_NO_FATAL_FAILURE(flushLogger());
+    ASSERT_NO_FATAL_FAILURE(flushLogger(600U, 5000U));
     EXPECT_TRUE(ariesLoggerIsStorageReady());
     EXPECT_EQ(ariesLoggerLogCount(), 1U);
+}
+
+// =============================================================================
+// Runtime Concurrency Audit Batch 1 — RT1-01 (Logger Dispatch Budget vs 125 us)
+// =============================================================================
+
+TEST_F(Phase10IntegrationTest, AuditRt1_01_LoggerTaskStep_YieldsWithin125UsGyroWindowAcrossWrap)
+{
+    // Arrange: Ready NOR partition, armed session closing with 600 B queued,
+    // 40 us charged per SPI3 transaction, and 32-bit micros() about to wrap.
+    ASSERT_NO_FATAL_FAILURE(resetAndProbe(kPartStart, kPartEnd, 500000U, 16U));
+    std::vector<uint8_t> payload(600U);
+    for (size_t i = 0; i < payload.size(); ++i) {
+        payload[i] = static_cast<uint8_t>((i * 29U + 13U) & 0xFFU);
+    }
+    ENABLE_ARMING_FLAG(ARMED);
+    ariesLoggerSetArmed(true);
+    ASSERT_EQ(ariesLoggerStartLog(), ARIES_LOG_OK);
+    ASSERT_EQ(ariesLoggerAppend(payload.data(), static_cast<uint32_t>(payload.size())), ARIES_LOG_OK);
+    ASSERT_EQ(ariesLoggerStopLog(), ARIES_LOG_OK);
+
+    nor.transferTimeUs = 40U;
+    simTimeUs = UINT32_MAX - 100U;
+    const uint32_t start = simTimeUs;
+
+    // Act: Execute a single foreground logger dispatch step.
+    ariesLoggerTaskStep(simTimeUs);
+
+    // Assert: One dispatch must yield inside the 125 us 8 kHz gyro interval
+    // (wrap-safe subtraction) leaving pending work for later passes, and
+    // eventual completion must recover the exact 600-byte payload.
+    const uint32_t elapsedUs = static_cast<uint32_t>(simTimeUs - start);
+    EXPECT_LE(elapsedUs, 125U)
+        << "RT1-01: Single logger dispatch consumed " << elapsedUs << " us (> 125 us gyro window)";
+    EXPECT_TRUE(ariesLoggerIsBusy());
+
+    nor.transferTimeUs = 0U;
+    ASSERT_NO_FATAL_FAILURE(flushLogger(300U, 1000U));
+    DISABLE_ARMING_FLAG(ARMED);
+    ariesLoggerSetArmed(false);
+    ASSERT_NO_FATAL_FAILURE(resetAndProbe(kPartStart, kPartEnd, 500000U, 16U));
+    ASSERT_EQ(ariesLoggerLogCount(), 1U);
+    ariesLogInfo_t info{};
+    ASSERT_EQ(ariesLoggerLogAt(0, &info), ARIES_LOG_OK);
+    EXPECT_EQ(info.length, payload.size());
+    std::vector<uint8_t> recovered(payload.size(), 0xAAU);
+    uint32_t bytesRead = 0U;
+    ASSERT_EQ(ariesLoggerReadLog(info.id, 0U, recovered.data(), static_cast<uint32_t>(recovered.size()), &bytesRead), ARIES_LOG_OK);
+    ASSERT_NO_FATAL_FAILURE(flushLogger(300U, 1000U));
+    EXPECT_EQ(bytesRead, payload.size());
+    EXPECT_EQ(recovered, payload);
+}
+
+TEST_F(Phase10IntegrationTest, AuditRt1_01_LoggerTaskStep_WithRealistic12_5MHzWireTime_RespectsGyroWindow)
+{
+    // Arrange: Charge exact 12.5 MHz SPI3 wire time (ceil(len * 0.64 us)) on
+    // every command while draining an armed 600-byte multi-frame commit.
+    ASSERT_NO_FATAL_FAILURE(resetAndProbe(kPartStart, kPartEnd, 500000U, 16U));
+    std::vector<uint8_t> payload(600U);
+    for (size_t i = 0; i < payload.size(); ++i) {
+        payload[i] = static_cast<uint8_t>((i * 41U + 7U) & 0xFFU);
+    }
+    ENABLE_ARMING_FLAG(ARMED);
+    ariesLoggerSetArmed(true);
+    ASSERT_EQ(ariesLoggerStartLog(), ARIES_LOG_OK);
+    ASSERT_EQ(ariesLoggerAppend(payload.data(), static_cast<uint32_t>(payload.size())), ARIES_LOG_OK);
+    ASSERT_EQ(ariesLoggerStopLog(), ARIES_LOG_OK);
+
+    nor.chargeWireTimeAt12_5MHz = true;
+    uint32_t maxDispatchUs = 0U;
+    bool finished = false;
+
+    // Act: Drive the real logger task step until the session commits.
+    for (unsigned step = 0U; step < 400U; ++step) {
+        const uint32_t stepStart = simTimeUs;
+        ariesLoggerTaskStep(simTimeUs);
+        const uint32_t stepUs = static_cast<uint32_t>(simTimeUs - stepStart);
+        if (stepUs > maxDispatchUs) {
+            maxDispatchUs = stepUs;
+        }
+        EXPECT_LE(stepUs, 125U)
+            << "RT1-01: Dispatch step " << step << " took " << stepUs
+            << " us of 12.5 MHz wire time (> 125 us gyro window)";
+        if (!ariesLoggerIsBusy()) {
+            finished = true;
+            break;
+        }
+        simTimeUs += 1000U;
+    }
+
+    // Assert: All dispatches respected 125 us and the committed log matches bit-for-bit.
+    EXPECT_TRUE(finished) << "Logger failed to finish within 400 task steps (maxDispatchUs=" << maxDispatchUs << ")";
+    EXPECT_LE(maxDispatchUs, 125U);
+    nor.chargeWireTimeAt12_5MHz = false;
+    DISABLE_ARMING_FLAG(ARMED);
+    ariesLoggerSetArmed(false);
+
+    ASSERT_NO_FATAL_FAILURE(resetAndProbe(kPartStart, kPartEnd, 500000U, 16U));
+    ASSERT_EQ(ariesLoggerLogCount(), 1U);
+    ariesLogInfo_t info{};
+    ASSERT_EQ(ariesLoggerLogAt(0, &info), ARIES_LOG_OK);
+    EXPECT_EQ(info.length, payload.size());
+    std::vector<uint8_t> recovered(payload.size(), 0x55U);
+    uint32_t bytesRead = 0U;
+    ASSERT_EQ(ariesLoggerReadLog(info.id, 0U, recovered.data(), static_cast<uint32_t>(recovered.size()), &bytesRead), ARIES_LOG_OK);
+    ASSERT_NO_FATAL_FAILURE(flushLogger(300U, 1000U));
+    EXPECT_EQ(bytesRead, payload.size());
+    EXPECT_EQ(recovered, payload);
+
+    // Real-world flight consequence:
+    // Checking elapsed >= 500 us only at state boundaries lets a dispatch start
+    // a 166.4 us page program or verify readback just before the budget expires,
+    // causing severe jitter across the 8 kHz gyro cadence.
 }
 
 TEST_F(Phase10IntegrationTest, AuditTel1_ArmingDuringProbeRetriesOnceAndRecords)
@@ -460,7 +578,7 @@ TEST_F(Phase10IntegrationTest, AuditTel1_ArmingDuringProbeRetriesOnceAndRecords)
     EXPECT_NE(ariesLoggerStartLog(), ARIES_LOG_OK);
     ASSERT_FALSE(ariesLoggerIsStorageReady());
 
-    for (unsigned i = 0; i < 300; ++i) {
+    for (unsigned i = 0; i < 600; ++i) {
         simTimeUs += 10000;
         ariesLoggerTaskStep(simTimeUs);
     }
@@ -489,7 +607,7 @@ TEST_F(Phase10IntegrationTest, AuditTel1_ProbeCompletionAfterDisarmCreatesNoSess
     DISABLE_ARMING_FLAG(ARMED);
     ariesLoggerSetArmed(false);
 
-    for (unsigned i = 0; i < 300; ++i) {
+    for (unsigned i = 0; i < 600; ++i) {
         simTimeUs += 10000;
         ariesLoggerTaskStep(simTimeUs);
     }
@@ -1201,6 +1319,165 @@ TEST_F(Phase10IntegrationTest, MavlinkWire_SevereTxBackpressurePreservesBytesAnd
         EXPECT_TRUE(seen[i]) << "missing offset " << i;
         EXPECT_EQ(reassembled[i], static_cast<uint8_t>((11U * 31U + i * 7U) & 0xFFU));
     }
+}
+
+// =============================================================================
+// Runtime Concurrency Audit Batch 2 — RT2-05 (MAVLink Urgent Bypass & Heartbeat)
+// =============================================================================
+
+TEST_F(Phase10IntegrationTest, AuditRt2_05_UrgentCommandAck_BypassesBlockedBulkLogDataFrame)
+{
+    // Arrange: Queue a full 90-byte LOG_DATA frame (~109 B on wire with non-zero
+    // tail byte) while UART0 keeps exactly 60 B free: too small for LOG_DATA,
+    // plenty of room for a ~22 B COMMAND_ACK.
+    resetAndProbe();
+    openMavlinkPort();
+    std::vector<uint8_t> payload(450U);
+    for (size_t i = 0; i < payload.size(); ++i) {
+        payload[i] = static_cast<uint8_t>(((i * 37U + 19U) % 254U) + 1U); // non-zero bytes
+    }
+    ASSERT_EQ(ariesLoggerStartLog(), ARIES_LOG_OK);
+    ASSERT_EQ(ariesLoggerAppend(payload.data(), static_cast<uint32_t>(payload.size())), ARIES_LOG_OK);
+    ASSERT_EQ(ariesLoggerStopLog(), ARIES_LOG_OK);
+    flushLogger();
+
+    mavlink_message_t req{};
+    mavlink_msg_log_request_data_pack(kGcsSys, kGcsComp, &req, 1U, MAV_COMP_ID_AUTOPILOT1, 1U, 0U, 450U);
+    pushMavMsg(req);
+
+    // Fix free room at 60 B (cap=120, used=60) and stop draining so LOG_DATA stays blocked at head.
+    simUartFifoUsed = 60U;
+    (void)pumpMavlinkTicks(2U, 10U, 0U, 120U);
+
+    // Act: Inject COMMAND_LONG(UINT16_MAX) while LOG_DATA remains blocked with 60 B free.
+    mavlink_message_t cmdMsg{};
+    mavlink_msg_command_long_pack(kGcsSys, kGcsComp, &cmdMsg, 1U, MAV_COMP_ID_AUTOPILOT1,
+                                  UINT16_MAX, 0U, 0, 0, 0, 0, 0, 0, 0);
+    pushMavMsg(cmdMsg);
+    auto duringBackpressure = pumpMavlinkTicks(4U, 10U, 0U, 120U);
+
+    bool sawImmediateAck = false;
+    for (const auto &m : duringBackpressure) {
+        if (m.msgid == MAVLINK_MSG_ID_COMMAND_ACK) {
+            mavlink_command_ack_t ack{};
+            mavlink_msg_command_ack_decode(&m, &ack);
+            if (ack.command == UINT16_MAX && ack.result == MAV_RESULT_UNSUPPORTED) {
+                sawImmediateAck = true;
+            }
+        }
+    }
+
+    // Assert: Urgent COMMAND_ACK must emit while 60 B is free instead of waiting behind LOG_DATA.
+    EXPECT_TRUE(sawImmediateAck)
+        << "RT2-05: Urgent COMMAND_ACK (~22 B) was head-of-line blocked behind queued LOG_DATA (~109 B) with 60 B free";
+
+    // Drain cleanly and confirm the queued log transfer still finishes intact.
+    auto rest = pumpMavlinkTicks(80U, 10U, 32U, 160U);
+    bool sawTrailingEof = false;
+    for (const auto &m : rest) {
+        if (m.msgid == MAVLINK_MSG_ID_LOG_DATA) {
+            mavlink_log_data_t d{};
+            mavlink_msg_log_data_decode(&m, &d);
+            if (d.id == 1U && d.count == 0U && d.ofs == 450U) {
+                sawTrailingEof = true;
+            }
+        }
+    }
+    EXPECT_TRUE(sawTrailingEof);
+}
+
+TEST_F(Phase10IntegrationTest, AuditRt2_05_HeartbeatStillRuns_WhileBulkLogDataIsBackpressured)
+{
+    // Arrange: Put a ~109 B LOG_DATA frame at the head of mavTxQueue with 60 B
+    // free room (cannot fit LOG_DATA, easily fits a ~21 B HEARTBEAT).
+    // Match telemetry.c default mavlink_extra2_rate = 2 Hz (500 ms heartbeat).
+    resetAndProbe();
+    freeMAVLinkTelemetryPort();
+    telemetryConfig_System.mavlink_extra2_rate = 2U;
+    openMavlinkPort();
+    std::vector<uint8_t> payload(450U);
+    for (size_t i = 0; i < payload.size(); ++i) {
+        payload[i] = static_cast<uint8_t>(((i * 53U + 7U) % 254U) + 1U);
+    }
+    ASSERT_EQ(ariesLoggerStartLog(), ARIES_LOG_OK);
+    ASSERT_EQ(ariesLoggerAppend(payload.data(), static_cast<uint32_t>(payload.size())), ARIES_LOG_OK);
+    ASSERT_EQ(ariesLoggerStopLog(), ARIES_LOG_OK);
+    flushLogger();
+
+    mavlink_message_t req{};
+    mavlink_msg_log_request_data_pack(kGcsSys, kGcsComp, &req, 1U, MAV_COMP_ID_AUTOPILOT1, 1U, 0U, 450U);
+    pushMavMsg(req);
+
+    // Act: Hold backpressure steady at 60 B free for 1.5 s (> 1 Hz heartbeat interval).
+    simUartFifoUsed = 60U;
+    auto msgs = pumpMavlinkTicks(150U, 10U, 0U, 120U);
+
+    // Assert: Periodic heartbeat must not be suppressed merely because bulk TX stays queued.
+    bool sawHeartbeat = false;
+    for (const auto &m : msgs) {
+        if (m.msgid == MAVLINK_MSG_ID_HEARTBEAT) {
+            sawHeartbeat = true;
+            break;
+        }
+    }
+    EXPECT_TRUE(sawHeartbeat)
+        << "RT2-05: HEARTBEAT was suppressed for 1.5 s while bulk LOG_DATA waited in mavTxQueue";
+
+    // Real-world flight consequence:
+    // FIFO head-of-line blocking and returning early while mavTxQueueUsed() > 0
+    // stall command ACKs and silence link heartbeats under sustained bulk TX load.
+}
+
+} // namespace
+
+// =============================================================================
+// Runtime Concurrency Audit Batch 6 — RT6-02 (Flush Closing Log Before Reboot)
+// =============================================================================
+#include <cstdio>
+
+namespace {
+
+TEST_F(Phase10IntegrationTest, AuditRt6_02_RebootAfterDisarm_CommitsClosingFlightBeforeReset)
+{
+    // Arrange: Load src/main/msp/msp.c and inspect mspRebootFn().
+    // disarm() calls ariesLoggerStopLog(), which only marks sessionClosing=true
+    // for a later 100 Hz logger task. An MSP firmware reboot runs immediately in
+    // the same foreground call once disarmed, dropping the uncommitted flight.
+    static const char *const prefixes[] = { "../../", "../", "./" };
+    std::string mspSrc;
+    for (const char *prefix : prefixes) {
+        std::string path = std::string(prefix) + "src/main/msp/msp.c";
+        FILE *f = std::fopen(path.c_str(), "rb");
+        if (f) {
+            std::fseek(f, 0, SEEK_END);
+            const long sz = std::ftell(f);
+            std::rewind(f);
+            if (sz > 0) {
+                mspSrc.assign(static_cast<size_t>(sz), '\0');
+                mspSrc.resize(std::fread(&mspSrc[0], 1, static_cast<size_t>(sz), f));
+            }
+            std::fclose(f);
+            break;
+        }
+    }
+    ASSERT_FALSE(mspSrc.empty()) << "Failed to locate src/main/msp/msp.c";
+
+    const size_t fnStart = mspSrc.find("static void mspRebootFn(");
+    ASSERT_NE(fnStart, std::string::npos);
+    const size_t resetPos = mspSrc.find("systemReset();", fnStart);
+    ASSERT_NE(resetPos, std::string::npos);
+    const std::string preResetBody = mspSrc.substr(fnStart, resetPos - fnStart);
+
+    // Assert: mspRebootFn() must flush/commit any pending closing ARIES logger
+    // session (bounded) before invoking systemReset().
+    const bool flushesLogger = (preResetBody.find("ariesLogger") != std::string::npos) ||
+                               (preResetBody.find("aries_logger") != std::string::npos);
+    EXPECT_TRUE(flushesLogger)
+        << "RT6-02: mspRebootFn() calls systemReset() immediately after motorShutdown() without committing a closing ariesLogger session";
+
+    // Real-world flight consequence:
+    // Rebooting right after disarm leaves valid DATA frames on SPI3 without the
+    // trailing COMMIT frame, so the boot scanner drops the just-ended flight.
 }
 
 } // namespace

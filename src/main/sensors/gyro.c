@@ -391,10 +391,10 @@ static FAST_CODE_NOINLINE void checkForYawSpin(timeUs_t currentTimeUs)
 }
 #endif // USE_YAW_SPIN_RECOVERY
 
-static FAST_CODE void gyroUpdateSensor(gyroSensor_t *gyroSensor)
+static FAST_CODE bool gyroUpdateSensor(gyroSensor_t *gyroSensor)
 {
     if (!gyroSensor->gyroDev.readFn(&gyroSensor->gyroDev)) {
-        return;
+        return false;
     }
     gyroSensor->gyroDev.dataReady = false;
 
@@ -419,6 +419,8 @@ static FAST_CODE void gyroUpdateSensor(gyroSensor_t *gyroSensor)
     } else {
         performGyroCalibration(gyroSensor, gyroConfig()->gyroMovementCalibrationThreshold);
     }
+
+    return true;
 }
 
 FAST_CODE void gyroUpdate(void)
@@ -430,8 +432,7 @@ FAST_CODE void gyroUpdate(void)
 
     for (int i = 0; i < GYRO_COUNT; i++) {
         if (gyro.gyroEnabledBitmask & GYRO_MASK(i)) {
-            gyroUpdateSensor(&gyro.gyroSensor[i]);
-            if (isGyroSensorCalibrationComplete(&gyro.gyroSensor[i])) {
+            if (gyroUpdateSensor(&gyro.gyroSensor[i]) && isGyroSensorCalibrationComplete(&gyro.gyroSensor[i])) {
                 adcSum[X] += gyro.gyroSensor[i].gyroDev.gyroADC.x * gyro.gyroSensor[i].gyroDev.scale;
                 adcSum[Y] += gyro.gyroSensor[i].gyroDev.gyroADC.y * gyro.gyroSensor[i].gyroDev.scale;
                 adcSum[Z] += gyro.gyroSensor[i].gyroDev.gyroADC.z * gyro.gyroSensor[i].gyroDev.scale;
@@ -440,11 +441,13 @@ FAST_CODE void gyroUpdate(void)
         }
     }
 
-    if (active != 0) {
-        gyro.gyroADC[X] = adcSum[X] / active;
-        gyro.gyroADC[Y] = adcSum[Y] / active;
-        gyro.gyroADC[Z] = adcSum[Z] / active;
+    if (active == 0) {
+        return;
     }
+
+    gyro.gyroADC[X] = adcSum[X] / active;
+    gyro.gyroADC[Y] = adcSum[Y] / active;
+    gyro.gyroADC[Z] = adcSum[Z] / active;
 
     if (gyro.downsampleFilterEnabled) {
         // using gyro lowpass 2 filter for downsampling

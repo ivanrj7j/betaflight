@@ -110,6 +110,7 @@ ariesLogResult_e ariesLoggerService(uint32_t nowUs);
 ariesLogResult_e ariesLoggerStartLog(void);
 ariesLogResult_e ariesLoggerAppend(const uint8_t *payload, uint32_t length);
 ariesLogResult_e ariesLoggerStopLog(void);
+ariesLogResult_e ariesLoggerFlushPendingClose(uint32_t maxWaitUs);
 
 unsigned ariesLoggerLogCount(void);
 ariesLogResult_e ariesLoggerLogAt(unsigned index, ariesLogInfo_t *info);

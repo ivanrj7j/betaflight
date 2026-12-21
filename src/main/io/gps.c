@@ -418,11 +418,23 @@ static void gpsSetState(gpsState_e state)
 #endif
 }
 
+#ifdef USE_GPS_UBLOX
+static void gpsResetUbxParser(void);
+#endif
+
 // skip the USART and DMA teardown in uartReconfigure() when the port is already at this rate (#13946)
 static void gpsSetBaudRate(uint32_t baudRate)
 {
     if (serialGetBaudRate(gpsPort) != baudRate) {
         serialSetBaudRate(gpsPort, baudRate);
+#ifdef USE_GPS_UBLOX
+        gpsResetUbxParser();
+#endif
+        // Discard stale bytes buffered at the previous baud rate (RT4-03).
+        uint32_t flushLimit = 512U;
+        while (serialRxBytesWaiting(gpsPort) && flushLimit--) {
+            (void)serialRead(gpsPort);
+        }
     }
 }
 
@@ -2424,6 +2436,12 @@ typedef enum {
 } ubxFrameParseState_e;
 static ubxFrameParseState_e ubxFrameParseState = UBX_PARSE_PREAMBLE_SYNC_1;
 static uint16_t ubxFrameParsePayloadCounter;
+
+static void gpsResetUbxParser(void)
+{
+    ubxFrameParseState = UBX_PARSE_PREAMBLE_SYNC_1;
+    ubxFrameParsePayloadCounter = 0;
+}
 
 // Combines message class & ID for a single value to switch on.
 #define CLSMSG(cls, msg) (((cls) << 8) | (msg))

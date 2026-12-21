@@ -47,6 +47,17 @@
 
 // shortcut: 1000-cycle (~10 us) SPI poll timeout (< 140 us/14B burst), upgrade to DMA if controller supports it
 #define THEJAS32_SPI_TIMEOUT_CYCLES   1000
+// Persistent-fault backoff @ 100 MHz prevents resetting SPI0 on every 125 us gyro tick (RT7-04)
+#define THEJAS32_SPI_BACKOFF_MIN_CYCLES 100000UL   // 1 ms
+#define THEJAS32_SPI_BACKOFF_MAX_CYCLES 2000000UL  // 20 ms
+
+typedef struct {
+    bool active;
+    uint32_t lastFailCycles;
+    uint32_t backoffCycles;
+} thejas32SpiBackoff_t;
+
+static thejas32SpiBackoff_t s_spiBackoff[SPIDEV_COUNT];
 
 const spiHardware_t spiHardware[SPIDEV_COUNT] = {
     {
@@ -157,6 +168,10 @@ void spiInitDevice(spiDevice_e device)
     // Dummy read to clear RX pipeline
     volatile uint32_t dummy = hw->RxData;
     (void)dummy;
+
+    s_spiBackoff[device].active = false;
+    s_spiBackoff[device].lastFailCycles = 0U;
+    s_spiBackoff[device].backoffCycles = 0U;
 }
 
 uint16_t spiCalculateDivider(uint32_t freq)
@@ -233,15 +248,33 @@ bool spiInternalReadWriteBufPolled(spiResource_t *instance, const uint8_t *txDat
 
     thejas32_spi_reg_t *hw = thejas32_spi_get_hw(instance);
     spiDevice_e dev = thejas32_spi_device_from_hw(hw);
-    uint32_t start_errors = (dev != SPIINVALID && (unsigned)dev < SPIDEV_COUNT) ? spiDevice[dev].errorCount : 0;
+    const bool validDev = (dev != SPIINVALID && (unsigned)dev < SPIDEV_COUNT);
+    if (validDev && s_spiBackoff[dev].active) {
+        const uint32_t elapsed = (uint32_t)(getCycleCounter() - s_spiBackoff[dev].lastFailCycles);
+        if (elapsed < s_spiBackoff[dev].backoffCycles) {
+            return false;
+        }
+    }
+
+    uint32_t start_errors = validDev ? spiDevice[dev].errorCount : 0;
 
     for (int i = 0; i < len; i++) {
         uint8_t bOut = txData ? txData[i] : 0xFF; // Send 0xFF dummy byte when reading
         bool timedOut = false;
         uint8_t bIn = thejas32_spi_transfer_byte(hw, bOut, &timedOut);
 
-        if (timedOut || (dev != SPIINVALID && (unsigned)dev < SPIDEV_COUNT && spiDevice[dev].errorCount > start_errors)) {
-            // Hardware timeout / error occurred during transfer
+        if (timedOut || (validDev && spiDevice[dev].errorCount > start_errors)) {
+            // Hardware timeout / error occurred during transfer; back off before next reset attempt
+            if (validDev) {
+                const uint32_t prev = s_spiBackoff[dev].backoffCycles;
+                uint32_t next = prev ? (prev * 2U) : THEJAS32_SPI_BACKOFF_MIN_CYCLES;
+                if (next > THEJAS32_SPI_BACKOFF_MAX_CYCLES) {
+                    next = THEJAS32_SPI_BACKOFF_MAX_CYCLES;
+                }
+                s_spiBackoff[dev].active = true;
+                s_spiBackoff[dev].lastFailCycles = getCycleCounter();
+                s_spiBackoff[dev].backoffCycles = next;
+            }
             return false;
         }
 
@@ -250,6 +283,10 @@ bool spiInternalReadWriteBufPolled(spiResource_t *instance, const uint8_t *txDat
         }
     }
 
+    if (validDev) {
+        s_spiBackoff[dev].active = false;
+        s_spiBackoff[dev].backoffCycles = 0U;
+    }
     return true;
 }
 

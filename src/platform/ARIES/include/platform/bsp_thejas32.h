@@ -126,6 +126,7 @@ void thejas32_timer0_isr(void);
 uint32_t timer0GetCurrentValue(void);
 uint32_t timer0GetOverflows(void);
 uint32_t timer0Micros(void);
+uint32_t getCycleCounter(void);
 uint64_t getCycleCounter64(void);
 
 // -----------------------------------------------------------------------------

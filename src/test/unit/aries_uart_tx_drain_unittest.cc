@@ -1356,3 +1356,61 @@ TEST_F(AriesUartTxDrainTest, Test_UARTTX_WriteAndWriteBuf_MemoryFenceBeforeHeadA
     sp0->vTable->writeBuf(sp0, msg, sizeof(msg));
     EXPECT_GT(thejas32_host_fence_count, fencesBeforeBuf);
 }
+
+// =============================================================================
+// Runtime Concurrency Audit Batch 3 — RT3-02 (Coherent TX Free-Space Snapshot)
+// =============================================================================
+#include <atomic>
+#include <thread>
+
+TEST_F(AriesUartTxDrainTest, AuditRt3_02_UartTotalTxBytesFree_NeverExceedsCapacityAcrossTailWrap)
+{
+    // Arrange: Hold txBufferHead at 0 while a concurrent drainer toggles
+    // txBufferTail between txBufferSize - 1 (1 byte used) and 0 (0 bytes used),
+    // reproducing the wrap transition between branch and subtraction reads in
+    // uartTotalTxBytesFree().
+    thejas32_host_reset_all();
+    IOInitGlobal();
+    serialPinConfig_t pinCfg = {};
+    pinCfg.ioTagTx[0] = DEFIO_TAG_E__PA30;
+    pinCfg.ioTagRx[0] = DEFIO_TAG_E__PA31;
+    uartPinConfigure(&pinCfg);
+    serialPort_t *sp0 = uartOpen(SERIAL_PORT_UART0, nullptr, nullptr, 115200U, MODE_RXTX, SERIAL_NOT_INVERTED);
+    ASSERT_NE(sp0, nullptr);
+    const uint32_t capacity = sp0->txBufferSize - 1U;
+    sp0->txBufferHead = 0U;
+    sp0->txBufferTail = capacity;
+
+    std::atomic<bool> stop{false};
+    std::thread drainer([&]() {
+        bool wrapped = false;
+        while (!stop.load(std::memory_order_relaxed)) {
+            const uint32_t nextTail = wrapped ? 0U : capacity;
+            __atomic_store_n(&sp0->txBufferTail, nextTail, __ATOMIC_RELAXED);
+            wrapped = !wrapped;
+        }
+    });
+
+    // Act: Sample free TX space repeatedly while tail wraps across capacity -> 0.
+    uint32_t worstFree = 0U;
+    uint32_t badCount = 0U;
+    for (uint32_t iter = 0U; iter < 1000000U; ++iter) {
+        const uint32_t freeBytes = sp0->vTable->serialTotalTxFree(sp0);
+        if (freeBytes > capacity) {
+            worstFree = freeBytes;
+            badCount++;
+            break;
+        }
+    }
+    stop.store(true, std::memory_order_relaxed);
+    drainer.join();
+
+    // Assert: Free space must never exceed (txBufferSize - 1) or wrap to UINT32_MAX.
+    EXPECT_EQ(badCount, 0U)
+        << "RT3-02: uartTotalTxBytesFree() returned invalid capacity " << worstFree
+        << " (max valid " << capacity << ") across TX tail wrap";
+
+    // Real-world flight consequence:
+    // A wrapped free-space count becomes negative in signed chunk math inside
+    // serialWriteBufBlocking(), walking the source pointer backward outside the input buffer.
+}

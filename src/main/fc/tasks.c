@@ -233,7 +233,7 @@ static void taskUpdateAccelerometer(timeUs_t currentTimeUs)
     accUpdate(currentTimeUs);
 }
 #endif
-
+// Shared RX pipeline for channel validation, mode handling, and command publication.
 typedef enum {
     RX_STATE_CHECK,
     RX_STATE_MODES,
@@ -267,14 +267,22 @@ static void taskUpdateRxMain(timeUs_t currentTimeUs)
             rxState = RX_STATE_CHECK;
             break;
         }
-        rxState = RX_STATE_MODES;
+        // Complete modes and rcCommand publication in the same dispatch so PID
+        // does not lag behind updated rcData across extra scheduler admissions (RX8-03).
+        processRxModes(currentTimeUs);
+        updateRcCommands();
+        updateArmingStatus();
+#ifdef USE_USB_CDC_HID
+        if (!ARMING_FLAG(ARMED)) {
+            sendRcDataToHid();
+        }
+#endif
+        rxState = RX_STATE_CHECK;
         break;
 
     case RX_STATE_MODES:
         processRxModes(currentTimeUs);
-        rxState = RX_STATE_UPDATE;
-        break;
-
+        // fall through
     case RX_STATE_UPDATE:
         // updateRcCommands sets rcCommand, which is needed by updateAltHold
         updateRcCommands();

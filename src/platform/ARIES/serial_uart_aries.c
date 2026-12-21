@@ -31,6 +31,7 @@
 #include "drivers/serial_uart.h"
 #include "drivers/serial_impl.h"
 #include "drivers/serial_uart_impl.h"
+#include "drivers/time.h"
 
 #include "platform/bsp_thejas32.h"
 #include "platform/aries_probe.h"
@@ -176,10 +177,13 @@ static inline uint32_t thejas32_uart_clamp_baudrate(uint32_t baudRate)
 static uint8_t uartErrorStreak[3];
 static bool uartIrqSuppressed[3];
 static uint8_t uartCleanIdleTicks[3];
+static uint32_t uartCleanIdleStartUs[3];
 static bool uartLineNoiseSeen[3];
 
 #define UART_NOISE_SUPPRESS_THRESHOLD 16U
 #define UART_IDLE_REARM_TICKS         5U
+// Rearm after 2 ms of clean idle across >= 2 poll visits without waiting 40-50 ms at 100 Hz (RX8-01)
+#define UART_IDLE_REARM_US            2000U
 
 static void thejas32_uart_mask_irq(uint8_t ch)
 {
@@ -267,6 +271,7 @@ void uartReconfigure(uartPort_t *uartPort)
     uartErrorStreak[ch] = 0U;
     uartIrqSuppressed[ch] = false;
     uartCleanIdleTicks[ch] = 0U;
+    uartCleanIdleStartUs[ch] = 0U;
     uartLineNoiseSeen[ch] = false;
 
     if (uartPort->port.mode == 0U) {
@@ -342,7 +347,7 @@ void thejas32_uart_poll_tx(void)
     }
 }
 
-// Periodic / polled receive drain hook: enters uartIrqHandler() once so LSR FE/PE flags are never double-read or wiped
+// THEJAS32 RX recovery polls uartIrqHandler() once per visit to preserve the first LSR error sample.
 void thejas32_uart_poll_rx(void)
 {
     for (int dev = 0; dev < UARTDEV_COUNT; dev++) {
@@ -353,9 +358,18 @@ void thejas32_uart_poll_rx(void)
             uartIrqHandler(s);
             if ((ch >= 1) && (ch < 3) && uartIrqSuppressed[ch] && (s->port.mode & MODE_RX)) {
                 if (!uartLineNoiseSeen[ch]) {
-                    if (++uartCleanIdleTicks[ch] >= UART_IDLE_REARM_TICKS) {
+                    const uint32_t nowUs = micros();
+                    if (uartCleanIdleTicks[ch] == 0U) {
+                        uartCleanIdleStartUs[ch] = nowUs;
+                    }
+                    uartCleanIdleTicks[ch]++;
+                    const bool countReady = (uartCleanIdleTicks[ch] >= UART_IDLE_REARM_TICKS);
+                    const bool timeReady = (uartCleanIdleTicks[ch] >= 2U) &&
+                                           ((uint32_t)(nowUs - uartCleanIdleStartUs[ch]) >= UART_IDLE_REARM_US);
+                    if (countReady || timeReady) {
                         uartErrorStreak[ch] = 0U;
                         uartCleanIdleTicks[ch] = 0U;
+                        uartCleanIdleStartUs[ch] = 0U;
                         uartIrqSuppressed[ch] = false;
                         THEJAS32_UART(ch).UART_IE = 0x01U;
                         thejas32_interrupt_enable(thejas32_uart_irq_num((uint8_t)ch));
@@ -363,6 +377,7 @@ void thejas32_uart_poll_rx(void)
                     }
                 } else {
                     uartCleanIdleTicks[ch] = 0U;
+                    uartCleanIdleStartUs[ch] = 0U;
                 }
             }
             thejas32_atomic_exit(prev);
@@ -438,6 +453,7 @@ FAST_IRQ_HANDLER void uartIrqHandler(uartPort_t *s)
                 ariesProbeRecordBusErr((ch == 1) ? PROBE_ERR_UART1 : PROBE_ERR_UART2);
                 passSawNoise = true;
                 uartCleanIdleTicks[ch] = 0U;
+                uartCleanIdleStartUs[ch] = 0U;
                 if (uartErrorStreak[ch] < UART_NOISE_SUPPRESS_THRESHOLD) {
                     uartErrorStreak[ch]++;
                 }
@@ -454,12 +470,14 @@ FAST_IRQ_HANDLER void uartIrqHandler(uartPort_t *s)
         if ((ch >= 1) && ((lsr & 0x1CU) != 0U)) {
             passSawNoise = true;
             uartCleanIdleTicks[ch] = 0U;
+            uartCleanIdleStartUs[ch] = 0U;
         }
         uartLineNoiseSeen[ch] = passSawNoise;
     }
 
-    // Opportunistically drain TX FIFO during interrupt service if transmitter ready (ETBEI stays 0)
-    if ((THEJAS32_UART(ch).UART_LSR & 0x20) && (s->port.txBufferTail != s->port.txBufferHead)) {
+    // Opportunistically drain TX FIFO during interrupt service if transmitter ready (ETBEI stays 0).
+    // Check TX ring non-empty and reuse cached lsr so clear-on-read UART_LSR is never re-read needlessly (RT3-03).
+    if ((s->port.txBufferTail != s->port.txBufferHead) && (lsr & 0x20)) {
         uartEnableTxInterrupt(s);
     }
 

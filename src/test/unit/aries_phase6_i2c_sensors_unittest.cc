@@ -490,9 +490,13 @@ TEST_F(AriesPhase6I2cSensorsTest, Test05_NackAndFloatingBusTimeout_BoundedRecove
     // First step issues CR=0x01; hold STAS=0 and advance clock past 2,500 us step timeout
     thejas32_host_i2c[0].SR0 = 0x00U;
     thejas32_host_mcycle_advance(100ULL * 3000ULL); // +3,000 us @ 100 MHz
-    EXPECT_FALSE(i2cBusy(I2CDEV_0, &err));
+    // RT4-04: STOP is issued, and bus remains busy until STPS acknowledges or bounded STOP wait expires.
+    EXPECT_TRUE(i2cBusy(I2CDEV_0, &err));
     EXPECT_TRUE(err);
     EXPECT_EQ(thejas32_host_i2c[0].CR, 0x02U); // STOP issued cleanly on timeout
+    thejas32_host_mcycle_advance(100ULL * THEJAS32_I2C_STEP_TIMEOUT_US);
+    EXPECT_FALSE(i2cBusy(I2CDEV_0, &err));
+    EXPECT_TRUE(err);
     EXPECT_GE(i2cGetErrorCounter(), initialErrs + 2U);
 }
 
@@ -530,6 +534,12 @@ TEST_F(AriesPhase6I2cSensorsTest, AuditDrv7_PhaseTimeoutRequiresStopToStillBePen
             EXPECT_FALSE(error);
             EXPECT_EQ(i2cGetErrorCounter(), errors);
             thejas32_host_mcycle_advance(100U);
+        }
+        if (!observation.ready) {
+            // RT4-04: Abort keeps bus busy while STPS == 0 until STPS or bounded STOP wait elapses.
+            EXPECT_TRUE(i2cBusy(I2CDEV_0, &error));
+            EXPECT_TRUE(error);
+            thejas32_host_mcycle_advance(100ULL * THEJAS32_I2C_STEP_TIMEOUT_US);
         }
         EXPECT_FALSE(i2cBusy(I2CDEV_0, &error));
         EXPECT_EQ(error, !observation.ready);
@@ -1087,6 +1097,185 @@ TEST_F(AriesPhase6I2cSensorsTest, Test09_TargetConfigPhase6FlagsAndSiliconBounds
     EXPECT_NE(ariesMk.find("ARIES/adc_aries.c"), std::string::npos);
     EXPECT_EQ(ariesMk.find("drivers/barometer/barometer_bmp388.c"), std::string::npos);
     EXPECT_EQ(ariesMk.find("drivers/compass/compass_lis3mdl.c"), std::string::npos);
+}
+
+// =============================================================================
+// Runtime Concurrency Audit Batch 2 — RT2-04 (Fair Shared I2C0 Handoff)
+// =============================================================================
+
+TEST_F(AriesPhase6I2cSensorsTest, AuditRt2_04_SharedI2c0_GrantsFairHandoffToWaitingIna219AcrossCompassRearm)
+{
+    // Arrange: Compass (IST8310 @ 0x0E) and INA219 (@ 0x40) share I2C0. Seed
+    // one valid INA219 sample (16,200 mV, reads == 1).
+    i2cPinConfigure(i2cConfig(0));
+    i2cInit(I2CDEV_0);
+    auto &bus = g_i2cSim[0];
+    auto &hw = THEJAS32_I2C(0);
+    constexpr uint8_t compassDataReg = 0x03U;
+    bus.enabled = true;
+    bus.slaveCount = 2;
+    auto &compass = bus.slaves[0];
+    compass.addr7 = 0x0EU;
+    compass.regs[compassDataReg] = 0x34U;
+    compass.regs[compassDataReg + 1U] = 0x12U;
+    auto &battery = bus.slaves[1];
+    battery.addr7 = ARIES_INA219_ADDRESS;
+    battery.regs[ARIES_INA219_BUS_VOLTAGE_REG] = 0x7EU;
+    battery.regs[ARIES_INA219_BUS_VOLTAGE_REG + 1U] = 0x92U;
+
+    ariesIna219Init();
+    ariesIna219Update(micros());
+    ariesIna219Update(micros());
+    ASSERT_EQ(ariesIna219GetSample(micros()).reads, 1U);
+
+    // Act: Across 300 healthy 1 ms cycles (300 ms+ total > 250 ms INA219 stale window,
+    // staying below the 2.5 ms I2C step guard and 10 ms total timeout), simulate the adversarial order:
+    //   1) Compass owns I2C0 in-flight -> INA219 polls and must wait.
+    //   2) Compass finishes, polls I2C0 to retire its transfer, and immediately
+    //      attempts to re-arm its next read in the same visit.
+    //   3) INA219 polls again to claim the bus if fair handoff deferred the compass.
+    uint8_t compassData[6] = {};
+    bus.holdReadAddressTxc = true;
+    ASSERT_TRUE(i2cReadBuffer(I2CDEV_0, compass.addr7, compassDataReg, sizeof(compassData), compassData));
+    for (unsigned cycle = 0; cycle < 300U; ++cycle) {
+        thejas32_host_mcycle_advance(100ULL * 1000U);
+
+        // INA219 arrives while compass transfer is still active -> registers wait.
+        ariesIna219Update(micros());
+
+        // Compass completes on wire, retires its transfer, and immediately tries to re-arm.
+        bus.holdReadAddressTxc = false;
+        hw.SR0 |= THEJAS32_I2C_SR0_TxC;
+        if (!i2cBusy(I2CDEV_0, nullptr)) {
+            bus.holdReadAddressTxc = true;
+            (void)i2cReadBuffer(I2CDEV_0, compass.addr7, compassDataReg, sizeof(compassData), compassData);
+        }
+
+        // INA219 gets its next turn; if fair handoff yielded the bus, it completes a sample.
+        thejas32_host_mcycle_advance(100ULL * 200U);
+        ariesIna219Update(micros());
+        ariesIna219Update(micros());
+    }
+
+    // Assert: Waiting INA219 must be served at least once before 300 ms elapses,
+    // preventing starvation into ARIES_INA219_STALE / 0 mV.
+    const auto sample = ariesIna219GetSample(micros());
+    EXPECT_GT(sample.reads, 1U)
+        << "RT2-04: Compass re-armed I2C0 on every completion, starving waiting INA219 for 300 ms";
+    EXPECT_EQ(sample.status, ARIES_INA219_READY);
+    EXPECT_EQ(sample.millivolts, 16200U);
+
+    // Real-world flight consequence:
+    // Without fair ownership handoff on shared I2C0, an unlucky polling phase lets
+    // the compass repeatedly starve INA219 past 250 ms and drop reported VBAT to 0 V.
+}
+
+// =============================================================================
+// Runtime Concurrency Audit Batch 3 — RT3-05 (I2C Completion History Lifetime)
+// =============================================================================
+
+TEST_F(AriesPhase6I2cSensorsTest, AuditRt3_05_UnclaimedSuccessfulCompletion_Survives16SiblingTransactions)
+{
+    // Arrange: Initialize I2C0 with two healthy slaves (compass @ 0x0E and INA219 @ 0x40).
+    i2cPinConfigure(i2cConfig(0));
+    i2cInit(I2CDEV_0);
+    auto &bus = g_i2cSim[0];
+    bus.enabled = true;
+    bus.slaveCount = 2;
+    bus.slaves[0].addr7 = 0x0EU;
+    bus.slaves[0].regs[0x03U] = 0x56U;
+    bus.slaves[0].regs[0x04U] = 0x34U;
+    bus.slaves[1].addr7 = ARIES_INA219_ADDRESS;
+    bus.slaves[1].regs[ARIES_INA219_BUS_VOLTAGE_REG] = 0x7EU;
+    bus.slaves[1].regs[ARIES_INA219_BUS_VOLTAGE_REG + 1U] = 0x92U;
+
+    // Client A completes one valid read, without claiming its sequence outcome yet.
+    uint8_t clientABuf[2] = {};
+    ASSERT_TRUE(i2cRead(I2CDEV_0, ARIES_INA219_ADDRESS, ARIES_INA219_BUS_VOLTAGE_REG, sizeof(clientABuf), clientABuf));
+    const uint32_t clientASeq = ariesI2cGetLastSeq(I2CDEV_0);
+    ASSERT_EQ(clientABuf[0], 0x7EU);
+    ASSERT_EQ(clientABuf[1], 0x92U);
+
+    // Act: Client B completes 16 subsequent successful reads on the same controller,
+    // wrapping the 16-entry circular outcome history ring (ARIES_I2C_OUTCOME_HISTORY).
+    uint8_t clientBBuf[2] = {};
+    for (unsigned i = 0; i < 16U; ++i) {
+        ASSERT_TRUE(i2cRead(I2CDEV_0, 0x0EU, 0x03U, sizeof(clientBBuf), clientBBuf));
+    }
+
+    // Assert: Client A's unclaimed successful completion must NOT turn into a fake error,
+    // while an unknown never-issued sequence must still report error.
+    bool clientAErr = true;
+    EXPECT_FALSE(ariesI2cQuerySeq(I2CDEV_0, clientASeq, &clientAErr));
+    EXPECT_FALSE(clientAErr)
+        << "RT3-05: Unclaimed successful I2C sequence " << clientASeq
+        << " was evicted after 16 sibling transactions and falsely reported as an error";
+
+    bool bogusErr = false;
+    EXPECT_FALSE(ariesI2cQuerySeq(I2CDEV_0, 0xDEADBEEFU, &bogusErr));
+    EXPECT_TRUE(bogusErr);
+
+    // Real-world flight consequence:
+    // If a sibling issues 16 starts before the owner polls its result, a valid
+    // completed INA219 or sensor read is discarded as an I2C failure.
+}
+
+// =============================================================================
+// Runtime Concurrency Audit Batch 4 — RT4-04 (I2C Abort Waits for STOP Ack)
+// =============================================================================
+
+TEST_F(AriesPhase6I2cSensorsTest, AuditRt4_04_AbortWithPendingStop_DoesNotReleaseBusOrAcceptNewStartBeforeStps)
+{
+    // Arrange: Initialize I2C0 with two slaves and configure the bus simulator
+    // so neither STAS nor STPS asserts immediately when START/STOP is written.
+    i2cPinConfigure(i2cConfig(0));
+    i2cInit(I2CDEV_0);
+    auto &bus = g_i2cSim[0];
+    auto &hw = THEJAS32_I2C(0);
+    bus.enabled = true;
+    bus.slaveCount = 2;
+    bus.slaves[0].addr7 = 0x0EU;
+    bus.slaves[1].addr7 = ARIES_INA219_ADDRESS;
+    bus.hangStas = true;
+    bus.hangStps = true;
+    hw.SR0 = THEJAS32_I2C_SR0_TxFFE;
+
+    uint8_t buf1[2] = {};
+    ASSERT_TRUE(i2cReadBuffer(I2CDEV_0, 0x0EU, 0x03U, sizeof(buf1), buf1));
+    const uint32_t abortedSeq = ariesI2cGetLastSeq(I2CDEV_0);
+
+    // Act: Advance past the 10 ms transaction deadline so ariesI2cAbort() clears TX
+    // and issues STOP while STPS remains 0 (STOP not yet acknowledged by hardware).
+    thejas32_host_mcycle_advance(100ULL * (I2C_TIMEOUT_US + 100U));
+    bool err = false;
+    const bool busyAfterAbort = i2cBusy(I2CDEV_0, &err);
+    ASSERT_EQ(hw.CR, THEJAS32_I2C_CR_STOP);
+    ASSERT_EQ(hw.SR0 & THEJAS32_I2C_SR0_STPS, 0U);
+
+    uint8_t buf2[2] = {};
+    const bool acceptedBeforeStps = i2cReadBuffer(I2CDEV_0, ARIES_INA219_ADDRESS, ARIES_INA219_BUS_VOLTAGE_REG, sizeof(buf2), buf2);
+
+    // Assert: Ownership must NOT be released and a new START must NOT be accepted
+    // until STOP is acknowledged (STPS == 1).
+    EXPECT_TRUE(busyAfterAbort)
+        << "RT4-04: ariesI2cAbort() published busy=false before STPS acknowledged STOP";
+    EXPECT_FALSE(acceptedBeforeStps)
+        << "RT4-04: I2C0 accepted a new START immediately after abort while STPS was still 0";
+
+    // Once hardware acknowledges STOP (STPS == 1), the aborted transfer finishes
+    // with error=true and a subsequent read can cleanly claim the bus.
+    bus.hangStas = false;
+    bus.hangStps = false;
+    hw.SR0 |= THEJAS32_I2C_SR0_STPS;
+    EXPECT_FALSE(i2cBusy(I2CDEV_0, &err));
+    EXPECT_TRUE(err);
+    bool seqErr = false;
+    EXPECT_FALSE(ariesI2cQuerySeq(I2CDEV_0, abortedSeq, &seqErr));
+    EXPECT_TRUE(seqErr);
+
+    // Real-world flight consequence:
+    // Releasing software bus ownership before hardware acknowledges STOP lets a
+    // sibling (such as INA219) issue START while the prior STOP is still in flight.
 }
 
 } // namespace

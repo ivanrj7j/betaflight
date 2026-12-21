@@ -604,3 +604,315 @@ TEST(SchedulerUnittest, TestNoGyroRxFrameAndFailsafeCadence)
     EXPECT_EQ(0u, testRxFrameCheckCount);
 }
 
+// =============================================================================
+// Runtime Concurrency Audit Batch 1 — RT1-04 (Post-Realtime Deadline Comparison)
+// =============================================================================
+
+namespace {
+
+void prepareRt104GyroAndBattery(uint32_t gyroLastUs, uint32_t nowUs)
+{
+    schedulerInit();
+    for (int taskId = 0; taskId < TASK_COUNT; ++taskId) {
+        setTaskEnabled(static_cast<taskId_e>(taskId), false);
+    }
+    rescheduleTask(TASK_GYRO, TASK_PERIOD_HZ(TEST_GYRO_SAMPLE_HZ)); // 125 us = 1250 cycles
+    schedulerEnableGyro();
+    gyro.gyroModeSPI = GYRO_EXTI_NO_INT;
+    resetGyroTaskTestFlags();
+
+    tasks[TASK_GYRO].lastExecutedAtUs = gyroLastUs;
+    tasks[TASK_GYRO].lastStatsAtUs = gyroLastUs;
+
+    tasks[TASK_BATTERY_VOLTAGE].lastExecutedAtUs = static_cast<uint32_t>(nowUs - 30000U);
+    tasks[TASK_BATTERY_VOLTAGE].lastStatsAtUs = static_cast<uint32_t>(nowUs - 30000U);
+    tasks[TASK_BATTERY_VOLTAGE].dynamicPriority = 0;
+    tasks[TASK_BATTERY_VOLTAGE].taskAgePeriods = 0;
+    tasks[TASK_BATTERY_VOLTAGE].anticipatedExecutionTime = 1 << TASK_EXEC_TIME_SHIFT;
+
+    setTaskEnabled(TASK_GYRO, true);
+    setTaskEnabled(TASK_FILTER, true);
+    setTaskEnabled(TASK_PID, true);
+    setTaskEnabled(TASK_BATTERY_VOLTAGE, true);
+
+    simulatedTime = nowUs;
+}
+
+} // namespace
+
+TEST(SchedulerUnittest, AuditRt1_04_BackgroundTaskRunsOnFirstOpportunityAfterGyroWithBudget)
+{
+    // Arrange: Gyro is due at 4125 us (125 us after 4000 us). Running TASK_GYRO
+    // takes 10 us -> 4135 us, leaving 115 us before the next release at 4250 us.
+    // Overdue TASK_BATTERY_VOLTAGE needs ~1 us (well inside 115 us).
+    prepareRt104GyroAndBattery(4000, 4125);
+
+    // Act: Single scheduler invocation services TASK_GYRO and then checks background admission.
+    scheduler();
+
+    // Assert: Must compare remaining time against the NEXT gyro release (4250 us),
+    // not the already-serviced 4125 us release, so TASK_BATTERY_VOLTAGE runs now.
+    EXPECT_TRUE(taskGyroRan);
+    EXPECT_FALSE(taskFilterRan);
+    EXPECT_FALSE(taskPidRan);
+    EXPECT_EQ(&tasks[TASK_BATTERY_VOLTAGE], unittest_scheduler_selectedTask)
+        << "RT1-04: Background task skipped because scheduler compared against the elapsed gyro deadline";
+    EXPECT_EQ(4135u, tasks[TASK_BATTERY_VOLTAGE].lastExecutedAtUs);
+}
+
+TEST(SchedulerUnittest, AuditRt1_04_AfterGyroAndFilter_StillDispatchesDueBackgroundTask)
+{
+    // Arrange: TASK_GYRO (10 us) + TASK_FILTER (40 us) finish at 4175 us,
+    // leaving 75 us before the next gyro release at 4250 us.
+    prepareRt104GyroAndBattery(4000, 4125);
+    taskFilterReady = true;
+
+    // Act
+    scheduler();
+
+    // Assert: Due TASK_BATTERY_VOLTAGE fits easily in the remaining 75 us window.
+    EXPECT_TRUE(taskGyroRan);
+    EXPECT_TRUE(taskFilterRan);
+    EXPECT_FALSE(taskPidRan);
+    EXPECT_EQ(&tasks[TASK_BATTERY_VOLTAGE], unittest_scheduler_selectedTask);
+    EXPECT_EQ(4175u, tasks[TASK_BATTERY_VOLTAGE].lastExecutedAtUs);
+}
+
+TEST(SchedulerUnittest, AuditRt1_04_OverrunPastNextGyroDeadline_SkipsBackgroundScan)
+{
+    // Arrange (safety control): Gyro starts 95 us late at 4220 us (within the
+    // single-period recovery bound for 4125 us), and TASK_GYRO + TASK_FILTER
+    // take 50 us -> 4270 us, already 20 us past the next gyro release at 4250 us.
+    prepareRt104GyroAndBattery(4000, 4220);
+    taskFilterReady = true;
+
+    // Act
+    scheduler();
+
+    // Assert: With no margin left before 4250 us, background work must NOT run.
+    EXPECT_TRUE(taskGyroRan);
+    EXPECT_TRUE(taskFilterRan);
+    EXPECT_EQ(static_cast<task_t*>(0), unittest_scheduler_selectedTask);
+    EXPECT_EQ(static_cast<uint32_t>(4220U - 30000U), tasks[TASK_BATTERY_VOLTAGE].lastExecutedAtUs);
+
+    // Real-world flight consequence:
+    // Comparing against the already-serviced deadline drops the first scheduling
+    // opportunity on every gyro pass and makes firstSchedulingOpportunity unreachable,
+    // adding avoidable background jitter; conversely, skipping the guard during a real
+    // overrun would push the next gyro release even further behind.
+}
+
+// =============================================================================
+// Runtime Concurrency Audit Batch 2 — RT2-03 (Rejected Task Head-of-Line Block)
+// =============================================================================
+
+TEST(SchedulerUnittest, AuditRt2_03_RejectedOversizedSerial_DoesNotBlockSmallerRunnableTask)
+{
+    // Arrange: 85 us remaining before the next 125 us gyro deadline (40000 + 125 = 40125).
+    // Aged TASK_SERIAL (prio 9, 160 us) beats due TASK_BATTERY_VOLTAGE (prio 7, 1 us)
+    // in the first scan via the TASK_SERIAL bypass, then fails the final fit check.
+    schedulerInit();
+    for (int taskId = 0; taskId < TASK_COUNT; ++taskId) {
+        setTaskEnabled(static_cast<taskId_e>(taskId), false);
+    }
+    rescheduleTask(TASK_GYRO, TASK_PERIOD_HZ(TEST_GYRO_SAMPLE_HZ));
+    schedulerEnableGyro();
+    gyro.gyroModeSPI = GYRO_EXTI_NO_INT;
+    resetGyroTaskTestFlags();
+
+    tasks[TASK_GYRO].lastExecutedAtUs = 40000;
+    tasks[TASK_GYRO].lastStatsAtUs = 40000;
+    tasks[TASK_SERIAL].lastExecutedAtUs = 0;
+    tasks[TASK_SERIAL].dynamicPriority = 0;
+    tasks[TASK_SERIAL].taskAgePeriods = 0;
+    tasks[TASK_SERIAL].anticipatedExecutionTime = 160 << TASK_EXEC_TIME_SHIFT;
+    tasks[TASK_BATTERY_VOLTAGE].lastExecutedAtUs = 0;
+    tasks[TASK_BATTERY_VOLTAGE].dynamicPriority = 0;
+    tasks[TASK_BATTERY_VOLTAGE].taskAgePeriods = 0;
+    tasks[TASK_BATTERY_VOLTAGE].anticipatedExecutionTime = 1 << TASK_EXEC_TIME_SHIFT;
+
+    setTaskEnabled(TASK_GYRO, true);
+    setTaskEnabled(TASK_SERIAL, true);
+    setTaskEnabled(TASK_BATTERY_VOLTAGE, true);
+    simulatedTime = 40040;
+
+    // Act
+    scheduler();
+
+    // Assert: When oversized TASK_SERIAL cannot fit, the scheduler must still run
+    // the smaller runnable TASK_BATTERY_VOLTAGE rather than wasting the 85 us slot.
+    EXPECT_EQ(&tasks[TASK_BATTERY_VOLTAGE], unittest_scheduler_selectedTask)
+        << "RT2-03: Rejected oversized TASK_SERIAL blocked smaller fitting TASK_BATTERY_VOLTAGE";
+    EXPECT_EQ(40040u, tasks[TASK_BATTERY_VOLTAGE].lastExecutedAtUs);
+}
+
+TEST(SchedulerUnittest, AuditRt2_03_EighthPassOversizedHighTask_DoesNotStarveFittingTask)
+{
+    // Arrange: On every 8th scheduler pass ((scheduleCount & 0x07) == 0), the
+    // defer-mask bypass lets oversized TASK_DISPATCH (prio 11, 200 us) beat due
+    // TASK_BATTERY_VOLTAGE (prio 7, 1 us) in an 85 us window before failing fit check.
+    schedulerInit();
+    for (int taskId = 0; taskId < TASK_COUNT; ++taskId) {
+        setTaskEnabled(static_cast<taskId_e>(taskId), false);
+    }
+    rescheduleTask(TASK_GYRO, TASK_PERIOD_HZ(TEST_GYRO_SAMPLE_HZ));
+    schedulerEnableGyro();
+    gyro.gyroModeSPI = GYRO_EXTI_NO_INT;
+    resetGyroTaskTestFlags();
+    setTaskEnabled(TASK_GYRO, true);
+    setTaskEnabled(TASK_DISPATCH, true);
+    setTaskEnabled(TASK_BATTERY_VOLTAGE, true);
+
+    unsigned missedPasses = 0;
+    for (int pass = 0; pass < 8; ++pass) {
+        tasks[TASK_GYRO].lastExecutedAtUs = 40000;
+        tasks[TASK_GYRO].lastStatsAtUs = 40000;
+        tasks[TASK_DISPATCH].lastExecutedAtUs = 38000;
+        tasks[TASK_DISPATCH].dynamicPriority = 0;
+        tasks[TASK_DISPATCH].taskAgePeriods = 0;
+        tasks[TASK_DISPATCH].anticipatedExecutionTime = 200 << TASK_EXEC_TIME_SHIFT;
+        tasks[TASK_BATTERY_VOLTAGE].lastExecutedAtUs = 0;
+        tasks[TASK_BATTERY_VOLTAGE].dynamicPriority = 0;
+        tasks[TASK_BATTERY_VOLTAGE].taskAgePeriods = 0;
+        tasks[TASK_BATTERY_VOLTAGE].anticipatedExecutionTime = 1 << TASK_EXEC_TIME_SHIFT;
+        simulatedTime = 40040;
+
+        scheduler();
+
+        if (tasks[TASK_BATTERY_VOLTAGE].lastExecutedAtUs != 40040u) {
+            missedPasses++;
+        }
+    }
+
+    EXPECT_EQ(0u, missedPasses)
+        << "RT2-03: Oversized TASK_DISPATCH won selection on the 8th-pass bypass, failed fit, and dropped fitting TASK_BATTERY_VOLTAGE";
+
+    // Real-world flight consequence:
+    // Late rejection without fallback discards usable scheduling slots ahead of the
+    // next gyro release and delays smaller time-critical tasks under contention.
+}
+
+// =============================================================================
+// Runtime Concurrency Audit Batch 3 — RT3-04 (Gyro EXTI Counter Wrap)
+// =============================================================================
+#include <sys/wait.h>
+#include <unistd.h>
+
+TEST(SchedulerUnittest, AuditRt3_04_GyroExtiCounterWrap_DoesNotDivideByZeroOrCorruptPeriod)
+{
+    // Arrange: Run in a forked child for two reasons:
+    //   1) Fresh static terminalGyroRateCount == 0 inside scheduler().
+    //   2) Today's unsigned >= wrap fires immediately on call 1 with sampleCycles = 0,
+    //      producing desiredPeriodCycles = 0 and crashing with SIGFPE (% 0).
+    const pid_t pid = fork();
+    ASSERT_GE(pid, 0);
+    if (pid == 0) {
+        schedulerInit();
+        for (int taskId = 0; taskId < TASK_COUNT; ++taskId) {
+            setTaskEnabled(static_cast<taskId_e>(taskId), false);
+        }
+        rescheduleTask(TASK_GYRO, TASK_PERIOD_HZ(TEST_GYRO_SAMPLE_HZ));
+        schedulerEnableGyro();
+        resetGyroTaskTestFlags();
+
+        gyro.gyroModeSPI = GYRO_EXTI_INT;
+        gyro.detectedEXTI = UINT32_MAX - 10000U;
+        gyro.gyroSyncEXTI = 10000U * 10U;
+        setTaskEnabled(TASK_GYRO, true);
+
+        // Act: Call 1 seeds terminalGyroRateCount = UINT32_MAX - 10000 + 25000 = 14999 (wrapped).
+        simulatedTime = 10000U;
+        tasks[TASK_GYRO].lastExecutedAtUs = 9875U;
+        scheduler();
+
+        // Call 2 (still before 25,000 events) and Call 3 (25,000 events later across wrap).
+        simulatedTime += 125U;
+        gyro.detectedEXTI += 1U;
+        gyro.gyroSyncEXTI = simulatedTime * 10U;
+        scheduler();
+
+        simulatedTime += 125U;
+        gyro.detectedEXTI += 24999U; // Wraps past UINT32_MAX to 14999
+        gyro.gyroSyncEXTI = simulatedTime * 10U;
+        scheduler();
+        _exit(0);
+    }
+
+    int status = 0;
+    ASSERT_EQ(waitpid(pid, &status, 0), pid);
+
+    // Assert: Must exit cleanly with zero SIGFPE divide-by-zero across counter wrap.
+    EXPECT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0)
+        << "RT3-04: Gyro EXTI counter wrap triggered abnormal exit (status=0x"
+        << std::hex << status << ", signaled=" << WIFSIGNALED(status)
+        << ", sig=" << std::dec << (WIFSIGNALED(status) ? WTERMSIG(status) : 0) << ")";
+
+    // Real-world flight consequence:
+    // After ~6 days 5 hours at 8 kHz, direct unsigned >= comparison wraps early,
+    // computes desiredPeriodCycles = 0, and triggers divide-by-zero / invalid deadlines.
+}
+
+// =============================================================================
+// Runtime Concurrency Audit Batch 4 — RT4-01 (Coherent Gyro EXTI Snapshot)
+// =============================================================================
+#include <stdio.h>
+#include <string>
+
+TEST(SchedulerUnittest, AuditRt4_01_GyroExtiTiming_TakesCoherentSnapshotBeforeRateAndSkewMath)
+{
+    // Arrange: Read scheduler.c's gyro EXTI synchronization block.
+    // detectedEXTI, gyroSyncEXTI, and gyroLastEXTI are updated by the gyro EXTI
+    // ISR. Reading gyro->detectedEXTI and gyro->gyroSyncEXTI separately across
+    // rate, skew, and lock steps lets an ISR mix an old count with a new timestamp.
+    static const char *const prefixes[] = { "../../", "../", "./" };
+    std::string src;
+    for (const char *prefix : prefixes) {
+        std::string path = std::string(prefix) + "src/main/scheduler/scheduler.c";
+        FILE *f = fopen(path.c_str(), "rb");
+        if (f) {
+            fseek(f, 0, SEEK_END);
+            const long sz = ftell(f);
+            rewind(f);
+            if (sz > 0) {
+                src.assign(static_cast<size_t>(sz), '\0');
+                const size_t n = fread(&src[0], 1, static_cast<size_t>(sz), f);
+                src.resize(n);
+            }
+            fclose(f);
+            break;
+        }
+    }
+    ASSERT_FALSE(src.empty()) << "Failed to locate src/main/scheduler/scheduler.c";
+
+    const size_t blockStart = src.find("if (gyro->gyroModeSPI != GYRO_EXTI_NO_INT)");
+    ASSERT_NE(blockStart, std::string::npos);
+    const size_t blockEnd = src.find("lastTargetCycles -=", blockStart);
+    ASSERT_NE(blockEnd, std::string::npos);
+    const std::string extiBlock = src.substr(blockStart, blockEnd - blockStart);
+
+    // Assert: Block must capture a coherent snapshot (ATOMIC_BLOCK, seqlock/retry,
+    // or single local read of detectedEXTI and gyroSyncEXTI), rather than issuing
+    // repeated unguarded direct reads across rate, skew, and lock calculations.
+    unsigned detectedReads = 0U;
+    for (size_t pos = extiBlock.find("gyro->detectedEXTI"); pos != std::string::npos;
+         pos = extiBlock.find("gyro->detectedEXTI", pos + 18U)) {
+        detectedReads++;
+    }
+    unsigned syncReads = 0U;
+    for (size_t pos = extiBlock.find("gyro->gyroSyncEXTI"); pos != std::string::npos;
+         pos = extiBlock.find("gyro->gyroSyncEXTI", pos + 18U)) {
+        syncReads++;
+    }
+    const bool hasAtomicGuard = (extiBlock.find("ATOMIC_BLOCK") != std::string::npos) ||
+                                (extiBlock.find("thejas32_atomic_enter") != std::string::npos);
+    const bool hasSingleSnapshot = (detectedReads <= 1U && syncReads <= 1U);
+    EXPECT_TRUE(hasAtomicGuard || hasSingleSnapshot)
+        << "RT4-01: Gyro EXTI sync block reads gyro->detectedEXTI " << detectedReads
+        << " times and gyro->gyroSyncEXTI " << syncReads
+        << " times without an atomic snapshot guard";
+
+    // Real-world flight consequence:
+    // An EXTI edge arriving between rate, skew, and lock reads mixes timestamps
+    // and event counts from different gyro epochs, distorting phase-lock adjustment.
+}
+

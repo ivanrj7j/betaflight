@@ -249,6 +249,10 @@ void failsafeOnValidDataReceived(void)
 {
 }
 
+void failsafeOnValidDataReceivedAt(uint32_t)
+{
+}
+
 void failsafeOnValidDataFailed(void)
 {
 }

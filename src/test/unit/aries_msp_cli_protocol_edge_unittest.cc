@@ -339,6 +339,8 @@ extern "C" {
     void setRebootRequired(void) {}
     bool getRebootRequired(void) { return false; }
 
+    #include "flight/aries_logger.h"
+    ariesLogResult_e ariesLoggerFlushPendingClose(uint32_t) { return ARIES_LOG_OK; }
     void motorShutdown(void) {}
     void mixerResetDisarmedMotors(void) { s_mixerResetCount++; }
     void mixerLoadMix(int, motorMixer_t *) {}

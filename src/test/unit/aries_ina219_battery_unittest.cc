@@ -97,6 +97,7 @@ bool adcIsChannelValid(adcSource_e) { return true; }
 void beeper(beeperMode_e) {}
 void changePidProfileFromCellCount(uint8_t) {}
 void schedulerIgnoreTaskExecTime(void) {}
+void ariesI2cRequestTurn(i2cDevice_e, uint8_t) {}
 bool isEepromWriteInProgress(void) { return false; }
 bool isMotorProtocolEnabled(void) { return true; }
 bool mixerIsOutputSaturated(int, float) { return false; }

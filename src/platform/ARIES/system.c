@@ -470,10 +470,35 @@ void systemInit(void)
 #endif
 }
 
+static void thejas32_quiesce_i2c_for_reset(void)
+{
+    static const uint8_t channels[2] = { 0U, 2U };
+    for (size_t i = 0; i < sizeof(channels); i++) {
+        thejas32_i2c_t *hw = &THEJAS32_I2C(channels[i]);
+        const uint8_t cr = hw->CR;
+        const uint8_t sr0 = hw->SR0;
+
+        hw->IER = 0U;
+        if ((cr & 0xFDU) != 0U || (sr0 & 0x81U) != 0U) {
+            // Drain any unread RX FIFO bytes (bounded to the 16-byte hardware FIFO)
+            for (uint8_t n = 0U; n < 16U && !(hw->SR0 & 0x40U); n++) {
+                (void)hw->RxFF;
+            }
+            hw->TXCLR = 0xFFU;
+            // Clear START and assert STOP so attached sensors release SDA before warm jump
+            hw->CR = 0x02U;
+            THEJAS32_MEMORY_FENCE();
+            for (uint32_t spins = 0U; spins < 25000U && !(hw->SR0 & 0x02U); spins++) {
+            }
+        }
+    }
+}
+
 static void thejas32_disarm_peripherals_for_reset(void)
 {
     ariesPwmEmergencyStop();
     __disable_irq();
+    thejas32_quiesce_i2c_for_reset();
 
     THEJAS32_TIMER(0).Control = 0U;
     (void)THEJAS32_TIMER(0).EOI;

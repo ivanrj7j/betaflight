@@ -72,9 +72,17 @@ typedef enum {
     ARIES_I2C_RD_WAIT_ADDR_TXC,
     ARIES_I2C_RD_WAIT_RXC,
     ARIES_I2C_RD_WAIT_STPS,
+    ARIES_I2C_ABORT_WAIT_STPS,
 } ariesI2cPhase_e;
 
 #define ARIES_I2C_OUTCOME_HISTORY 16U
+#define ARIES_I2C_CLIENT_SLOTS    8U
+
+typedef struct {
+    uint32_t seq;
+    uint8_t addr7;
+    bool err;
+} ariesI2cClientOutcome_t;
 
 typedef struct {
     ariesI2cPhase_e phase;
@@ -85,10 +93,17 @@ typedef struct {
     bool initialized;
     uint32_t nextSeq;
     uint32_t activeSeq;
+    uint8_t activeAddr7;
     uint32_t lastSubmittedSeq;
     uint32_t outcomeSeq[ARIES_I2C_OUTCOME_HISTORY];
     bool outcomeErr[ARIES_I2C_OUTCOME_HISTORY];
+    ariesI2cClientOutcome_t clientOutcomes[ARIES_I2C_CLIENT_SLOTS];
+    uint8_t clientOutcomeNext;
+    uint8_t waitingAddr7;
+    timeUs_t waitingSinceUs;
 } ariesI2cCtx_t;
+
+#define ARIES_I2C_WAIT_EXPIRE_US 20000U
 
 static ariesI2cCtx_t ariesI2cCtx[I2CDEV_COUNT];
 
@@ -136,7 +151,26 @@ static void ariesI2cFinish(uint8_t ch, i2cState_t *state, ariesI2cCtx_t *ctx, bo
         const uint32_t slot = ctx->activeSeq % ARIES_I2C_OUTCOME_HISTORY;
         ctx->outcomeSeq[slot] = ctx->activeSeq;
         ctx->outcomeErr[slot] = error;
+        // Retain each distinct client's latest outcome so sibling traffic cannot evict it (RT3-05).
+        int clientSlot = -1;
+        for (int i = 0; i < (int)ARIES_I2C_CLIENT_SLOTS; i++) {
+            if (ctx->clientOutcomes[i].addr7 == ctx->activeAddr7) {
+                clientSlot = i;
+                break;
+            }
+            if (clientSlot < 0 && ctx->clientOutcomes[i].seq == 0U) {
+                clientSlot = i;
+            }
+        }
+        if (clientSlot < 0) {
+            clientSlot = ctx->clientOutcomeNext;
+            ctx->clientOutcomeNext = (uint8_t)((ctx->clientOutcomeNext + 1U) % ARIES_I2C_CLIENT_SLOTS);
+        }
+        ctx->clientOutcomes[clientSlot].seq = ctx->activeSeq;
+        ctx->clientOutcomes[clientSlot].addr7 = ctx->activeAddr7;
+        ctx->clientOutcomes[clientSlot].err = error;
         ctx->activeSeq = 0U;
+        ctx->activeAddr7 = 0U;
     }
     state->error = error;
     state->busy = false;
@@ -163,7 +197,15 @@ static void ariesI2cAbort(uint8_t ch, i2cState_t *state, ariesI2cCtx_t *ctx)
     thejas32_i2c_t *hw = &THEJAS32_I2C(ch);
     thejas32_i2c_write_reg(ch, offsetof(thejas32_i2c_t, TXCLR), &hw->TXCLR, 0xFFU);
     thejas32_i2c_write_reg(ch, offsetof(thejas32_i2c_t, CR), &hw->CR, THEJAS32_I2C_CR_STOP);
-    ariesI2cFinish(ch, state, ctx, true);
+    // Keep bus ownership until STOP is acknowledged (STPS == 1) or bounded fallback expires (RT4-04).
+    if ((hw->SR0 & THEJAS32_I2C_SR0_STPS) != 0U) {
+        ariesI2cFinish(ch, state, ctx, true);
+    } else {
+        state->error = true;
+        state->busy = true;
+        ctx->phase = ARIES_I2C_ABORT_WAIT_STPS;
+        ctx->phaseStartUs = micros();
+    }
 }
 
 static bool ariesI2cStartBurst(uint8_t ch, i2cState_t *state, ariesI2cCtx_t *ctx)
@@ -364,6 +406,15 @@ bool ariesI2cPoll(i2cDevice_e device)
         ariesI2c2LastPollUs = tEntry;
     }
 #endif
+    if (ctx->phase == ARIES_I2C_ABORT_WAIT_STPS) {
+        const thejas32_i2c_t *hw = &THEJAS32_I2C(ch);
+        if ((hw->SR0 & THEJAS32_I2C_SR0_STPS) != 0U ||
+            cmpTimeUs(micros(), ctx->phaseStartUs) >= (int32_t)THEJAS32_I2C_STEP_TIMEOUT_US) {
+            ariesI2cFinish(ch, state, ctx, true);
+        }
+        return state->busy;
+    }
+
     for (int stepGuard = 0; stepGuard < 16 && state->busy; stepGuard++) {
         const timeUs_t nowUs = micros();
         const int32_t stepDt = cmpTimeUs(nowUs, ctx->phaseStartUs);
@@ -520,7 +571,7 @@ void i2cInit(i2cDevice_e device)
     ariesI2cCtx[device].initialized = true;
 }
 
-static uint32_t ariesI2cAllocateSeq(ariesI2cCtx_t *ctx)
+static uint32_t ariesI2cAllocateSeq(ariesI2cCtx_t *ctx, uint8_t addr7)
 {
     uint32_t seq = ctx->nextSeq++;
     if (seq == 0U) {
@@ -530,8 +581,25 @@ static uint32_t ariesI2cAllocateSeq(ariesI2cCtx_t *ctx)
     ctx->outcomeSeq[slot] = 0U;
     ctx->outcomeErr[slot] = false;
     ctx->activeSeq = seq;
+    ctx->activeAddr7 = addr7;
     ctx->lastSubmittedSeq = seq;
     return seq;
+}
+
+static bool ariesI2cYieldToWaiter(ariesI2cCtx_t *ctx, uint8_t addr7)
+{
+    if (ctx->waitingAddr7 == 0U) {
+        return false;
+    }
+    if (ctx->waitingAddr7 == addr7) {
+        ctx->waitingAddr7 = 0U;
+        return false;
+    }
+    if (cmpTimeUs(micros(), ctx->waitingSinceUs) >= (int32_t)ARIES_I2C_WAIT_EXPIRE_US) {
+        ctx->waitingAddr7 = 0U;
+        return false;
+    }
+    return true;
 }
 
 bool i2cWriteBuffer(i2cDevice_e device, uint8_t addr_, uint8_t reg_, uint8_t len_, uint8_t *data)
@@ -542,7 +610,7 @@ bool i2cWriteBuffer(i2cDevice_e device, uint8_t addr_, uint8_t reg_, uint8_t len
 
     i2cDevice_t *dev = &i2cDevice[device];
     ariesI2cCtx_t *ctx = &ariesI2cCtx[device];
-    if (!dev->reg || !ctx->initialized || dev->state.busy) {
+    if (!dev->reg || !ctx->initialized || dev->state.busy || ariesI2cYieldToWaiter(ctx, addr_)) {
         return false;
     }
 
@@ -562,7 +630,7 @@ bool i2cWriteBuffer(i2cDevice_e device, uint8_t addr_, uint8_t reg_, uint8_t len
     state->write_p = ctx->txScratch;
     state->read_p = NULL;
     ctx->offset = 0U;
-    (void)ariesI2cAllocateSeq(ctx);
+    (void)ariesI2cAllocateSeq(ctx, addr_);
 
     const uint8_t ch = ariesI2cBusChannel(device);
     ariesI2cStartBurst(ch, state, ctx);
@@ -583,7 +651,7 @@ bool i2cReadBuffer(i2cDevice_e device, uint8_t addr_, uint8_t reg, uint8_t len, 
 
     i2cDevice_t *dev = &i2cDevice[device];
     ariesI2cCtx_t *ctx = &ariesI2cCtx[device];
-    if (!dev->reg || !ctx->initialized || dev->state.busy) {
+    if (!dev->reg || !ctx->initialized || dev->state.busy || ariesI2cYieldToWaiter(ctx, addr_)) {
         return false;
     }
 
@@ -599,7 +667,7 @@ bool i2cReadBuffer(i2cDevice_e device, uint8_t addr_, uint8_t reg, uint8_t len, 
     state->read_p = buf;
     state->write_p = buf;
     ctx->offset = 0U;
-    (void)ariesI2cAllocateSeq(ctx);
+    (void)ariesI2cAllocateSeq(ctx, addr_);
 
     const uint8_t ch = ariesI2cBusChannel(device);
     ariesI2cStartBurst(ch, state, ctx);
@@ -629,6 +697,19 @@ bool i2cBusy(i2cDevice_e device, bool *error)
     return state->busy;
 }
 
+void ariesI2cRequestTurn(i2cDevice_e device, uint8_t addr7)
+{
+    if (!ariesI2cIsValidDevice(device) || addr7 == 0U) {
+        return;
+    }
+    ariesI2cCtx_t *ctx = &ariesI2cCtx[device];
+    if (ctx->waitingAddr7 == 0U || ctx->waitingAddr7 == addr7 ||
+        cmpTimeUs(micros(), ctx->waitingSinceUs) >= (int32_t)ARIES_I2C_WAIT_EXPIRE_US) {
+        ctx->waitingAddr7 = addr7;
+        ctx->waitingSinceUs = micros();
+    }
+}
+
 uint32_t ariesI2cGetLastSeq(i2cDevice_e device)
 {
     if (!ariesI2cIsValidDevice(device)) {
@@ -653,6 +734,15 @@ bool ariesI2cQuerySeq(i2cDevice_e device, uint32_t seq, bool *error)
             *error = false;
         }
         return true;
+    }
+
+    for (int i = 0; i < (int)ARIES_I2C_CLIENT_SLOTS; i++) {
+        if (ctx->clientOutcomes[i].seq == seq) {
+            if (error) {
+                *error = ctx->clientOutcomes[i].err;
+            }
+            return false;
+        }
     }
 
     const uint32_t slot = seq % ARIES_I2C_OUTCOME_HISTORY;

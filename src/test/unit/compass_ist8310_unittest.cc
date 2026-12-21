@@ -359,12 +359,12 @@ TEST(Ist8310StateMachineTest, DRDYTimeoutRetriggersMeasurement)
     EXPECT_FALSE(result);
     // Now in STATE_TRIGGER_MEASUREMENT
 
-    // Next call should write the trigger register
+    // Next call should write the trigger register, without reporting a fresh sample
     resetMocks();
     mock_busWriteRegisterStart_ret = true;
 
     result = mag.read(&mag, magData);
-    EXPECT_TRUE(result);
+    EXPECT_FALSE(result);
     EXPECT_EQ(IST8310_REG_CNTRL1, mock_busWriteRegisterStart_lastReg);
     EXPECT_EQ(IST8310_ODR_SINGLE, mock_busWriteRegisterStart_lastVal);
 }
@@ -557,4 +557,108 @@ TEST(Ist8310StateMachineTest, DataReadStartFailureStaysInCheckStatus)
     EXPECT_FALSE(result);
     // Should have transitioned to STATE_READ_DATA
     EXPECT_EQ(IST8310_REG_DATA, mock_busReadRegisterBufferStart_reg);
+}
+
+// =============================================================================
+// Runtime Concurrency Audit Batch 5 — RT5-02 (No False IST8310 Freshness)
+// =============================================================================
+#include <stdio.h>
+#include <string>
+
+TEST(Ist8310StateMachineTest, AuditRt5_02_DrdyTimeoutRetrigger_DoesNotReportFreshSample)
+{
+    // Arrange: Detect IST8310 and sync to STATE_CHECK_STATUS.
+    magDev_t mag;
+    memset(&mag, 0, sizeof(mag));
+    busDevice_t bus;
+    memset(&bus, 0, sizeof(bus));
+    bus.busType = BUS_TYPE_I2C;
+    mag.dev.bus = &bus;
+    mock_busReadRegisterBuffer_value = IST8310_REG_WAI_VALID;
+    ASSERT_TRUE(ist8310Detect(&mag));
+
+    int16_t magData[3] = { 123, -456, 789 };
+    syncToCheckStatusBaseline(&mag, magData);
+
+    // Exhaust 15 STAT1 polls with DRDY == 0 so driver transitions to STATE_TRIGGER_MEASUREMENT.
+    for (int i = 0; i < 15; i++) {
+        resetMocks();
+        mock_busReadRegisterBufferStart_buf[0] = 0x00;
+        mock_busReadRegisterBufferStart_ret = true;
+        EXPECT_FALSE(mag.read(&mag, magData));
+    }
+    resetMocks();
+    mock_busReadRegisterBufferStart_buf[0] = 0x00;
+    EXPECT_FALSE(mag.read(&mag, magData));
+
+    // Act: Trigger write succeeds, but NO data registers were read!
+    resetMocks();
+    mock_busWriteRegisterStart_ret = true;
+    const bool reportedFresh = mag.read(&mag, magData);
+
+    // Assert: Triggering a new single-shot conversion must NOT return true (fresh sample);
+    // compassUpdate() would otherwise set isNewMagADCFlag using stale magData.
+    EXPECT_EQ(IST8310_REG_CNTRL1, mock_busWriteRegisterStart_lastReg);
+    EXPECT_EQ(IST8310_ODR_SINGLE, mock_busWriteRegisterStart_lastVal);
+    EXPECT_FALSE(reportedFresh)
+        << "RT5-02: ist8310Read() returned true after re-triggering a timed-out measurement with no new data read";
+}
+
+TEST(Ist8310StateMachineTest, AuditRt5_02_ReadData_ChecksBusCompletionErrorBeforePublishing)
+{
+    // Arrange: Verify compassUpdate() / ist8310Read() checks per-device bus error
+    // completion before decoding buf[6] and returning true (matching DRV-2 fixes
+    // applied to LIS3MDL and BMP388).
+    static const char *const prefixes[] = { "../../", "../", "./" };
+    std::string compassSrc, istSrc;
+    for (const char *prefix : prefixes) {
+        if (compassSrc.empty()) {
+            FILE *f = fopen((std::string(prefix) + "src/main/sensors/compass.c").c_str(), "rb");
+            if (f) {
+                fseek(f, 0, SEEK_END);
+                long sz = ftell(f);
+                rewind(f);
+                if (sz > 0) {
+                    compassSrc.assign(static_cast<size_t>(sz), '\0');
+                    compassSrc.resize(fread(&compassSrc[0], 1, static_cast<size_t>(sz), f));
+                }
+                fclose(f);
+            }
+        }
+        if (istSrc.empty()) {
+            FILE *f = fopen((std::string(prefix) + "src/main/drivers/compass/compass_ist8310.c").c_str(), "rb");
+            if (f) {
+                fseek(f, 0, SEEK_END);
+                long sz = ftell(f);
+                rewind(f);
+                if (sz > 0) {
+                    istSrc.assign(static_cast<size_t>(sz), '\0');
+                    istSrc.resize(fread(&istSrc[0], 1, static_cast<size_t>(sz), f));
+                }
+                fclose(f);
+            }
+        }
+    }
+    ASSERT_FALSE(compassSrc.empty());
+    ASSERT_FALSE(istSrc.empty());
+
+    const size_t updStart = compassSrc.find("compassUpdate(");
+    ASSERT_NE(updStart, std::string::npos);
+    const size_t busyPos = compassSrc.find("busBusy(&magDev.dev", updStart);
+    ASSERT_NE(busyPos, std::string::npos);
+    const size_t busyEnd = compassSrc.find(")", busyPos);
+    const std::string busyCall = compassSrc.substr(busyPos, busyEnd - busyPos + 1);
+
+    const bool callerChecksErr = (busyCall.find("NULL") == std::string::npos);
+    const bool driverChecksErr = (istSrc.find("busError") != std::string::npos) ||
+                                 (istSrc.find("ariesI2cQuerySeq") != std::string::npos) ||
+                                 (istSrc.find("busBusy(") != std::string::npos);
+
+    EXPECT_TRUE(callerChecksErr || driverChecksErr)
+        << "RT5-02: Neither compassUpdate() (" << busyCall
+        << ") nor ist8310Read() checks I2C completion error before publishing magData";
+
+    // Real-world flight consequence:
+    // Failed or timed-out IST8310 reads publish retained/partial XYZ vectors as fresh
+    // heading samples, polluting attitude fusion and calibration.
 }

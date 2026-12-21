@@ -398,10 +398,13 @@ TEST_F(AriesThinProbeTest, I2c2ProbeFormatsMaximumCountersWithoutTruncation)
 }
 
 // =============================================================================
-// TEST 06: Timer 2 Deadman Fires [T2FRZ ...] Once at >= 1500 ms Stall & Toggles LED0
+// TEST 06: Timer 2 Deadman Latches [T2FRZ ...] Once at >= 1500 ms Stall, Defers UART0 Output & Toggles LED0
 // =============================================================================
 TEST_F(AriesThinProbeTest, Test_06_Timer2Deadman_TriggersOnceAt1500MsStallAndTogglesLed)
 {
+    serialPort_t *port = openUart0();
+    ASSERT_NE(port, nullptr);
+    THEJAS32_UART(0).UART_LSR = 0x60U;
     thejas32_host_mcycle_set(10000000ULL); // 100 ms
     ariesProbeInit();
     ariesProbeTickMain(100000U);
@@ -410,21 +413,176 @@ TEST_F(AriesThinProbeTest, Test_06_Timer2Deadman_TriggersOnceAt1500MsStallAndTog
     thejas32_host_mcycle_advance(100000000ULL); // +1000 ms -> 1100 ms
     ariesProbeDeadmanEval(0x00205634U, 0x00201122U, 0x0023DF00U);
     EXPECT_FALSE(ariesProbeGetState()->freezeDumped);
-    EXPECT_EQ(tp_uart_log().find("[T2FRZ"), std::string::npos);
+    EXPECT_TRUE(tp_uart_log().empty());
+    EXPECT_TRUE(tp_queued_uart_data(*port).empty());
 
-    // >= 1500 ms without tickMain: fires [T2FRZ ...] once
+    // >= 1500 ms without tickMain: latches snapshot with ZERO raw UART output in ISR context
     thejas32_host_mcycle_advance(60000000ULL); // +600 ms -> 1700 ms (1600 ms stall)
     ariesProbeDeadmanEval(0x00205634U, 0x00201122U, 0x0023DF00U);
     EXPECT_TRUE(ariesProbeGetState()->freezeDumped);
-    EXPECT_NE(tp_uart_log().find("[T2FRZ epc=0x00205634 ra=0x00201122 sp=0x0023DF00]\r\n"), std::string::npos);
+    EXPECT_TRUE(tp_uart_log().empty());
+
+    // Foreground tick drains the latched [T2FRZ ...] record through the idle UART0 TX ring
+    ariesProbeTickMain(1700000U);
+    EXPECT_NE(tp_queued_uart_data(*port).find("[T2FRZ epc=0x00205634 ra=0x00201122 sp=0x0023DF00]\r\n"), std::string::npos);
 
     // Subsequent Timer 2 interrupts via handle_trap do not re-print [T2FRZ], and toggle LED0 (PA22)
     tp_uart_clear();
     const uint16_t pa22Before = thejas32_host_gpio_data[1][6]; // PA22 = bank 1 pin 6
     THEJAS32_INTR_CTRL.INTR_STATUS = (1UL << THEJAS32_IRQ_TIMER2);
     handle_trap(0x8000000BUL, 0x00205634U, nullptr);
-    EXPECT_EQ(tp_uart_log().find("[T2FRZ"), std::string::npos);
+    EXPECT_TRUE(tp_uart_log().empty());
     EXPECT_NE(thejas32_host_gpio_data[1][6], pa22Before);
+}
+
+// =============================================================================
+// Runtime Concurrency Audit Batch 1 — RT1-03 (Non-Blocking Timer 2 ISR)
+// =============================================================================
+
+TEST_F(AriesThinProbeTest, AuditRt1_03_Timer2DeadmanIsr_NeverBlocksOrWritesRawUart0WhenBusy)
+{
+    // Arrange: Open UART0 with an in-flight MSP frame prefix in the software TX
+    // ring and hold hardware THRE low (LSR = 0x00) to simulate a busy transmitter.
+    serialPort_t *port = openUart0();
+    ASSERT_NE(port, nullptr);
+    thejas32_host_mcycle_set(10000000ULL); // 100 ms
+    ariesProbeInit();
+    ariesProbeTickMain(100000U);
+
+    THEJAS32_UART(0).UART_LSR = 0x00U;
+    THEJAS32_UART(0).UART_DR = 0x5AU;
+    for (uint8_t byte : {uint8_t('$'), uint8_t('M'), uint8_t('<'), uint8_t(0x00), uint8_t(0x01)}) {
+        port->vTable->serialWrite(port, byte);
+    }
+    const std::string expectedPrefix = tp_queued_uart_data(*port);
+    ASSERT_EQ(expectedPrefix.size(), 5U);
+    tp_uart_clear();
+    const uint32_t fencesBefore = thejas32_host_fence_count;
+
+    // Act: Advance past the 1500 ms deadman stall and fire the real Timer 2 IRQ.
+    thejas32_host_mcycle_advance(160000000ULL); // +1600 ms
+    THEJAS32_INTR_CTRL.INTR_STATUS = (1UL << THEJAS32_IRQ_TIMER2);
+    handle_trap(0x8000000BUL, 0x00205634U, nullptr);
+
+    // Assert: Deadman still latches freezeDumped, performs ZERO raw UART0 polling
+    // or UART_DR writes inside the ISR, avoids the 54-byte THRE spin loop, and
+    // leaves the in-flight software TX ring frame intact.
+    EXPECT_TRUE(ariesProbeGetState()->freezeDumped);
+    EXPECT_TRUE(tp_uart_log().empty())
+        << "RT1-03: Timer 2 ISR emitted blocking raw UART output: " << tp_uart_log();
+    EXPECT_EQ(THEJAS32_UART(0).UART_DR, 0x5AU)
+        << "RT1-03: Timer 2 ISR bypassed the UART0 TX ring and wrote UART_DR directly";
+    EXPECT_LT(thejas32_host_fence_count - fencesBefore, 10U)
+        << "RT1-03: Timer 2 ISR executed blocking per-byte UART MMIO writes";
+    EXPECT_EQ(tp_queued_uart_data(*port).substr(0, expectedPrefix.size()), expectedPrefix);
+
+    // Second Timer 2 IRQ still toggles PA22 LED0 cleanly with zero raw UART output.
+    const uint16_t pa22Before = thejas32_host_gpio_data[1][6];
+    THEJAS32_INTR_CTRL.INTR_STATUS = (1UL << THEJAS32_IRQ_TIMER2);
+    handle_trap(0x8000000BUL, 0x00205634U, nullptr);
+    EXPECT_NE(thejas32_host_gpio_data[1][6], pa22Before);
+    EXPECT_TRUE(tp_uart_log().empty());
+}
+
+TEST_F(AriesThinProbeTest, AuditRt1_03_Timer2DeadmanIsr_NeverPollsRawUart0EvenWhenIdle)
+{
+    // Arrange: Idle UART0 (THRE | TEMT = 0x60) with empty TX ring. Even when idle,
+    // synchronously polling 54 bytes of [T2FRZ ...] takes 4.69 ms on the wire at
+    // 115200 baud inside the Timer 2 ISR, delaying Timer 1 PWM and UART RX IRQs.
+    serialPort_t *port = openUart0();
+    ASSERT_NE(port, nullptr);
+    thejas32_host_mcycle_set(10000000ULL);
+    ariesProbeInit();
+    ariesProbeTickMain(100000U);
+
+    THEJAS32_UART(0).UART_LSR = 0x60U;
+    THEJAS32_UART(0).UART_DR = 0x33U;
+    tp_uart_clear();
+
+    // Act: Fire real Timer 2 IRQ after a 1600 ms stall.
+    thejas32_host_mcycle_advance(160000000ULL);
+    THEJAS32_INTR_CTRL.INTR_STATUS = (1UL << THEJAS32_IRQ_TIMER2);
+    handle_trap(0x8000000BUL, 0x00205634U, nullptr);
+
+    // Assert: Snapshot is latched without blocking early-UART emission in ISR context.
+    EXPECT_TRUE(ariesProbeGetState()->freezeDumped);
+    EXPECT_TRUE(tp_uart_log().empty())
+        << "RT1-03: Timer 2 ISR polled raw UART0 while idle (4.69 ms wire stall)";
+    EXPECT_EQ(THEJAS32_UART(0).UART_DR, 0x33U);
+
+    // Real-world flight consequence:
+    // Emitting [T2FRZ ...] synchronously from Timer 2 blocks all interrupts for
+    // >= 4.69 ms at 115200 baud (longer if THRE stalls) and can interleave raw
+    // text into an active MSP/MAVLink frame.
+}
+
+// =============================================================================
+// Runtime Concurrency Audit Batch 7 — RT7-01, RT7-02 & RT7-03 (Stack Margin,
+// Thin Probe Peak Coverage & Watermark Rescan Cost)
+// =============================================================================
+
+TEST_F(AriesThinProbeTest, AuditRt7_01_StackCheckLowMargin_CoversUart1CrsfInterruptChain)
+{
+    // Arrange: On the archived ARIESV3 ELF, a single normal UART1+CRSF RX IRQ
+    // chain consumes 304 B (trap_entry 128 + handle_trap 32 + uart1_isr 32 +
+    // uartIrqHandler 48 + crsfDataReceive 64) before deeper callees run.
+    constexpr unsigned kMeasuredUart1CrsfIrqStackBytes = 304U;
+    std::string stackSrc;
+    ASSERT_TRUE(tp_read_repo_text("src/main/drivers/stack_check.c", &stackSrc));
+
+    const size_t defPos = stackSrc.find("#define STACK_LOW_MARGIN_BYTES");
+    ASSERT_NE(defPos, std::string::npos);
+    unsigned marginBytes = 0U;
+    ASSERT_EQ(sscanf(stackSrc.c_str() + defPos, "#define STACK_LOW_MARGIN_BYTES %u", &marginBytes), 1);
+
+    // Assert: Warning margin must strictly exceed the 304-byte interrupt chain.
+    EXPECT_GT(marginBytes, kMeasuredUart1CrsfIrqStackBytes)
+        << "RT7-01: STACK_LOW_MARGIN_BYTES=" << marginBytes
+        << " is smaller than one 304 B UART1+CRSF interrupt frame chain";
+}
+
+TEST_F(AriesThinProbeTest, AuditRt7_02_ThinProbe_TracksStackPeakBeyondTaskMainOnly)
+{
+    // Arrange: Inspect aries_probe.c. Currently minSpSeen is updated solely
+    // inside ariesProbeTickMain() and debug[7] inspects only _sstack[0], so
+    // deeper frames in other tasks or ISRs go completely unreported.
+    std::string probeSrc;
+    ASSERT_TRUE(tp_read_repo_text("src/platform/ARIES/aries_probe.c", &probeSrc));
+
+    const size_t isrPos = probeSrc.find("ariesProbeTimer2Isr(");
+    const size_t initPos = probeSrc.find("void ariesProbeInit(", isrPos);
+    ASSERT_TRUE(isrPos != std::string::npos && initPos != std::string::npos && isrPos < initPos);
+    const std::string isrBody = probeSrc.substr(isrPos, initPos - isrPos);
+
+    const bool isrTracksMinSp = (isrBody.find("minSpSeen") != std::string::npos);
+    const bool scansWatermark = (probeSrc.find("_sstack[i]") != std::string::npos) ||
+                                (probeSrc.find("_sstack[idx]") != std::string::npos) ||
+                                (probeSrc.find("stackFreeSize(") != std::string::npos) ||
+                                (probeSrc.find("stackUsedSize(") != std::string::npos);
+    EXPECT_TRUE(isrTracksMinSp || scansWatermark)
+        << "RT7-02: aries_probe.c updates minSpSeen only inside ariesProbeTickMain(), missing deeper task and ISR stack frames";
+}
+
+TEST_F(AriesThinProbeTest, AuditRt7_03_TaskStackCheck_DoesNotRescanUnchangedBottomEveryTick)
+{
+    // Arrange: Inspect taskStackCheck() in src/main/drivers/stack_check.c.
+    // Resetting `p = stackLowMem` and stepping byte-by-byte executes ~20,480
+    // instructions across 4 KiB of untouched stack (> 12,500 cycles / 125 us gyro slot).
+    std::string stackSrc;
+    ASSERT_TRUE(tp_read_repo_text("src/main/drivers/stack_check.c", &stackSrc));
+
+    const size_t fnStart = stackSrc.find("void taskStackCheck(");
+    const size_t fnEnd = stackSrc.find("uint32_t stackUsedSize(", fnStart);
+    ASSERT_TRUE(fnStart != std::string::npos && fnEnd != std::string::npos && fnStart < fnEnd);
+    const std::string fnBody = stackSrc.substr(fnStart, fnEnd - fnStart);
+
+    const bool hasUncachedByteRescan = (fnBody.find("for (p = stackLowMem; p < scanLimit; ++p)") != std::string::npos);
+    EXPECT_FALSE(hasUncachedByteRescan)
+        << "RT7-03: taskStackCheck() rescans the entire untouched stack prefix byte-by-byte on every call";
+
+    // Real-world flight consequence:
+    // A 256 B warning margin overflows on a single UART1+CRSF IRQ chain, probe
+    // minSpSeen hides deeper frames, and rescanning untouched bytes overruns 125 us slots.
 }
 
 } // namespace

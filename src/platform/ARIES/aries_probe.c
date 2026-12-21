@@ -34,6 +34,10 @@ extern uint32_t _sstack[];
 extern uint32_t _estack[];
 
 static thinProbe_t gThinProbe;
+static volatile uint32_t gFreezeEpc;
+static volatile uint32_t gFreezeRa;
+static volatile uint32_t gFreezeSp;
+static volatile bool gFreezePendingPrint;
 #if defined(ARIES_INA219_VBAT) && ARIES_INA219_VBAT
 static uint32_t lastIna219ReportMs;
 #endif
@@ -50,12 +54,17 @@ static inline int16_t clampS16(uint32_t val)
 static void ariesProbeTimer2Isr(void)
 {
     (void)THEJAS32_TIMER(2).EOI;
+    uint32_t spNow = 0U;
+#ifndef UNIT_TEST
+    __asm__ volatile ("mv %0, sp" : "=r"(spNow));
+#endif
+    if (spNow != 0U && spNow < gThinProbe.minSpSeen) {
+        gThinProbe.minSpSeen = spNow;
+    }
     if (!gThinProbe.freezeDumped) {
         uint32_t epc = 0U;
-        uint32_t spNow = 0U;
 #ifndef UNIT_TEST
         __asm__ volatile ("csrr %0, mepc" : "=r"(epc));
-        __asm__ volatile ("mv %0, sp" : "=r"(spNow));
 #endif
         ariesProbeDeadmanEval(epc, 0U, spNow);
     }
@@ -70,6 +79,10 @@ void ariesProbeInit(void)
     for (uint32_t i = 0U; i < sizeof(gThinProbe); i++) {
         p[i] = 0U;
     }
+    gFreezeEpc = 0U;
+    gFreezeRa = 0U;
+    gFreezeSp = 0U;
+    gFreezePendingPrint = false;
 
     _sstack[0] = PROBE_STACK_CANARY0;
     gThinProbe.minSpSeen = (uint32_t)(uintptr_t)_estack;
@@ -324,6 +337,20 @@ void ariesProbeTickMain(uint32_t currentTimeUs)
     if ((uint32_t)(nowMs - gThinProbe.lastHbMs) >= reportIntervalMs && ariesProbeQueueHeartbeat(nowMs, memOk)) {
         gThinProbe.lastHbMs = nowMs;
     }
+#if defined(USE_UART) && defined(USE_UART0)
+    if (gFreezePendingPrint) {
+        serialPort_t *port = ariesProbeUart0IdlePort();
+        if (port) {
+            char line[64];
+            const int len = tfp_sprintf(line, "\r\n[T2FRZ epc=0x%08X ra=0x%08X sp=0x%08X]\r\n",
+                (unsigned)gFreezeEpc, (unsigned)gFreezeRa, (unsigned)gFreezeSp);
+            if (port->vTable->serialTotalTxFree(port) >= (uint32_t)len) {
+                port->vTable->writeBuf(port, line, len);
+                gFreezePendingPrint = false;
+            }
+        }
+    }
+#endif
 #if defined(ARIES_INA219_VBAT) && ARIES_INA219_VBAT
     ariesProbeQueueIna219(nowMs, currentTimeUs);
 #endif
@@ -336,14 +363,12 @@ void ariesProbeDeadmanEval(uint32_t epc, uint32_t ra, uint32_t sp)
     }
     const uint32_t nowMs = millis();
     if ((uint32_t)(nowMs - gThinProbe.lastMainMs) >= 1500U) {
+        // Latch freeze snapshot only; defer UART0 output to foreground ring queue (RT1-03).
+        gFreezeEpc = epc;
+        gFreezeRa = ra;
+        gFreezeSp = sp;
+        gFreezePendingPrint = true;
         gThinProbe.freezeDumped = true;
-        thejas32_early_uart_puts("\r\n[T2FRZ epc=0x");
-        thejas32_early_uart_print_hex(epc);
-        thejas32_early_uart_puts(" ra=0x");
-        thejas32_early_uart_print_hex(ra);
-        thejas32_early_uart_puts(" sp=0x");
-        thejas32_early_uart_print_hex(sp);
-        thejas32_early_uart_puts("]\r\n");
     }
 }
 

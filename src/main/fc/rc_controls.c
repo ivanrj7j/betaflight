@@ -148,8 +148,9 @@ throttleStatus_e calculateThrottleStatus(void)
 
 void processRcStickPositions(void)
 {
-    // time the sticks are maintained
+    // Time the stick hold using the shared RX task interval, preserving sub-ms remainder (RX8-06).
     static int16_t rcDelayMs;
+    static uint16_t rcDelayUsRemainder;
     // hold sticks position for command combos
     static uint8_t rcSticks;
     // an extra guard for disarming through switch to prevent that one frame can disarm it
@@ -171,11 +172,20 @@ void processRcStickPositions(void)
         }
     }
     if (stTmp == rcSticks) {
-        if (rcDelayMs <= INT16_MAX - (getTaskDeltaTimeUs(TASK_SELF) / 1000)) {
-            rcDelayMs += getTaskDeltaTimeUs(TASK_SELF) / 1000;
+        const timeDelta_t dtUs = getTaskDeltaTimeUs(TASK_SELF);
+        if (dtUs > 0) {
+            const uint32_t totalUs = (uint32_t)rcDelayUsRemainder + (uint32_t)dtUs;
+            const uint32_t addMs = totalUs / 1000U;
+            rcDelayUsRemainder = (uint16_t)(totalUs % 1000U);
+            if ((uint32_t)rcDelayMs <= (uint32_t)INT16_MAX - addMs) {
+                rcDelayMs += (int16_t)addMs;
+            } else {
+                rcDelayMs = INT16_MAX;
+            }
         }
     } else {
         rcDelayMs = 0;
+        rcDelayUsRemainder = 0;
         doNotRepeat = false;
     }
     rcSticks = stTmp;

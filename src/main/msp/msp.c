@@ -85,6 +85,9 @@
 #include "fc/runtime_config.h"
 
 #include "flight/failsafe.h"
+#if defined(USE_ARIES_SPI3_LOGGER)
+#include "flight/aries_logger.h"
+#endif
 #include "flight/imu.h"
 #include "flight/mixer.h"
 #include "flight/pid.h"
@@ -415,6 +418,12 @@ RAM_CODE static void mspRebootFn(serialPort_t *serialPort)
     }
 
     motorShutdown();
+
+#if defined(USE_ARIES_SPI3_LOGGER)
+    if (rebootMode == MSP_REBOOT_FIRMWARE) {
+        (void)ariesLoggerFlushPendingClose(200000U);
+    }
+#endif
 
     switch (rebootMode) {
     case MSP_REBOOT_FIRMWARE:

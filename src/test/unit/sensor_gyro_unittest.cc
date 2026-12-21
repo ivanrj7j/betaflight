@@ -152,6 +152,67 @@ TEST(SensorGyro, Update)
     EXPECT_NEAR(90 * gyroDevPtr->scale, gyro.gyroADC[Z], 1e-3);
 }
 
+// =============================================================================
+// Runtime Concurrency Audit Batch 7 — RT7-05 (Failed Read Sample Accounting)
+// =============================================================================
+
+static bool failingGyroRead(gyroDev_t *)
+{
+    return false;
+}
+
+TEST(SensorGyro, AuditRt7_05_FailedGyroRead_DoesNotIncrementSampleCountOrDoublePreviousSample)
+{
+    // Arrange: Initialize and calibrate gyro cleanly (zero offset = 5, 6, 7).
+    pgResetAll();
+    gyroConfigMutable()->gyro_lpf1_static_hz = 0;
+    gyroConfigMutable()->gyro_lpf2_static_hz = 0;
+    gyroConfigMutable()->gyro_soft_notch_hz_1 = 0;
+    gyroConfigMutable()->gyro_soft_notch_hz_2 = 0;
+    gyroInit();
+    gyroSetTargetLooptime(1);
+    gyroDevPtr->readFn = virtualGyroRead;
+    gyroStartCalibration(false);
+    while (!gyroIsCalibrationComplete()) {
+        virtualGyroSet(gyroDevPtr, 5, 6, 7);
+        gyroUpdate();
+    }
+    gyro.sampleCount = 0;
+    gyro.sampleSum[X] = 0.0f;
+    gyro.sampleSum[Y] = 0.0f;
+    gyro.sampleSum[Z] = 0.0f;
+
+    // One valid sample arrives: (15-5, 26-6, 97-7) * scale.
+    virtualGyroSet(gyroDevPtr, 15, 26, 97);
+    gyroUpdate();
+    ASSERT_EQ(gyro.sampleCount, 1U);
+    const float expectedSumX = gyro.sampleSum[X];
+    const float expectedSumY = gyro.sampleSum[Y];
+    const float expectedSumZ = gyro.sampleSum[Z];
+
+    // Act: Next SPI read fails (returns false).
+    gyroDevPtr->readFn = failingGyroRead;
+    gyroUpdate();
+
+    // Assert: A failed read must NOT reuse the previous axes, inflate sampleCount,
+    // or double sampleSum in the averaging/downsampling pipeline.
+    EXPECT_EQ(gyro.sampleCount, 1U)
+        << "RT7-05: Failed gyro read incremented sampleCount and double-counted the previous sample";
+    EXPECT_FLOAT_EQ(gyro.sampleSum[X], expectedSumX);
+    EXPECT_FLOAT_EQ(gyro.sampleSum[Y], expectedSumY);
+    EXPECT_FLOAT_EQ(gyro.sampleSum[Z], expectedSumZ);
+
+    // Subsequent valid read resumes cleanly and increments sampleCount to 2.
+    gyroDevPtr->readFn = virtualGyroRead;
+    virtualGyroSet(gyroDevPtr, 25, 36, 107);
+    gyroUpdate();
+    EXPECT_EQ(gyro.sampleCount, 2U);
+
+    // Real-world flight consequence:
+    // Counting failed reads as fresh samples repeats stale angular rates under
+    // persistent SPI faults and overweights old samples on transient drops.
+}
+
 // STUBS
 
 extern "C" {

@@ -61,6 +61,7 @@ static volatile uint8_t aries_current_deadline_idx = 0;
 static bool aries_subsystem_enabled = false;
 static uint32_t aries_frame_period_us = 2500UL;
 static uint32_t aries_last_frame_start_us = 0U;
+static uint32_t aries_frame_start_cycles = 0U;
 static bool aries_frame_started = false;
 
 void ariesPwmEmergencyStop(void)
@@ -100,9 +101,10 @@ void ariesPwmEmergencyStop(void)
  */
 FAST_IRQ_HANDLER void thejas32_pwm_timer1_isr(void)
 {
-    // STEP 1: Clear Synopsys APB Timer interrupt request latch
+    // STEP 1: Clear Synopsys APB Timer interrupt request latch and sample elapsed frame cycles
     volatile uint32_t dummy = THEJAS32_TIMER(1).EOI;
     (void)dummy;
+    const uint32_t elapsed_cycles = (uint32_t)(getCycleCounter() - aries_frame_start_cycles);
 
     if (aries_current_deadline_idx >= aries_motor_count) {
         THEJAS32_TIMER(1).Control = 0;
@@ -111,16 +113,22 @@ FAST_IRQ_HANDLER void thejas32_pwm_timer1_isr(void)
         return;
     }
 
-    // STEP 2: Drop active motor pin LOW
+    // STEP 2: Drop active motor pin LOW and anchor grouping/compensation to this planned edge
+    const uint32_t first_edge_cycles = aries_sorted_deadlines[aries_current_deadline_idx].cycles;
     uint8_t cur_motor = aries_sorted_deadlines[aries_current_deadline_idx].motor_idx;
     if (aries_motors[cur_motor].io) {
         IOLo(aries_motors[cur_motor].io);
     }
 
-    // STEP 3: 100-cycle threshold grouping: process sub-microsecond deadlines immediately
-    while ((aries_current_deadline_idx + 1 < aries_motor_count) &&
-           ((aries_sorted_deadlines[aries_current_deadline_idx + 1].cycles -
-             aries_sorted_deadlines[aries_current_deadline_idx].cycles) < DEADLINE_GROUPING_THRESHOLD_CYCLES)) {
+    // STEP 3: Drop sub-microsecond chained edges AND any edges already overdue at ISR entry
+    while (aries_current_deadline_idx + 1 < aries_motor_count) {
+        const uint32_t prev_cycles = aries_sorted_deadlines[aries_current_deadline_idx].cycles;
+        const uint32_t next_cycles = aries_sorted_deadlines[aries_current_deadline_idx + 1].cycles;
+        const bool chained = (next_cycles - prev_cycles) < DEADLINE_GROUPING_THRESHOLD_CYCLES;
+        const bool overdue = ((int32_t)(next_cycles - elapsed_cycles) < (int32_t)DEADLINE_GROUPING_THRESHOLD_CYCLES);
+        if (!chained && !overdue) {
+            break;
+        }
         aries_current_deadline_idx++;
         uint8_t next_motor = aries_sorted_deadlines[aries_current_deadline_idx].motor_idx;
         if (aries_motors[next_motor].io) {
@@ -128,11 +136,14 @@ FAST_IRQ_HANDLER void thejas32_pwm_timer1_isr(void)
         }
     }
 
-    // STEP 4: Advance to next deadline delta or terminate
+    // STEP 4: Reload remaining time against max(elapsed_cycles, first_edge_cycles) so ISR
+    // latency does not carry forward and chained grouping does not pull the next edge earlier
     aries_current_deadline_idx++;
     if (aries_current_deadline_idx < aries_motor_count) {
-        uint32_t delta = aries_sorted_deadlines[aries_current_deadline_idx].cycles -
-                         aries_sorted_deadlines[aries_current_deadline_idx - 1].cycles;
+        const uint32_t ref_cycles = ((int32_t)(elapsed_cycles - first_edge_cycles) > 0)
+            ? elapsed_cycles
+            : first_edge_cycles;
+        const uint32_t delta = aries_sorted_deadlines[aries_current_deadline_idx].cycles - ref_cycles;
         THEJAS32_TIMER(1).Control = 0;
         THEJAS32_MEMORY_FENCE();
         THEJAS32_TIMER(1).LoadCount = delta;
@@ -279,8 +290,9 @@ static void ariesPwmMotorUpdateComplete(void)
         }
     }
 
-    // STEP 4: Record frame timestamp and arm Timer 1 for the first deadline
+    // STEP 4: Record frame timestamp/cycle anchor and arm Timer 1 for the first deadline
     aries_last_frame_start_us = now_us;
+    aries_frame_start_cycles = getCycleCounter();
     aries_frame_started = true;
     aries_current_deadline_idx = 0;
     uint32_t first_cycles = aries_sorted_deadlines[0].cycles;

@@ -152,3 +152,83 @@ TEST(AriesM10GpsStartup, PhysicalOutdoorNavPvt_ReachesGpsSolutionWithoutCommandR
     EXPECT_EQ(benchBaudChanges, 0u);
     EXPECT_EQ(benchPort.baudRate, 230400u);
 }
+
+// =============================================================================
+// Runtime Concurrency Audit Batch 4 — RT4-03 (Stale UBX Response Across Baud)
+// =============================================================================
+
+static std::vector<uint8_t> buildUbxMonVerFrame(const char *hwVersion)
+{
+    std::vector<uint8_t> frame = {
+        0xB5, 0x62, // UBX sync
+        0x0A, 0x04, // CLASS_MON, MSG_MON_VER
+        0x28, 0x00, // 40-byte base payload (swVersion[30] + hwVersion[10])
+    };
+    frame.resize(6 + 40, 0);
+    const char *sw = "ROM SPG 5.10";
+    for (size_t i = 0; sw[i] != '\0' && i < 30; ++i) {
+        frame[6 + i] = static_cast<uint8_t>(sw[i]);
+    }
+    for (size_t i = 0; hwVersion[i] != '\0' && i < 10; ++i) {
+        frame[36 + i] = static_cast<uint8_t>(hwVersion[i]);
+    }
+    uint8_t ckA = 0;
+    uint8_t ckB = 0;
+    for (size_t i = 2; i < frame.size(); ++i) {
+        ckA = static_cast<uint8_t>(ckA + frame[i]);
+        ckB = static_cast<uint8_t>(ckB + ckA);
+    }
+    frame.push_back(ckA);
+    frame.push_back(ckB);
+    return frame;
+}
+
+TEST(AriesM10GpsStartup, AuditRt4_03_BaudSwitch_DiscardsPartialOldUbxMonVerFrame)
+{
+    // Arrange: Enable UBX auto-config baud sweep starting at 115200 baud.
+    // Split a checksum-valid MON-VER (M10: "000A0000") across a baud transition,
+    // mimicking a late partial frame left in the UBX parser / RX ring across
+    // serialSetBaudRate() (which preserves buffered RX on ARIES).
+    pgResetAll();
+    gpsConfigMutable()->provider = GPS_UBLOX;
+    gpsConfigMutable()->gps_uart = SERIAL_PORT_USART2;
+    gpsConfigMutable()->gps_baud = BAUD_115200;
+    gpsConfigMutable()->autoConfig = GPS_AUTOCONFIG_ON;
+    gpsConfigMutable()->autoBaud = GPS_AUTOBAUD_ON;
+    benchNowMs = 0;
+    benchTxBytes = 0;
+    benchBaudChanges = 0;
+    benchRxOffset = 0;
+    const auto monVer = buildUbxMonVerFrame("000A0000");
+    ASSERT_EQ(monVer.size(), 48u);
+    benchRx.assign(monVer.begin(), monVer.begin() + 24);
+    gpsInit();
+    ASSERT_EQ(gpsData.state, GPS_STATE_DETECT_BAUD);
+
+    // Feed first half of MON-VER at the initial baud rate.
+    gpsUpdate(benchNowMs * 1000);
+    ASSERT_EQ(benchRxOffset, 24u);
+
+    // Advance until gpsConfigureUblox() steps to the next baud rate.
+    for (int step = 0; step < 25 && benchBaudChanges == 0u; ++step) {
+        benchNowMs += 100;
+        gpsUpdate(benchNowMs * 1000);
+    }
+    ASSERT_EQ(benchBaudChanges, 1u) << "Expected UBX baud detection to advance to next baud rate";
+    ASSERT_EQ(gpsData.state, GPS_STATE_DETECT_BAUD);
+
+    // Act: Deliver the remaining half of the OLD baud rate's MON-VER frame right
+    // after the rate switch, with no response generated at the new rate.
+    benchRx.insert(benchRx.end(), monVer.begin() + 24, monVer.end());
+    benchNowMs += 10;
+    gpsUpdate(benchNowMs * 1000);
+
+    // Assert: Stale partial response from the previous baud rate must NOT advance
+    // detection to GPS_STATE_CHANGE_BAUD on the wrong new rate.
+    EXPECT_EQ(gpsData.state, GPS_STATE_DETECT_BAUD)
+        << "RT4-03: Partial old MON-VER survived baud switch and falsely confirmed the new baud rate";
+
+    // Real-world flight consequence:
+    // Firmware locks onto the wrong UART baud rate after attributing a stale
+    // MON-VER response from the prior rate to the newly selected speed.
+}

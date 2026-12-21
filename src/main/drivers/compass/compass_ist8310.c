@@ -142,6 +142,7 @@ static bool ist8310Read(magDev_t *magDev, int16_t *magData)
     static uint8_t buf[6];
     static uint8_t status = 0;
     static uint8_t retries = 0;
+    static bool pendingSample = false;
     const int LSB2FSV = 3; // 3mG - 14 bit
 
     static enum {
@@ -150,17 +151,31 @@ static bool ist8310Read(magDev_t *magDev, int16_t *magData)
         STATE_TRIGGER_MEASUREMENT,
     } state = STATE_CHECK_STATUS;
 
+    bool busError = false;
+
     switch (state) {
         default:
         case STATE_CHECK_STATUS:
+            if (busBusy(dev, &busError)) {
+                return false;
+            }
+            if (busError) {
+                status = 0;
+                if (retries < IST8310_DRDY_MAX_RETRIES) {
+                    retries++;
+                }
+                return false;
+            }
             if (status & IST8310_DRDY_MASK) {
                 // Data ready — start reading data registers
                 if (busReadRegisterBufferStart(dev, IST8310_REG_DATA, buf, sizeof(buf))) {
+                    pendingSample = false;
                     state = STATE_READ_DATA;
                     retries = 0;
                 }
             } else if (retries >= IST8310_DRDY_MAX_RETRIES) {
                 // Timeout — re-trigger measurement to recover from stuck state
+                pendingSample = false;
                 state = STATE_TRIGGER_MEASUREMENT;
                 retries = 0;
             } else if (busReadRegisterBufferStart(dev, IST8310_REG_STAT1, &status, sizeof(status))) {
@@ -171,6 +186,16 @@ static bool ist8310Read(magDev_t *magDev, int16_t *magData)
             return false;
 
         case STATE_READ_DATA:
+            if (busBusy(dev, &busError)) {
+                return false;
+            }
+            if (busError) {
+                state = STATE_CHECK_STATUS;
+                status = 0;
+                retries = 0;
+                pendingSample = false;
+                return false;
+            }
             // Datasheet is incorrect — invert Y axis to conform to right hand rule
             magData[X] =  (int16_t)(buf[1] << 8 | buf[0]) * LSB2FSV;
             magData[Y] = -(int16_t)(buf[3] << 8 | buf[2]) * LSB2FSV;
@@ -183,17 +208,22 @@ static bool ist8310Read(magDev_t *magDev, int16_t *magData)
             if (busWriteRegisterStart(dev, IST8310_REG_CNTRL1, IST8310_ODR_SINGLE)) {
                 state = STATE_CHECK_STATUS;
                 status = 0;
+                pendingSample = false;
                 return true;
             }
+            pendingSample = true;
             state = STATE_TRIGGER_MEASUREMENT;
             return false;
 
         case STATE_TRIGGER_MEASUREMENT:
-            // Retry the trigger after STATE_READ_DATA couldn't start it
+            // Only report a fresh sample if STATE_READ_DATA deferred acknowledgment
+            // after reading valid data; timeout re-triggers must return false.
             if (busWriteRegisterStart(dev, IST8310_REG_CNTRL1, IST8310_ODR_SINGLE)) {
+                const bool reportSample = pendingSample;
+                pendingSample = false;
                 state = STATE_CHECK_STATUS;
                 status = 0;
-                return true;
+                return reportSample;
             }
             return false;
     }

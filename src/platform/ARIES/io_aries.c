@@ -155,11 +155,14 @@ void IOToggle(IO_t io)
         return;
     }
 
+    // Protect IORead() -> IOLo()/IOHi() against ISR preemption (e.g. Timer 2 probe on PA22)
+    uint32_t prev = thejas32_atomic_enter();
     if (IORead(io)) {
         IOLo(io);
     } else {
         IOHi(io);
     }
+    thejas32_atomic_exit(prev);
 }
 
 bool IORead(IO_t io)

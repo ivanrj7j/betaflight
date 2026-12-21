@@ -924,6 +924,8 @@ TEST_F(AriesSpiHwTest, RealGyroSpiReadRejectsTimedOutDataAndRecoversOnCompleteTr
         EXPECT_EQ(gyro.gyroADCRaw[0], 100);
         EXPECT_EQ(gyro.gyroADCRaw[1], -200);
         EXPECT_EQ(gyro.gyroADCRaw[2], 300);
+        // Advance past the SPI0 persistent-fault backoff window before the next probe/recovery attempt
+        thejas32_host_mcycle_advance(5000ULL * 100ULL);
     }
 
     THEJAS32_SPI(0).Status = THEJAS32_SPI_STAT_RX_COMPLETE | THEJAS32_SPI_STAT_TX_EMPTY;
@@ -975,6 +977,7 @@ TEST_F(AriesSpiHwTest, AuditDrv3_CheckedRegisterHelpersReportFailureAndRecover)
     EXPECT_EQ(rx[1], 0x5a);
 
     // Succeed on the register byte and first data byte, then stall the payload.
+    thejas32_host_mcycle_advance(25000ULL * 100ULL);
     static unsigned payloadWrites;
     payloadWrites = 0;
     THEJAS32_SPI(0).Status = THEJAS32_SPI_STAT_TX_EMPTY | THEJAS32_SPI_STAT_RX_COMPLETE;
@@ -991,6 +994,7 @@ TEST_F(AriesSpiHwTest, AuditDrv3_CheckedRegisterHelpersReportFailureAndRecover)
     expectReleasedBus();
     EXPECT_EQ(rx[1], 0x5a);
 
+    thejas32_host_mcycle_advance(25000ULL * 100ULL);
     THEJAS32_SPI(0).Status |= THEJAS32_SPI_STAT_RX_COMPLETE;
     THEJAS32_SPI(0).RxData = 0x47;
     EXPECT_TRUE(spiReadRegMskBufRB(&dev, tx, rx, 1));
@@ -998,6 +1002,115 @@ TEST_F(AriesSpiHwTest, AuditDrv3_CheckedRegisterHelpersReportFailureAndRecover)
     EXPECT_FALSE(spiIsBusy(&dev));
     EXPECT_EQ(rx[0], 0x47);
     EXPECT_EQ(rx[1], 0x5a);
+}
+
+// =============================================================================
+// Runtime Concurrency Audit Batch 5 — RT5-03 (ICM426xx Write-Error Propagation)
+// =============================================================================
+
+TEST_F(AriesSpiHwTest, AuditRt5_03_Icm426xxInit_ChecksSpiWriteFailuresInsteadOfProceeding)
+{
+    // Arrange: Inspect ICM426xx configuration path in accgyro_spi_icm426xx.c.
+    // ARIES SPI0 sets bus->transferFailed and releases CS on timeout, but
+    // void spiWriteReg() discards that failure and the next SPI submission clears
+    // transferFailed. icm426xxGyroInit() also returns void, leaving gyro_init.c
+    // unaware if bank-select, power-on, filter, or ODR writes failed.
+    static char icmSrc[32768];
+    static const char *const prefixes[] = { "../../", "../", "./", "../../../" };
+    bool loaded = false;
+    for (size_t i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]) && !loaded; i++) {
+        char path[512];
+        snprintf(path, sizeof(path), "%ssrc/main/drivers/accgyro/accgyro_spi_icm426xx.c", prefixes[i]);
+        FILE *f = fopen(path, "rb");
+        if (f) {
+            const size_t n = fread(icmSrc, 1, sizeof(icmSrc) - 1U, f);
+            icmSrc[n] = '\0';
+            fclose(f);
+            loaded = (n > 0U);
+        }
+    }
+    ASSERT_TRUE(loaded);
+
+    const char *initFn = strstr(icmSrc, "icm426xxGyroInit(");
+    const char *detectFn = strstr(icmSrc, "bool icm426xxSpiGyroDetect(");
+    ASSERT_TRUE(initFn != nullptr && detectFn != nullptr && initFn < detectFn);
+    const std::string initBody(initFn, static_cast<size_t>(detectFn - initFn));
+
+    // Count unchecked void spiWriteReg( calls inside icm426xxGyroInit().
+    unsigned uncheckedWrites = 0U;
+    for (size_t pos = initBody.find("spiWriteReg("); pos != std::string::npos;
+         pos = initBody.find("spiWriteReg(", pos + 12U)) {
+        uncheckedWrites++;
+    }
+    const bool checksWriteStatus = (uncheckedWrites == 0U) ||
+                                   (initBody.find("transferFailed") != std::string::npos) ||
+                                   (initBody.find("spiWriteRegRB(") != std::string::npos && uncheckedWrites == 0U);
+    EXPECT_TRUE(checksWriteStatus)
+        << "RT5-03: icm426xxGyroInit() still issues " << uncheckedWrites
+        << " unchecked void spiWriteReg() calls without checking spiWriteRegRB() or bus->transferFailed";
+
+    // Real-world flight consequence:
+    // A timed-out bank-select or power-on SPI write leaves the IMU misconfigured
+    // or powered down while firmware proceeds as though initialization succeeded.
+}
+
+// =============================================================================
+// Runtime Concurrency Audit Batch 7 — RT7-04 (SPI0 Persistent-Fault Backoff)
+// =============================================================================
+
+TEST_F(AriesSpiHwTest, AuditRt7_04_PersistentSpi0Fault_AppliesBackoffInsteadOfResettingEveryGyroTick)
+{
+    // Arrange: Configure SPIDEV_1 with a stuck SPI0 controller (RX_COMPLETE stays 0).
+    thejas32_host_reset_all();
+    IOInitGlobal();
+    thejas32_host_mcycle_set(1000000ULL);
+    spiPinConfig_t pins[SPIDEV_COUNT] = {};
+    pins[0].ioTagSck = DEFIO_TAG_E__PA5;
+    pins[0].ioTagMiso = DEFIO_TAG_E__PA6;
+    pins[0].ioTagMosi = DEFIO_TAG_E__PA7;
+    spiPinConfigure(pins);
+    spiInitDevice(SPIDEV_1);
+
+    busDevice_t bus{};
+    bus.busType = BUS_TYPE_SPI;
+    bus.busType_u.spi.instance = (spiResource_t *)THEJAS32_SPI_0_1_BASE;
+    alignas(2) uint8_t rx[16] = {};
+    uint8_t tx[16] = {};
+    gyroDev_t gyro{};
+    gyro.dev.bus = &bus;
+    gyro.dev.txBuf = tx;
+    gyro.dev.rxBuf = rx;
+    gyro.dev.busType_u.spi.csnPin = IOGetByTag(DEFIO_TAG_E__PA8);
+    gyro.gyroModeSPI = GYRO_EXTI_NO_INT;
+
+    const uint32_t errorsBefore = spiDevice[SPIDEV_1].errorCount;
+    THEJAS32_SPI(0).Status = THEJAS32_SPI_STAT_TX_EMPTY;
+
+    // Act: Invoke 5 back-to-back reads at the nominal 8 kHz (125 us) gyro cadence.
+    for (unsigned tick = 0U; tick < 5U; ++tick) {
+        EXPECT_FALSE(mpuGyroReadSPI(&gyro));
+        thejas32_host_mcycle_advance(125ULL * 100ULL);
+    }
+    const uint32_t errorsDuringFault = spiDevice[SPIDEV_1].errorCount - errorsBefore;
+
+    // Assert: Persistent fault must trigger backoff instead of resetting SPI0 on
+    // every single 125 us gyro tick (5 calls must produce strictly fewer than 5 resets).
+    EXPECT_LT(errorsDuringFault, 5U)
+        << "RT7-04: Persistent SPI0 fault executed " << errorsDuringFault
+        << " full poll+reset recoveries across 5 consecutive 125 us gyro ticks with zero backoff";
+
+    // After backoff elapses and hardware recovers, reads must succeed again.
+    thejas32_host_mcycle_advance(50000ULL * 100ULL); // +50 ms
+    THEJAS32_SPI(0).Status = THEJAS32_SPI_STAT_RX_COMPLETE | THEJAS32_SPI_STAT_TX_EMPTY;
+    THEJAS32_SPI(0).RxData = 0x12U;
+    EXPECT_TRUE(mpuGyroReadSPI(&gyro));
+    for (int16_t axis : gyro.gyroADCRaw) {
+        EXPECT_EQ(axis, 0x1212);
+    }
+
+    // Real-world flight consequence:
+    // Without failure backoff, a stuck SPI0 controller burns ~5,000+ instructions
+    // of busy polling and reset on every 8 kHz gyro sample ahead of PID and RX.
 }
 
 // =============================================================================

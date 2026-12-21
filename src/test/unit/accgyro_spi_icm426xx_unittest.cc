@@ -255,6 +255,11 @@ uint16_t spiCalculateDivider(uint32_t)
 
 void spiWriteReg(const extDevice_t *, uint8_t, uint8_t) {}
 
+bool spiWriteRegRB(const extDevice_t *, uint8_t, uint8_t)
+{
+    return true;
+}
+
 uint8_t spiReadRegMsk(const extDevice_t *, uint8_t)
 {
     // Drives the WHO_AM_I detection loop in icm426xxSpiDetect (not exercised by these tests);

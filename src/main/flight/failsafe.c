@@ -189,12 +189,12 @@ void failsafeOnRxResume(void)
     failsafeState.rxLinkState = FAILSAFE_RXLINK_UP;                     // do so while rx link is up
 }
 
-void failsafeOnValidDataReceived(void)
-// runs, after prior a signal loss, immediately when packets are received or the BOXFAILSAFE switch is reverted
+void failsafeOnValidDataReceivedAt(uint32_t receivedAtMs)
+// Shared failsafe policy. RX channel validation calls this when valid data is applied.
 // rxLinkState will go RXLINK_UP immediately if BOXFAILSAFE goes back ON since receivingRxDataPeriodPreset is set to zero in that case
 // otherwise RXLINK_UP is delayed for the recovery period (failsafe_recovery_delay, default 500ms, 1-20, min 0.1s)
 {
-    failsafeState.validRxDataReceivedAt = millis();
+    failsafeState.validRxDataReceivedAt = receivedAtMs;
 
     if (failsafeState.validRxDataFailedAt == 0) {
         // after initialisation, we sometimes only receive valid packets, so validRxDataFailedAt will remain unset (0)
@@ -214,6 +214,11 @@ void failsafeOnValidDataReceived(void)
         // after the rxDataRecoveryPeriod, typically 1s after receiving valid data, clear RXLOSS in OSD and permit arming
         unsetArmingDisabled(ARMING_DISABLED_RX_FAILSAFE);
     }
+}
+
+void failsafeOnValidDataReceived(void)
+{
+    failsafeOnValidDataReceivedAt(millis());
 }
 
 void failsafeOnValidDataFailed(void)
