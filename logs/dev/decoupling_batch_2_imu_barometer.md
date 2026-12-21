@@ -98,3 +98,16 @@ Silicon invariants preserved:
 
 - **What went well:** Every software-fixable Batch 2 contract test turned GREEN, unchecked `spiWriteReg` vanished from the linked ELF, `none+none` saved `12.75 KB` cleanly, and all 6 builds passed `10/10` audit with `0` RVC.
 - **What could be better / honest limits:** Live ICM-42688P (`781.25 kHz` probe -> `12.5 MHz` run) and BMP388 (`16+5` trim + pressure) hardware verification remain pending until those sensors return. `HD2-04` Bank-0 multi-pin EXTI remains a true THEJAS32 hardware constraint.
+
+---
+
+## 7. Bare-Board Physical Silicon Capture (`com9_20261221_165131_proxy.log`)
+
+- **Capture:** `tempfiles/com9_20261221_165131_proxy.log` (`7,860` lines, `16:51:31.579 → 16:53:32.536`, `121.0 s`, bare ARIES v3.0 board with no external sensors attached).
+- **Verified Build:** `MSP_BUILD_INFO` confirmed `Dec 21 2026 16:41:46`, commit `9406053` (`ARV3` / `ARIESV3`) across both boots.
+- **Health (`53/53` `[DECODED HBHEX]` samples, `ok=1`):**
+  - Pre-reset (`ms 44366..93034`, `25` samples): `maxLoopUs = 2,318 µs`, `minSp = 0x00235D90`, `i2c0Err = 913..1,925`.
+  - Post-reset (`ms 2013..65507`, `28` samples): `maxLoopUs = 2,638 µs`, `minSp = 0x00235DF0`, `i2c0Err = 31..1,343`.
+  - `0` `[BAD CRC]`, `0` `[T2FRZ]`, `0` `[TRAP]`, `0` `[PANIC]`, `0` `[STRAY 0x02]`, `u1Err=0`, `u2Err=0`, `i2c2Err=0`, `spi3=0`.
+- **Note on 1 `[PROXY STALL]` (`L1833`, `17.75 s`):** Artifact of client disconnect (`16:52:18.537`), manual hardware reset (`L1574` `Bootloader, ver 1.0.0`), and reconnect (`16:52:28.516`) with `rxBadCrc=0 rejects=0`.
+- **Expected bare-board observations:** `[M10]` `rx=0 nav=0 fix=0 sats=0`, `189` `MSP_STATUS`/`MSP_STATUS_EX` replies with `sensors=0x0`, `[RX1]` `rx=0 crsf=0`, `[INA219]` `I2C_ERROR reads_ok=0` (`~20.8/s` `i2c0Err`, backoff queued in Batch 4), `3` normal `[MSP REJECT]` lines (`MSP2_GET_TEXT`, `MSP_SET_RTC`, `MSP_BEEPER_CONFIG`). Live IMU/baro wire checks and `MSP_SET_GPS_CONFIG` save/reboot remain pending.
