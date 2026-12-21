@@ -68,6 +68,12 @@ ARIES_BENCH_CLI ?= 1
 ifeq ($(filter $(ARIES_FLIGHT_MODE),BENCH LEAN_MSP MAVLINK_ONLY BENCH_DUAL_USB),)
   $(error Invalid ARIES_FLIGHT_MODE='$(ARIES_FLIGHT_MODE)'; expected BENCH, LEAN_MSP, MAVLINK_ONLY, or BENCH_DUAL_USB)
 endif
+# BEHAVIOR_FIX(GNSS-MAG-01): was accepting any value != 1 silently while C checked > 0; revert this commit to restore
+ifneq ($(ARIES_M10_GPS_BENCH),0)
+ifneq ($(ARIES_M10_GPS_BENCH),1)
+  $(error Invalid ARIES_M10_GPS_BENCH='$(ARIES_M10_GPS_BENCH)'; expected 0 or 1)
+endif
+endif
 ifeq ($(ARIES_M10_GPS_BENCH),1)
 ifeq ($(filter $(ARIES_FLIGHT_MODE),BENCH MAVLINK_ONLY BENCH_DUAL_USB),)
   $(error ARIES_M10_GPS_BENCH=1 requires BENCH, MAVLINK_ONLY, or BENCH_DUAL_USB)
