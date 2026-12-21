@@ -231,23 +231,42 @@ static void ensureUsbBenchTelemetryConfig(void)
 #endif
 
 #if defined(ARIES_GPS_BENCH_RECOVERY) && (ARIES_GPS_BENCH_RECOVERY > 0)
-    // Reclaim the two peripheral UARTs on a warm upload from another bench profile.
-    featureDisableImmediate(FEATURE_RX_PARALLEL_PWM | FEATURE_RX_PPM | FEATURE_RX_MSP | FEATURE_RX_SPI | FEATURE_RX_UDP);
-    featureEnableImmediate(FEATURE_GPS | FEATURE_RX_SERIAL);
-
+    // BEHAVIOR_FIX(GNSS-MAG-03): was unconditionally clobbering saved GPS/RX settings; revert this commit to restore
     rxConfig_t *rx = rxConfigMutable();
-    rx->rx_uart = SERIALRX_UART;
-    rx->serialrx_provider = SERIALRX_PROVIDER;
-    rx->serialrx_inverted = false;
-    rx->halfDuplex = false;
-
-    extern const gpsConfig_t pgResetTemplate_gpsConfig;
     gpsConfig_t *gps = gpsConfigMutable();
-    gps->gps_uart = pgResetTemplate_gpsConfig.gps_uart;
-    gps->gps_baud = pgResetTemplate_gpsConfig.gps_baud;
-    gps->provider = pgResetTemplate_gpsConfig.provider;
-    gps->autoConfig = pgResetTemplate_gpsConfig.autoConfig;
-    gps->autoBaud = pgResetTemplate_gpsConfig.autoBaud;
+    const bool needsBenchReclaim =
+#if defined(ARIES_BENCH_AUTO_RECOVER) && (ARIES_BENCH_AUTO_RECOVER > 0)
+        true;
+#else
+        !isSerialConfigValid()
+        || !featureIsEnabled(FEATURE_GPS)
+        || !featureIsEnabled(FEATURE_RX_SERIAL)
+        || (gps->gps_uart == SERIAL_PORT_NONE)
+        || (gps->gps_uart == MAVLINK_TELEMETRY_UART)
+#if defined(MSP_UART)
+        || (gps->gps_uart == MSP_UART)
+#endif
+        || (rx->rx_uart == SERIAL_PORT_NONE)
+        || rx->serialrx_inverted
+        || rx->halfDuplex;
+#endif
+    if (needsBenchReclaim) {
+        // Reclaim the two peripheral UARTs on a warm upload from another bench profile.
+        featureDisableImmediate(FEATURE_RX_PARALLEL_PWM | FEATURE_RX_PPM | FEATURE_RX_MSP | FEATURE_RX_SPI | FEATURE_RX_UDP);
+        featureEnableImmediate(FEATURE_GPS | FEATURE_RX_SERIAL);
+
+        rx->rx_uart = SERIALRX_UART;
+        rx->serialrx_provider = SERIALRX_PROVIDER;
+        rx->serialrx_inverted = false;
+        rx->halfDuplex = false;
+
+        extern const gpsConfig_t pgResetTemplate_gpsConfig;
+        gps->gps_uart = pgResetTemplate_gpsConfig.gps_uart;
+        gps->gps_baud = pgResetTemplate_gpsConfig.gps_baud;
+        gps->provider = pgResetTemplate_gpsConfig.provider;
+        gps->autoConfig = pgResetTemplate_gpsConfig.autoConfig;
+        gps->autoBaud = pgResetTemplate_gpsConfig.autoBaud;
+    }
 #endif
 
 #ifdef USE_TELEMETRY_PROVIDERS
