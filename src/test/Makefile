@@ -1761,7 +1761,8 @@ aries_dual_usb_mavlink_unittest_DEFINES := \
 aries_batch3_mavlink_contract_unittest_SRC := \
 		$(aries_dual_usb_mavlink_unittest_SRC)
 aries_batch3_mavlink_contract_unittest_DEFINES := \
-		$(aries_dual_usb_mavlink_unittest_DEFINES)
+		$(aries_dual_usb_mavlink_unittest_DEFINES) \
+		ARIES=1
 
 aries_batch3_sbus_handover_unittest_SRC := \
 		$(USER_DIR)/rx/sbus.c \
