@@ -59,7 +59,6 @@ HSE_VALUE    := 100000000
 ARIES_DEV_LOGGING ?= 0
 ARIES_PROBE_DEBUG ?= 0
 ARIES_M10_GPS_BENCH ?= 0
-ARIES_INA219_VBAT ?= 0
 ARIES_FLIGHT_MODE ?= BENCH
 ifeq ($(ARIES_FLIGHT_MODE),BENCH_DUAL_USB)
 ARIES_BENCH_CLI ?= 0
@@ -77,14 +76,6 @@ endif
 ifeq ($(ARIES_M10_GPS_BENCH),1)
 ifeq ($(filter $(ARIES_FLIGHT_MODE),BENCH MAVLINK_ONLY BENCH_DUAL_USB),)
   $(error ARIES_M10_GPS_BENCH=1 requires BENCH, MAVLINK_ONLY, or BENCH_DUAL_USB)
-endif
-endif
-ifneq ($(ARIES_INA219_VBAT),0)
-ifneq ($(ARIES_INA219_VBAT),1)
-  $(error Invalid ARIES_INA219_VBAT='$(ARIES_INA219_VBAT)'; expected 0 or 1)
-endif
-ifeq ($(filter $(ARIES_FLIGHT_MODE),BENCH BENCH_DUAL_USB),)
-  $(error ARIES_INA219_VBAT=1 requires BENCH or BENCH_DUAL_USB)
 endif
 endif
 # Use pure RV32I (no hardware mul/div): ET1031 (imp=0x80000004) drops mstatus.MIE and corrupts rd when an IRQ hits M-extension ops

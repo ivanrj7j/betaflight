@@ -8,6 +8,9 @@
 #            ARIES_BARO  := none | bmp388
 #   Batch 3: ARIES_RX    := none | crsf
 #            ARIES_TELEM := none | mavlink_usb | mavlink_uart1
+#   Batch 4: ARIES_VBAT  := ads1015 | ina219
+#            ARIES_CURR  := ads1015 | none
+#            ARIES_ESC   := pwm_400hz
 
 ARIES_GPS_CHOICES   := none m10_ubx ublox_auto
 ARIES_MAG_CHOICES   := none lis3mdl ist8310
@@ -15,6 +18,9 @@ ARIES_IMU_CHOICES   := none icm42688p
 ARIES_BARO_CHOICES  := none bmp388
 ARIES_RX_CHOICES    := none crsf
 ARIES_TELEM_CHOICES := none mavlink_usb mavlink_uart1
+ARIES_VBAT_CHOICES  := ads1015 ina219
+ARIES_CURR_CHOICES  := ads1015 none
+ARIES_ESC_CHOICES   := pwm_400hz
 
 # Legacy preset alias: map ARIES_M10_GPS_BENCH when explicit slot vars are unset.
 ifeq ($(ARIES_GPS),)
@@ -53,6 +59,44 @@ ARIES_TELEM := none
 endif
 endif
 
+# Legacy preset alias: map ARIES_VBAT <-> ARIES_INA219_VBAT without redefinition.
+ifeq ($(ARIES_VBAT),)
+  ARIES_INA219_VBAT ?= 0
+  ifneq ($(ARIES_INA219_VBAT),0)
+  ifneq ($(ARIES_INA219_VBAT),1)
+    $(error Invalid ARIES_INA219_VBAT='$(ARIES_INA219_VBAT)'; expected 0 or 1)
+  endif
+  endif
+  ifeq ($(ARIES_INA219_VBAT),1)
+    ARIES_VBAT := ina219
+  else
+    ARIES_VBAT := ads1015
+  endif
+else
+  ifeq ($(filter $(ARIES_VBAT),$(ARIES_VBAT_CHOICES)),)
+    $(error Invalid ARIES_VBAT='$(ARIES_VBAT)'; expected one of: $(ARIES_VBAT_CHOICES))
+  endif
+  ifeq ($(ARIES_VBAT),ina219)
+    ifeq ($(ARIES_INA219_VBAT),0)
+      $(error Conflict: ARIES_VBAT='ina219' conflicts with ARIES_INA219_VBAT='0')
+    endif
+    override ARIES_INA219_VBAT := 1
+  else
+    ifeq ($(ARIES_INA219_VBAT),1)
+      $(error Conflict: ARIES_VBAT='ads1015' conflicts with ARIES_INA219_VBAT='1')
+    endif
+    override ARIES_INA219_VBAT := 0
+  endif
+endif
+
+ifeq ($(ARIES_CURR),)
+ARIES_CURR := ads1015
+endif
+
+ifeq ($(ARIES_ESC),)
+ARIES_ESC := pwm_400hz
+endif
+
 # Fail-fast validation on unknown slot names (no silent fallback).
 ifeq ($(filter $(ARIES_GPS),$(ARIES_GPS_CHOICES)),)
   $(error Invalid ARIES_GPS='$(ARIES_GPS)'; expected one of: $(ARIES_GPS_CHOICES))
@@ -71,6 +115,20 @@ ifeq ($(filter $(ARIES_RX),$(ARIES_RX_CHOICES)),)
 endif
 ifeq ($(filter $(ARIES_TELEM),$(ARIES_TELEM_CHOICES)),)
   $(error Invalid ARIES_TELEM='$(ARIES_TELEM)'; expected one of: $(ARIES_TELEM_CHOICES))
+endif
+ifeq ($(filter $(ARIES_VBAT),$(ARIES_VBAT_CHOICES)),)
+  $(error Invalid ARIES_VBAT='$(ARIES_VBAT)'; expected one of: $(ARIES_VBAT_CHOICES))
+endif
+ifeq ($(filter $(ARIES_CURR),$(ARIES_CURR_CHOICES)),)
+  $(error Invalid ARIES_CURR='$(ARIES_CURR)'; expected one of: $(ARIES_CURR_CHOICES))
+endif
+ifeq ($(filter $(ARIES_ESC),$(ARIES_ESC_CHOICES)),)
+  $(error Invalid ARIES_ESC='$(ARIES_ESC)'; expected one of: $(ARIES_ESC_CHOICES))
+endif
+ifeq ($(ARIES_INA219_VBAT),1)
+ifeq ($(filter $(ARIES_FLIGHT_MODE),BENCH BENCH_DUAL_USB),)
+  $(error ARIES_INA219_VBAT=1 / ARIES_VBAT='ina219' requires BENCH or BENCH_DUAL_USB)
+endif
 endif
 
 # Fail-fast UART1 / flight-mode ownership gates (HD3-01 / HD3-07).
@@ -188,4 +246,23 @@ else ifeq ($(ARIES_TELEM),mavlink_uart1)
       -DARIES_TELEM_MAVLINK_UART1=1 \
       -DMAVLINK_TELEMETRY_UART=SERIAL_PORT_USART1 \
       -DMAVLINK_TELEMETRY_BAUD=BAUD_57600
+endif
+
+# --- Slot: ARIES_VBAT (Batch 4 — ADS1015 vs INA219) ---
+ifeq ($(ARIES_VBAT),ina219)
+  ARIES_REGISTRY_FLAGS += -DARIES_VBAT_INA219=1
+else ifeq ($(ARIES_VBAT),ads1015)
+  ARIES_REGISTRY_FLAGS += -DARIES_VBAT_ADS1015=1
+endif
+
+# --- Slot: ARIES_CURR (Batch 4 — ADS1015 vs none) ---
+ifeq ($(ARIES_CURR),ads1015)
+  ARIES_REGISTRY_FLAGS += -DARIES_CURR_ADS1015=1
+else ifeq ($(ARIES_CURR),none)
+  ARIES_REGISTRY_FLAGS += -DARIES_CURR_NONE=1
+endif
+
+# --- Slot: ARIES_ESC (Batch 4 — Timer 1 soft-PWM 400 Hz) ---
+ifeq ($(ARIES_ESC),pwm_400hz)
+  ARIES_REGISTRY_FLAGS += -DARIES_ESC_PWM_400HZ=1
 endif

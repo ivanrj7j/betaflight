@@ -33,7 +33,7 @@ def main():
     parser.add_argument("-j", "--jobs", type=int, default=4, help="Parallel make jobs (default: 4).")
     parser.add_argument("--flight-mode", default="BENCH_DUAL_USB",
                         choices=["BENCH", "LEAN_MSP", "MAVLINK_ONLY", "BENCH_DUAL_USB"])
-    parser.add_argument("--ina219", choices=["0", "1"], default="1")
+    parser.add_argument("--ina219", choices=["0", "1"], default=None)
     parser.add_argument("--cli", choices=["0", "1"], default="0")
     parser.add_argument("--probe", choices=["0", "1"], default="1")
     parser.add_argument("--dev-log", choices=["0", "1"], default="0")
@@ -49,6 +49,12 @@ def main():
         parser.add_argument("--rx", choices=choices["ARIES_RX"], default=None)
     if "ARIES_TELEM" in choices:
         parser.add_argument("--telem", choices=choices["ARIES_TELEM"], default=None)
+    if "ARIES_VBAT" in choices:
+        parser.add_argument("--vbat", choices=choices["ARIES_VBAT"], default=None)
+    if "ARIES_CURR" in choices:
+        parser.add_argument("--curr", choices=choices["ARIES_CURR"], default=None)
+    if "ARIES_ESC" in choices:
+        parser.add_argument("--esc", choices=choices["ARIES_ESC"], default=None)
     args = parser.parse_args()
 
     if args.list:
@@ -59,11 +65,15 @@ def main():
     make_vars = [
         "TARGET=ARIESV3",
         f"ARIES_FLIGHT_MODE={args.flight_mode}",
-        f"ARIES_INA219_VBAT={args.ina219}",
         f"ARIES_BENCH_CLI={args.cli}",
         f"ARIES_PROBE_DEBUG={args.probe}",
         f"ARIES_DEV_LOGGING={args.dev_log}",
     ]
+    vbat_arg = getattr(args, "vbat", None)
+    if vbat_arg is None:
+        make_vars.append(f"ARIES_INA219_VBAT={args.ina219 if args.ina219 is not None else '1'}")
+    elif args.ina219 is not None:
+        make_vars.append(f"ARIES_INA219_VBAT={args.ina219}")
     for slot_arg, make_var in (
         ("gps", "ARIES_GPS"),
         ("mag", "ARIES_MAG"),
@@ -71,6 +81,9 @@ def main():
         ("baro", "ARIES_BARO"),
         ("rx", "ARIES_RX"),
         ("telem", "ARIES_TELEM"),
+        ("vbat", "ARIES_VBAT"),
+        ("curr", "ARIES_CURR"),
+        ("esc", "ARIES_ESC"),
     ):
         val = getattr(args, slot_arg, None)
         if val is not None:
