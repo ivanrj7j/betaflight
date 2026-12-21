@@ -428,7 +428,9 @@
 #define USE_UART1
 #define UART1_TX_PIN            PB2
 #define UART1_RX_PIN            PB3
+#if !defined(ARIES_RX_NONE)
 #define SERIALRX_UART           SERIAL_PORT_USART1
+#endif
 
 // Auxiliary UART2 Controller (0x10000300, IRQ 2, dedicated SoC pins 106/105 on Header J5_2/1)
 #define USE_UART2
@@ -467,13 +469,14 @@
 #define ACC_1_ALIGN             CW0_DEG
 
 // Receiver protocol selection for the device connected to the target UART
-#if defined(ARIES_RX_NONE)
-#undef USE_SERIALRX
-#undef USE_SERIALRX_CRSF
-#else
-#ifndef USE_SERIALRX
 #define USE_SERIALRX
+#if defined(ARIES_RX_NONE)
+#undef USE_SERIALRX_CRSF
+#define SERIALRX_PROVIDER       SERIALRX_NONE
+#ifndef DEFAULT_RX_FEATURE
+#define DEFAULT_RX_FEATURE      0
 #endif
+#else
 #ifndef USE_SERIALRX_CRSF
 #define USE_SERIALRX_CRSF
 #endif
