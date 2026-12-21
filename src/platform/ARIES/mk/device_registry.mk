@@ -169,7 +169,9 @@ ifeq ($(ARIES_RX),none)
   MCU_EXCLUDES += rx/crsf.c
   ARIES_REGISTRY_FLAGS += -DARIES_RX_NONE=1
 else ifeq ($(ARIES_RX),crsf)
-  ARIES_REGISTRY_FLAGS += -DUSE_SERIALRX -DUSE_SERIALRX_CRSF -DARIES_RX_CRSF=1
+  # common_pre.h defines USE_SERIALRX and USE_SERIALRX_CRSF unconditionally;
+  # pass only ARIES_RX_CRSF to avoid -Werror redefinition warnings.
+  ARIES_REGISTRY_FLAGS += -DARIES_RX_CRSF=1
 endif
 
 # --- Slot: ARIES_TELEM (Batch 3 — USB mux vs dedicated UART1 MAVLink) ---
