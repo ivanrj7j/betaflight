@@ -556,7 +556,14 @@ static float commandedAltitudeM(const positionEstimate3d_t *est)
 #ifndef USE_WING
 static float brakingDecelMps2(float angleDeg)
 {
-    return G_ACCELERATION * tanf(DEGREES_TO_RADIANS(fmaxf(angleDeg, FP_BRAKE_MIN_ANGLE_DEG)));
+    const float angleRad = DEGREES_TO_RADIANS(fmaxf(angleDeg, FP_BRAKE_MIN_ANGLE_DEG));
+#ifdef ARIES_CUTDOWN
+    float sine, cosine;
+    sincosf_approx(angleRad, &sine, &cosine);
+    return G_ACCELERATION * (sine / cosine);
+#else
+    return G_ACCELERATION * tanf(angleRad);
+#endif
 }
 
 static float rescueStopMaxAngleDeg(void)

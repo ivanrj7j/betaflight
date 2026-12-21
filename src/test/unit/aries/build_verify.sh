@@ -17,7 +17,7 @@ echo "======================================================================"
 # 1. Active Branch Verification
 ACTIVE_BRANCH=$(git branch --show-current)
 echo -n "[Audit 1/10] Git Branch Check: "
-if [ "$ACTIVE_BRANCH" != "rebuild" ] && [ "$ACTIVE_BRANCH" != "rebuild-after" ] && [ "$ACTIVE_BRANCH" != "temp/debug-probe-restore" ] && [ "$ACTIVE_BRANCH" != "optimization/nidar-v2-2-footprint-and-nav" ] && [ "$ACTIVE_BRANCH" != "optimization/m10-gps-betaflight-test" ] && [ "$ACTIVE_BRANCH" != "optimization/hardware-decoupling" ]; then
+if [ "$ACTIVE_BRANCH" != "rebuild" ] && [ "$ACTIVE_BRANCH" != "rebuild-after" ] && [ "$ACTIVE_BRANCH" != "temp/debug-probe-restore" ] && [ "$ACTIVE_BRANCH" != "optimization/nidar-v2-2-footprint-and-nav" ] && [ "$ACTIVE_BRANCH" != "optimization/m10-gps-betaflight-test" ] && [ "$ACTIVE_BRANCH" != "optimization/hardware-decoupling" ] && [ "$ACTIVE_BRANCH" != "optimization/navigation" ]; then
     echo "FAIL (Branch is '$ACTIVE_BRANCH'; use a permitted rebuild or optimization branch!)"
     exit 1
 fi

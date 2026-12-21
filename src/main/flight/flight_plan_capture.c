@@ -53,6 +53,7 @@ static waypoint_t pending;            // sampled at press, committed at release
 static bool pendingValid = false;
 static bool pressAccepted = false;    // press happened somewhere edits are allowed
 
+#if !defined(ARIES_CUTDOWN) || defined(USE_OSD)
 static char msgText[16];
 static timeUs_t msgExpireUs = 0;
 static bool msgValid = false;
@@ -63,6 +64,9 @@ static void setMessage(timeUs_t currentTimeUs, const char *fmt, int index)
     msgExpireUs = currentTimeUs + FP_CAPTURE_MSG_TIME_US;
     msgValid = true;
 }
+#else
+#define setMessage(...) ((void)0)
+#endif
 
 // Edits are refused while the executor owns the plan: appending behind a
 // flying mission or deleting the leg being flown would corrupt its index.
@@ -131,6 +135,7 @@ void flightPlanCaptureUpdate(timeUs_t currentTimeUs, bool switchActive, bool cha
 
 const char *flightPlanCaptureOsdMessage(void)
 {
+#if !defined(ARIES_CUTDOWN) || defined(USE_OSD)
     if (!msgValid) {
         return NULL;
     }
@@ -139,6 +144,9 @@ const char *flightPlanCaptureOsdMessage(void)
         return NULL;
     }
     return msgText;
+#else
+    return NULL;
+#endif
 }
 
 #ifdef UNIT_TEST
@@ -149,8 +157,10 @@ void flightPlanCaptureResetForTest(void)
     deleteFired = false;
     pendingValid = false;
     pressAccepted = false;
+#if !defined(ARIES_CUTDOWN) || defined(USE_OSD)
     msgValid = false;
     msgExpireUs = 0;
+#endif
 }
 #endif
 

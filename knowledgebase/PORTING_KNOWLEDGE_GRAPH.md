@@ -470,6 +470,9 @@ graph LR
         E27["27_Competition_Footprint_Followup (1,744 B flag saving, 4,688 B catalog pool)"]
         E28["28_ARIES_Linked_Hardware_Drivers (1,568 B ADC consumer delta)"]
         E29["29_ARIES_Object_Removal (185 relinks, 56 unchanged, 480 B recovered)"]
+        B_CUTDOWN["Combined navigation cutdown (246,656 B SRAM, 1,152 B free, bench pending)"]
+        B_CUTDOWN_NO_LOGS["Cutdown no-logs bench comparison (15,264 B SRAM saved)"]
+        B_GROUND_LOG["MAVLink ground logger (232,320 B SRAM, concurrent clients and MP Fast Write verified on bench)"]
         B_CLI_OFF["CLI and Blackbox build verification (43,216 B CLI delta, 12/12 ELF pass)"]
         B_I2C0_TDD["Phase 10 combined INA219, IST8310 and ER8 bench, user-confirmed pass"]
     end
@@ -622,6 +625,10 @@ graph LR
     E28 --> M7 & M8 & M9 & M10
     E28 --> E29
     E29 --> M1 & M2 & M5 & M10
+    E29 --> B_CUTDOWN
+    B_CUTDOWN --> B_CUTDOWN_NO_LOGS
+    B_CUTDOWN_NO_LOGS --> B_GROUND_LOG
+    B_GROUND_LOG --> M10
     B_M10 -. separate bench context .-> OP7
 ```
 
@@ -660,6 +667,7 @@ The following matrix synthesizes the line-by-line technical audits conducted on 
 | **[E27](codebase_evaluations/27_EVAL_COMPETITION_FOOTPRINT_FOLLOWUP.md)** | Competition profile, MSP catalog, inlining, waypoint feedback and telemetry transport | Source attribution and isolated linker comparisons | MSP enum validation retains a 4,688 B CLI catalog. RC waypoint capture retains a formatter with OSD disabled. | Keep protocol and mission contracts while splitting data and testing the linked code size of each change. | Flag-only result saves 1,744 B and remains 16,352 B over. Source opportunities remain unimplemented. |
 | **[E28](codebase_evaluations/28_EVAL_ARIES_LINKED_HARDWARE_DRIVERS.md)** | Device registry, ADC voltage/current, I2C descriptors, SPI IMU and PWM driver attribution | Whole-image linker and DWARF evidence | Active sensors are single-selected. ADS1015 remains with INA219 because ADC consumers are still enabled. | Resolve battery ownership, preserve required current/RSSI paths, and specialize fixed hardware only after confirming interfaces. | Removing the ADC path for INA219-only saves 1,568 B. The result still exceeds the combined navigation SRAM limit. |
 | **[E29](codebase_evaluations/29_EVAL_ARIES_OBJECT_REMOVAL.md)** | Every explicit object in the combined navigation link, toolchain archive members and registration data | 185 individual omission trials and three combined relinks | 56 objects can go with byte-identical allocated output. 123 omissions lose required dependencies, including startup. | Exclude four target-specific dead or unused configuration objects after validating trap routing and retained configuration. | Four together recover 480 B. Diagnostic placement remains 265,424 B, 17,616 B above the cap. |
+| **[Ground logger](../logs/dev/phase_10_mavlink_ground_logger.md)** | COM proxy journal and cutdown MAVLink streams | 9/10 for bounded passive capture and reuse of the scheduler | Logging off frees 15,264 B of SRAM and leaves telemetry coverage gaps. | Capture both directions and add sampled IMU, PWM commands, and numeric failsafe phase. | Ground profile saves 14,336 B SRAM versus SPI3. Windows bench captures confirm concurrent clients and exact read-back of three and five absolute-altitude mission items. Flight verification pending. |
 | **[A01](code_audit/01_ACTIVE_REBUILD_BRANCH_AUDIT.md)** | `src/platform/ARIES/` | 8 Scored | Background transmit hook `thejas32_uart_poll_tx` uncalled; mutable VTable in `.bss`; 921.6k baud clock divisor error (3.12%). | Call `thejas32_uart_poll_tx` from serial task; move VTable to `const` in `.rodata`; clamp logging baud rates. | **Quality Audit Complete**: All 11 findings resolved (pins, 32-bit memory copy, CTZ, parity, VTable in `.rodata`, poll hook, baud docs, Makefile fallback); 72/72 tests passing. |
 | **[A02](code_audit/02_WORKING_TREE_REVIEW_AND_TECHNICAL_DEBT.md)** | Working Tree Integration & Debt Ledger | 7 Scored | Non-atomic `uartIrqHandler` call in generic `serial_uart.c` races with hardware ISR; unneeded `IIR` read in polled reception. | Wrap in `ATOMIC_BLOCK`; actively clamp 921.6k baud; map `persistentObjects` to `.noinit` section. | **All 7 Findings & 3 Rot-Risk Debts Resolved**: Wrapped `uartIrqHandler` in `ATOMIC_BLOCK(NVIC_PRIO_MAX)`; purged redundant `IIR` read; clamped baud rates $> 460.8\text{k}$ to $420\text{k}$; mapped `persistentObjects` to `.noinit` (NOLOAD); unified `__ctzsi2` in `system.c`; 10/10 debts managed; 138/138 tests pass across 13 suites. |
 | **[A03](code_audit/03_WHOLE_REPO_SENIOR_DEV_AUDIT.md)** | Whole-Repository Quality Audit & Architecture Hardening | 7 Scored | Hardcoded 8N1 in `serial_uart_aries.c` ignores `options` parameter; unhandled IRQs in `handle_trap` risk infinite trap storms. | Dynamically configure LCR parity/stop bits; mask unhandled IRQs with `INTR_EN &= ~(1UL << i)`; add 1000ms CLI exit cooldown. | **Senior Developer Audit Complete**: 8 actionable findings cataloged; single-heartbeat bounce resolved on hardware (`phase13.5.txt`); 139/139 unit tests pass across 13 suites. |

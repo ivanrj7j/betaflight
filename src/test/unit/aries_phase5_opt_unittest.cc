@@ -130,7 +130,6 @@ extern "C" {
         SERIAL_PORT_USART2,
 #endif
     };
-    const lookupTableEntry_t lookupTables[] = { { nullptr, 0 } };
     const char pidNames[] = "ROLL\0PITCH\0YAW\0LEVEL\0";
     const uint8_t voltageMeterADCtoIDMap[MAX_VOLTAGE_SENSOR_ADC] = { 0 };
     const uint8_t supportedVoltageMeterCount = 0;
@@ -595,6 +594,28 @@ TEST_F(AriesPhase5OptTest, Test_03_LeanMspRuntime_RealMspConfiguratorHandshakeSt
     EXPECT_EQ(s_eepromWrites, 1U);
     EXPECT_EQ(invokeMspCommand(MSP_DEBUG, {}, reply), MSP_RESULT_ACK);
     EXPECT_EQ(invokeMspCommand(MSP_REBOOT, {}, reply), MSP_RESULT_ACK);
+}
+
+TEST_F(AriesPhase5OptTest, CutdownMspUsesEnumBoundsWithoutCliStrings)
+{
+    std::vector<uint8_t> reply;
+    std::vector<uint8_t> config = { 15, 10, 0xb0, 0x04, 1, 5, 0, 1 };
+    ASSERT_EQ(lookupTables[TABLE_FAILSAFE].values, nullptr);
+    ASSERT_EQ(lookupTables[TABLE_FAILSAFE_SWITCH_MODE].values, nullptr);
+
+    ASSERT_EQ(invokeMspCommand(MSP_SET_FAILSAFE_CONFIG, config, reply), MSP_RESULT_ACK);
+    ASSERT_EQ(invokeMspCommand(MSP_FAILSAFE_CONFIG, {}, reply), MSP_RESULT_ACK);
+    ASSERT_EQ(reply.size(), config.size());
+    EXPECT_EQ(reply[4], 1);
+    EXPECT_EQ(reply[7], 1);
+
+    config[4] = 255;
+    config[7] = 255;
+    ASSERT_EQ(invokeMspCommand(MSP_SET_FAILSAFE_CONFIG, config, reply), MSP_RESULT_ACK);
+    ASSERT_EQ(invokeMspCommand(MSP_FAILSAFE_CONFIG, {}, reply), MSP_RESULT_ACK);
+    ASSERT_EQ(reply.size(), config.size());
+    EXPECT_EQ(reply[4], 2);
+    EXPECT_EQ(reply[7], 2);
 }
 
 // =============================================================================

@@ -781,9 +781,13 @@ class ProtocolFrameStream:
         self.pending = bytearray()
         self.last_read = None
 
-    def feed(self, data):
-        now = time.monotonic()
-        if self.last_read is not None and now - self.last_read >= 0.1:
+    def fragment_expired(self, now):
+        return bool(self.pending) and self.last_read is not None and now - self.last_read >= 0.1
+
+    def feed(self, data, now=None):
+        if now is None:
+            now = time.monotonic()
+        if self.fragment_expired(now):
             self.pending.clear()
         self.last_read = now
         self.pending.extend(data)
@@ -924,6 +928,7 @@ class SerialBetaflightProxy:
         port_lister=None,
         retry_interval=0.5,
         dual_usb=False,
+        mavlink_logger=None,
     ):
         self.target_port = normalize_serial_port(target_port) or DEFAULT_SERIAL_PORT
         self.target_baud = int(target_baud)
@@ -949,6 +954,7 @@ class SerialBetaflightProxy:
         self.active_client = None
         self.protocol_clients = {}
         self.serial_frames = ProtocolFrameStream() if dual_usb else None
+        self.mavlink_logger = mavlink_logger
 
     def get_active_serial(self):
         with self.ser_state_lock:
@@ -1041,16 +1047,24 @@ class SerialBetaflightProxy:
         ser, port, _ = self.get_active_serial()
         if ser is None:
             target_port, _ = self.get_target()
+            if self.mavlink_logger is not None:
+                self.mavlink_logger.event("serial_tx_unavailable", port=target_port, source=source_label, byte_count=len(data))
             self.log_traffic(f"TX DROPPED (NO SERIAL {target_port}) <- {source_label}", data)
             return False
 
         self.log_traffic(f"TX({port}) <- {source_label}", data)
         try:
             with self.ser_write_lock:
-                ser.write(data)
+                written = ser.write(data)
+                if self.mavlink_logger is not None:
+                    self.mavlink_logger.capture("TX", data[:written])
+                if written is not None and written != len(data):
+                    raise OSError(f"Short serial write ({written}/{len(data)} bytes)")
                 ser.flush()
             return True
         except Exception as exc:
+            if self.mavlink_logger is not None:
+                self.mavlink_logger.event("serial_tx_error", port=port, source=source_label, error=str(exc), byte_count=len(data))
             self.log_event(f"[SERIAL WRITE ERROR] {port}: {exc}")
             with self.ser_state_lock:
                 self.reconnect_requested = True
@@ -1107,6 +1121,8 @@ class SerialBetaflightProxy:
             self.active_port = None
             self.active_baud = None
         if ser is not None:
+            if self.mavlink_logger is not None:
+                self.mavlink_logger.event("serial_disconnected")
             try:
                 ser.close()
             except Exception:
@@ -1143,6 +1159,8 @@ class SerialBetaflightProxy:
                             self.reconnect_requested = True
                             new_ser.close()
                             continue
+                        if self.mavlink_logger is not None:
+                            self.mavlink_logger.event("serial_connected", port=target_port, baud=target_baud)
                         self.ser = new_ser
                         self.active_port = target_port
                         self.active_baud = target_baud
@@ -1181,6 +1199,8 @@ class SerialBetaflightProxy:
                         time.sleep(0.001)
 
                 data = bytes(buf)
+                if self.mavlink_logger is not None:
+                    self.mavlink_logger.capture("RX", data)
                 self.log_traffic("RX", data)
 
                 self.forward_serial_data(data)
@@ -1501,6 +1521,11 @@ def parse_args():
         help="Also serve Mission Planner on a separate raw TCP port for shared MSP/MAVLink firmware",
     )
     p.add_argument(
+        "--mavlink-log",
+        action="store_true",
+        help="Save a bidirectional MAVLink flight journal (mavlink_flight.jsonl, requires pymavlink)",
+    )
+    p.add_argument(
         "--log-dir",
         default=None,
         help="Parent directory for per-session log folders (default: scripts/proxy_logs/)",
@@ -1573,6 +1598,16 @@ def main():
 
     raw_f = open(raw_path, "wb") if raw_path else None
     with open(log_path, "wb") as log_f:
+        mavlink_logger = None
+        if args.mavlink_log:
+            from mavlink_ground_logger import MavlinkGroundLogger
+
+            try:
+                mavlink_logger = MavlinkGroundLogger(
+                    os.path.join(session_dir, "mavlink_flight.jsonl"), ProtocolFrameStream,
+                )
+            except (ImportError, OSError) as exc:
+                sys.exit(f"Could not open MAVLink flight journal: {exc}. Install pymavlink if missing.")
         proxy = SerialBetaflightProxy(
             initial_port,
             args.baud,
@@ -1582,6 +1617,7 @@ def main():
             quiet_hex=args.quiet_hex,
             stall_sec=args.stall_sec,
             dual_usb=with_mavlink,
+            mavlink_logger=mavlink_logger,
         )
         proxy.log_event(
             f"[PROXY READY] Target={initial_port} @ {args.baud} | Folder={session_dir} | Log={log_path}"
@@ -1594,6 +1630,8 @@ def main():
         )
         if with_mavlink:
             proxy.log_event(f"[CONNECT URL] Mission Planner (TCP): {args.listen_host}:{args.mavlink_port}")
+        if mavlink_logger is not None:
+            proxy.log_event(f"[MAVLINK JOURNAL] {mavlink_logger.path}")
         proxy.log_event(
             "[COMMANDS] :ports | :port COM5 / usb0 | :stats | :ring | :debug | :clear | Ctrl+C to quit"
         )
@@ -1625,7 +1663,13 @@ def main():
             wd_thread.join(timeout=1.0)
             if raw_f is not None:
                 raw_f.close()
-            print(f"\n{format_saved_logs_summary([log_path, raw_path])}", flush=True)
+            mavlink_path = None
+            if mavlink_logger is not None:
+                error = mavlink_logger.close()
+                mavlink_path = mavlink_logger.path
+                if error:
+                    proxy.log_event(f"[MAVLINK JOURNAL INCOMPLETE] {error}")
+            print(f"\n{format_saved_logs_summary([log_path, raw_path, mavlink_path])}", flush=True)
 
 
 if __name__ == "__main__":

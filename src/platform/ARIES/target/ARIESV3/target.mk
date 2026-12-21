@@ -12,6 +12,11 @@ TARGET_FLASH_SIZE := 256
 # Memory-bounded linker script binding (Ground Truth 2: 248 KB SRAM budget)
 LD_SCRIPT         := $(PLATFORM_DIR)/link/aries_v3.ld
 
+ifeq ($(ARIES_CUTDOWN),1)
+# ARIES uses its own trap handler. These parameter groups describe disabled peripherals.
+MCU_EXCLUDES += fc/faults.c pg/rcdevice.c pg/serial_uart.c pg/vcd.c
+endif
+
 # Modular Subsystem Pruning for ARIES v3.0 (Ground Truth 2: <= 248 KB SRAM ceiling)
 # Exact source paths from mk/source.mk for subsystems not present on ARIES v3.0.
 MCU_EXCLUDES += \

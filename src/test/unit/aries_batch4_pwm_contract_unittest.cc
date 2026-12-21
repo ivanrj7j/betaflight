@@ -25,6 +25,7 @@ extern "C" {
 #include "drivers/pwm_output.h"
 #include "pg/motor.h"
 #include "platform/ARIES/io_def_generated.h"
+#include "platform/pwm_motor_aries.h"
 #include "aries_host_mmio.h"
 
 uint8_t thejas32_pwm_diag_get_motor_count(void);
@@ -107,6 +108,24 @@ TEST_F(Batch4PwmContractTest, Hd4_10_NonPwmProtocolRejected_BoundsClamped_AndEme
     ASSERT_NE(THEJAS32_TIMER(1).Control & 0x01U, 0U);
     ariesPwmEmergencyStop();
     EXPECT_EQ(THEJAS32_TIMER(1).Control & 0x01U, 0U);
+}
+
+TEST_F(Batch4PwmContractTest, GroundLoggerReadsRoundedClampedCommandAndZeroWhenDisabled)
+{
+    ASSERT_TRUE(motorPwmDevInit(&dev, &cfg, 1000));
+    ASSERT_TRUE(dev.vTable->enable());
+    dev.vTable->write(0, 900.0f);
+    dev.vTable->write(1, 1200.75f);
+    dev.vTable->write(2, 2300.0f);
+    EXPECT_EQ(ariesPwmMotorCommandUs(0), 1000U);
+    EXPECT_EQ(ariesPwmMotorCommandUs(1), 1201U);
+    EXPECT_EQ(ariesPwmMotorCommandUs(2), 2000U);
+    EXPECT_EQ(ariesPwmMotorCommandUs(4), 0U);
+
+    dev.vTable->shutdown();
+    for (unsigned index = 0; index < dev.count; ++index) {
+        EXPECT_EQ(ariesPwmMotorCommandUs(index), 0U);
+    }
 }
 
 TEST_F(Batch4PwmContractTest, RealLogReplay_MotorSlidersStressAndPhase16Bench)

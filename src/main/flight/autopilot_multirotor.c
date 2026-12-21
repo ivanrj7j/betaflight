@@ -658,8 +658,13 @@ void sticksSetTargetVelocity(void)
     const float stickRoll  = getSetpointRate(ROLL)  * velocityGainRoll;
 
     const float headingRad = DECIDEGREES_TO_RADIANS(attitude.values.yaw);
+#ifdef ARIES_CUTDOWN
+    float sinYaw, cosYaw;
+    sincosf_approx(headingRad, &sinYaw, &cosYaw);
+#else
     const float cosYaw = cosf(headingRad);
     const float sinYaw = sinf(headingRad);
+#endif
     targetVelocity.v[EF_NORTH] = (stickPitch * cosYaw) - (stickRoll * sinYaw);
     targetVelocity.v[EF_EAST]  = (stickPitch * sinYaw) + (stickRoll * cosYaw);
 }
@@ -1393,8 +1398,12 @@ bool positionControl(void)
     vector2_t headingV;
     vector2_t angleV;
 
+#ifdef ARIES_CUTDOWN
+    sincosf_approx(headingRad, &headingV.v[EF_EAST], &headingV.v[EF_NORTH]);
+#else
     headingV.v[EF_EAST]  = sinf(headingRad);
     headingV.v[EF_NORTH] = cosf(headingRad);
+#endif
     angleV.v[AI_PITCH] = vector2Dot(&headingV, &pidSumVectorEF);
     angleV.v[AI_ROLL]  = vector2Cross(&headingV, &pidSumVectorEF);
 

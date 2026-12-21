@@ -425,7 +425,9 @@
 #define MAVLINK_TELEMETRY_BAUD  BAUD_115200
 #endif
 // Phase 10: Onboard SPI3 (0x10200200, U5 AT25SF161) async binary flight logger
+#ifndef USE_ARIES_MAVLINK_GROUND_LOG
 #define USE_ARIES_SPI3_LOGGER
+#endif
 #define USE_UART_POLLED_DRAIN
 #define UART_TX_BUFFER_SIZE     1024
 #define UART1_TX_BUFFER_SIZE    128

@@ -186,7 +186,11 @@ static void sensorUpdate(void)
 
     rescueState.sensor.aircraftHeadingDeg = DECIDEGREES_TO_DEGREES(attitude.values.yaw); // for debugs only
     if (rescueState.sensor.distanceToHomeCm > GPS_RESCUE_ACCEPT_RADIUS) {
+#ifdef ARIES_CUTDOWN
+        rescueState.intent.targetHeadingDeg = RADIANS_TO_DEGREES(atan2_approx(
+#else
         rescueState.intent.targetHeadingDeg = RADIANS_TO_DEGREES(atan2f(
+#endif
             -rescueState.sensor.currentPositionV.v[EF_EAST],
             -rescueState.sensor.currentPositionV.v[EF_NORTH]));
 

@@ -26,6 +26,7 @@
 
 #ifdef USE_BARO
 
+#include "build/build_config.h"
 #include "build/debug.h"
 
 #include "common/maths.h"
@@ -435,9 +436,38 @@ bool isBaroReady(void)
     return baroReady;
 }
 
-static float pressureToAltitude(const float pressure)
+STATIC_UNIT_TESTED float pressureToAltitude(const float pressure)
 {
+#ifdef ARIES_CUTDOWN
+    // The caller admits only positive pressure samples. Normalize the pressure
+    // ratio to keep the logarithm series in a narrow interval around one.
+    union { float value; uint32_t bits; } ratio = { .value = pressure / 101325.0f };
+    const float logTwo = 0.693147181f;
+    int exponent = (int)(ratio.bits >> 23) - 127;
+    ratio.bits = (ratio.bits & 0x007fffffu) | 0x3f800000u;
+    if (ratio.value > 1.414213562f) {
+        ratio.value *= 0.5f;
+        exponent++;
+    }
+
+    const float z = (ratio.value - 1.0f) / (ratio.value + 1.0f);
+    const float zSquared = z * z;
+    const float logRatio = (float)exponent * logTwo + 2.0f * z *
+        (1.0f + zSquared * (1.0f / 3.0f + zSquared * (1.0f / 5.0f +
+        zSquared * (1.0f / 7.0f + zSquared * (1.0f / 9.0f)))));
+    const float powerLog = 0.190295f * logRatio;
+    const float baseTwoPower = powerLog * 1.442695041f;
+    const int scale = (int)(baseTwoPower + (baseTwoPower < 0.0f ? -0.5f : 0.5f));
+    const float r = powerLog - (float)scale * logTwo;
+
+    // Evaluate exp(r) - 1 directly to retain resolution near standard pressure.
+    const float expMinusOne = r * (1.0f + r * (1.0f / 2.0f + r * (1.0f / 6.0f +
+        r * (1.0f / 24.0f + r * (1.0f / 120.0f + r * (1.0f / 720.0f + r * (1.0f / 5040.0f)))))));
+    const union { uint32_t bits; float value; } factor = { .bits = (uint32_t)(scale + 127) << 23 };
+    return ((1.0f - factor.value) - factor.value * expMinusOne) * 4433000.0f;
+#else
     return (1.0f - powf(pressure / 101325.0f, 0.190295f)) * 4433000.0f;
+#endif
 }
 
 static void performBaroCalibrationCycle(const float altitude);

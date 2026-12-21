@@ -79,6 +79,9 @@
 #include "sensors/battery.h"
 
 #include "telemetry/telemetry.h"
+#ifdef USE_ARIES_MAVLINK_GROUND_LOG
+#include "platform/pwm_motor_aries.h"
+#endif
 
 // mavlink library uses unnamed unions that causes GCC to complain if -Wpedantic is used
 // until this is resolved in mavlink library - ignore -Wpedantic for mavlink code.
@@ -1516,6 +1519,50 @@ static void mavlinkSendBatteryStatus(void)
     transmitCounter = (transmitCounter + 1) % 100;
 }
 
+#ifdef USE_ARIES_MAVLINK_GROUND_LOG
+static void mavlinkSendGroundLogImu(void)
+{
+    const bool haveAcc = sensors(SENSOR_ACC) && acc.dev.acc_1G != 0;
+    const bool haveGyro = sensors(SENSOR_GYRO);
+    if (!haveAcc && !haveGyro) {
+        return;
+    }
+
+    const float accToMps2 = haveAcc ? acc.dev.acc_1G_rec * 9.80665f : 0.0f;
+    const float dpsToRad = 0.01745329252f;
+    const uint16_t valid = (haveAcc ? HIGHRES_IMU_UPDATED_XACC | HIGHRES_IMU_UPDATED_YACC | HIGHRES_IMU_UPDATED_ZACC : 0)
+        | (haveGyro ? HIGHRES_IMU_UPDATED_XGYRO | HIGHRES_IMU_UPDATED_YGYRO | HIGHRES_IMU_UPDATED_ZGYRO : 0);
+    mavlink_msg_highres_imu_pack(MAVLINK_SYSTEM_ID, MAVLINK_COMPONENT_ID, &mavMsg,
+        (uint64_t)millis() * 1000U,
+        haveAcc ? acc.accADC.x * accToMps2 : 0.0f,
+        haveAcc ? acc.accADC.y * accToMps2 : 0.0f,
+        haveAcc ? acc.accADC.z * accToMps2 : 0.0f,
+        haveGyro ? gyro.gyroADC[X] * dpsToRad : 0.0f,
+        haveGyro ? gyro.gyroADC[Y] * dpsToRad : 0.0f,
+        haveGyro ? gyro.gyroADC[Z] * dpsToRad : 0.0f,
+        0, 0, 0, 0, 0, 0, 0, valid, 0);
+    mavlinkSendMavMsg(true);
+}
+
+static void mavlinkSendGroundLogMotors(void)
+{
+    mavlink_msg_servo_output_raw_pack(MAVLINK_SYSTEM_ID, MAVLINK_COMPONENT_ID, &mavMsg,
+        micros(), 0,
+        ariesPwmMotorCommandUs(0), ariesPwmMotorCommandUs(1),
+        ariesPwmMotorCommandUs(2), ariesPwmMotorCommandUs(3),
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    mavlinkSendMavMsg(true);
+}
+
+static void mavlinkSendGroundLogFailsafe(void)
+{
+    static const char name[10] = "failsafe";
+    mavlink_msg_named_value_int_pack(MAVLINK_SYSTEM_ID, MAVLINK_COMPONENT_ID, &mavMsg,
+        millis(), name, failsafePhase());
+    mavlinkSendMavMsg(true);
+}
+#endif
+
 /* MAVLink telemetry output data messages
 * updateInterval values are UINT32_MAX-initialized and populated from CLI settings via configureMAVLinkOutputMessagesIntervals()
 * The CLI commands set rates for the messages streams groups
@@ -1593,7 +1640,27 @@ static mavlinkTelemetryOutputMessage_t mavTelemetryOutputMessages[] = {
         .updateInterval = UINT32_MAX,
         .updateTime = 0,
         .sendMessageFunc = mavlinkSendBatteryStatus,
-    }
+    },
+#ifdef USE_ARIES_MAVLINK_GROUND_LOG
+    {
+        .id = MAVLINK_MSG_ID_HIGHRES_IMU,
+        .stream = MAV_DATA_STREAM_RAW_SENSORS,
+        .updateInterval = UINT32_MAX,
+        .sendMessageFunc = mavlinkSendGroundLogImu,
+    },
+    {
+        .id = MAVLINK_MSG_ID_SERVO_OUTPUT_RAW,
+        .stream = MAV_DATA_STREAM_RAW_SENSORS,
+        .updateInterval = UINT32_MAX,
+        .sendMessageFunc = mavlinkSendGroundLogMotors,
+    },
+    {
+        .id = MAVLINK_MSG_ID_NAMED_VALUE_INT,
+        .stream = MAV_DATA_STREAM_RAW_SENSORS,
+        .updateInterval = UINT32_MAX,
+        .sendMessageFunc = mavlinkSendGroundLogFailsafe,
+    },
+#endif
 };
 #define TELEMETRIES_OUTPUT_MESSAGES_COUNT ARRAYLEN(mavTelemetryOutputMessages)
 
@@ -1602,6 +1669,11 @@ static uint32_t getConfigStreamUpdateInterval(uint8_t stream) {
     uint32_t updateInterval;
 
     switch (stream) {
+#ifdef USE_ARIES_MAVLINK_GROUND_LOG
+    case MAV_DATA_STREAM_RAW_SENSORS:
+        rate = 10;
+        break;
+#endif
     case MAV_DATA_STREAM_EXTENDED_STATUS:
         rate = telemetryConfig()->mavlink_extended_status_rate;
         break;

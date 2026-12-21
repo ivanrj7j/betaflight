@@ -1,0 +1,23 @@
+Phase 10 MAVLink ground logger verification
+Branch optimization/navigation, base 8a803ee83
+Firmware profile ARIES_CUTDOWN=1 ARIES_MAVLINK_GROUND_LOG=1
+
+Build output
+  194498 text + 1252 data + 36564 bss = 232314 B
+  _end=0x0023AB80, SRAM placement 232320 B including alignment
+  195752 B BIN, 318956 B ELF, entry 0x00202000
+
+Build audit
+  10/10 PASS, zero RVC, M-extension, hardware FPU, and binary64 helpers
+  Trap vector 0x00202140, 1232 B parameter registry, 8192 B stack
+  Staged BIN verified against ELF bytes
+
+Host verification
+  Python proxy and ground journal: 20 PASS, 0 FAIL
+  ARIES MAVLink ground log: 19 PASS, 0 FAIL
+  ARIES Batch 4 PWM: 5 PASS, 0 FAIL
+  ARIES dual USB MAVLink: 20 PASS, 0 FAIL
+  ARIES ELF invariants: 12 PASS, 0 FAIL
+  PASS: actual TCP sockets and simulated serial carried MSP and MAVLink together. Journal captured mission TX/RX once and flushed on Ctrl+C.
+
+Physical verification pending.

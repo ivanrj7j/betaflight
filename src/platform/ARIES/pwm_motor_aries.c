@@ -31,6 +31,7 @@
 #include "drivers/time.h"
 #include "pg/motor.h"
 #include "platform/bsp_thejas32.h"
+#include "platform/pwm_motor_aries.h"
 #include "target.h"
 
 // -----------------------------------------------------------------------------
@@ -215,6 +216,16 @@ static bool ariesPwmMotorIsEnabled(unsigned index)
 {
     return index < aries_motor_count && aries_subsystem_enabled && aries_motors[index].enabled;
 }
+
+#ifdef USE_ARIES_MAVLINK_GROUND_LOG
+uint16_t ariesPwmMotorCommandUs(unsigned index)
+{
+    if (!ariesPwmMotorIsEnabled(index)) {
+        return 0;
+    }
+    return (aries_motors[index].pulse_cycles + CYCLES_PER_US / 2) / CYCLES_PER_US;
+}
+#endif
 
 static void ariesPwmMotorWrite(uint8_t index, float value)
 {

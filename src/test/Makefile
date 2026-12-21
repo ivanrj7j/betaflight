@@ -365,6 +365,7 @@ aries_batch2_baro_contract_unittest_SRC := \
 
 aries_batch2_baro_contract_unittest_DEFINES := \
 		$(ARIES_UNIT_DEFINES) \
+		ARIES_CUTDOWN=1 \
 		USE_I2C= \
 		USE_I2C_DEVICE_0= \
 		USE_BARO= \
@@ -1017,6 +1018,7 @@ aries_phase4_opt_unittest_INCLUDE_DIRS := \
 
 aries_phase5_opt_unittest_SRC := \
 		$(ARIES_UNIT_COMMON_SRC) \
+		$(USER_DIR)/cli/settings.c \
 		$(ARIES_DIR)/serial_uart_aries.c \
 		$(ARIES_DIR)/io_aries.c \
 		$(ARIES_DIR)/system.c \
@@ -1039,7 +1041,8 @@ aries_phase5_opt_unittest_SRC := \
 
 aries_phase5_opt_unittest_DEFINES := \
 		$(ARIES_UNIT_DEFINES) \
-		ARIES_FLIGHT_MODE_LEAN_MSP=1
+		ARIES_FLIGHT_MODE_LEAN_MSP=1 \
+		ARIES_CUTDOWN=1
 
 aries_phase5_opt_unittest_C_FLAGS := -ffunction-sections -fdata-sections
 aries_phase5_opt_unittest_LDFLAGS := -Wl,--gc-sections
@@ -1758,6 +1761,12 @@ aries_dual_usb_mavlink_unittest_DEFINES := \
 		$(aries_phase8_mavlink_unittest_DEFINES) \
 		ARIES_FLIGHT_MODE_BENCH_DUAL_USB=1
 
+aries_mavlink_ground_log_unittest_SRC := $(aries_dual_usb_mavlink_unittest_SRC)
+aries_mavlink_ground_log_unittest_DEFINES := \
+		$(aries_dual_usb_mavlink_unittest_DEFINES) \
+		USE_ARIES_MAVLINK_GROUND_LOG=1
+aries_mavlink_ground_log_unittest_INCLUDE_DIRS := $(ARIES_DIR)/include
+
 aries_batch3_mavlink_contract_unittest_SRC := \
 		$(aries_dual_usb_mavlink_unittest_SRC)
 aries_batch3_mavlink_contract_unittest_DEFINES := \
@@ -1850,7 +1859,7 @@ aries_batch4_pwm_contract_unittest_SRC := \
 		$(ARIES_DIR)/system.c \
 		$(USER_DIR)/drivers/io.c
 aries_batch4_pwm_contract_unittest_DEFINES := \
-		$(ARIES_UNIT_DEFINES)
+		$(ARIES_UNIT_DEFINES) USE_ARIES_MAVLINK_GROUND_LOG=1
 aries_batch4_pwm_contract_unittest_INCLUDE_DIRS := $(ARIES_UNIT_INCLUDE_DIRS)
 
 aries_phase8_mavlink_boot_unittest_SRC := \

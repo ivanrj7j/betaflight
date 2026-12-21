@@ -608,7 +608,13 @@ static const char * const lookupTableTelemetryProtocol[] = {
 };
 #endif
 
-#define LOOKUP_TABLE_ENTRY(name) { name, ARRAYLEN(name) }
+#if defined(ARIES_CUTDOWN) && !defined(USE_CLI)
+// MSP needs enum bounds even when there is no text-settings interface.
+#define LOOKUP_TABLE_ENTRY_COUNT(name, count) { NULL, count }
+#else
+#define LOOKUP_TABLE_ENTRY_COUNT(name, count) { name, count }
+#endif
+#define LOOKUP_TABLE_ENTRY(name) LOOKUP_TABLE_ENTRY_COUNT(name, ARRAYLEN(name))
 
 const identifierLookupEntry_t identifierLookups[IDENTIFIER_LOOKUP_COUNT] = {
     [IDENTIFIER_LOOKUP_SERIAL_PORT] = { serialIdentifierName, serialIdentifierFromName, serialIdentifierNameAt },
@@ -652,12 +658,12 @@ const lookupTableEntry_t lookupTables[] = {
     LOOKUP_TABLE_ENTRY(lookupTableRxSpi),
 #endif
     LOOKUP_TABLE_ENTRY(lookupTableGyroHardwareLpf),
-    { lookupTableAccHardware, ACC_HARDWARE_COUNT },
+    LOOKUP_TABLE_ENTRY_COUNT(lookupTableAccHardware, ACC_HARDWARE_COUNT),
 #ifdef USE_BARO
-    { lookupTableBaroHardware, BARO_HARDWARE_COUNT },
+    LOOKUP_TABLE_ENTRY_COUNT(lookupTableBaroHardware, BARO_HARDWARE_COUNT),
 #endif
 #ifdef USE_MAG
-    { lookupTableMagHardware, MAG_HARDWARE_COUNT },
+    LOOKUP_TABLE_ENTRY_COUNT(lookupTableMagHardware, MAG_HARDWARE_COUNT),
 #endif
     LOOKUP_TABLE_ENTRY(debugModeNames),
     LOOKUP_TABLE_ENTRY(lookupTablePwmProtocol),
@@ -680,13 +686,13 @@ const lookupTableEntry_t lookupTables[] = {
     LOOKUP_TABLE_ENTRY(lookupTableFrskySpiA1Source),
 #endif
 #ifdef USE_RANGEFINDER
-    { lookupTableRangefinderHardware, RANGEFINDER_HARDWARE_COUNT },
+    LOOKUP_TABLE_ENTRY_COUNT(lookupTableRangefinderHardware, RANGEFINDER_HARDWARE_COUNT),
 #endif
 #ifdef USE_OPTICALFLOW
-    { lookupTableOpticalflowHardware, OPTICALFLOW_HARDWARE_COUNT },
+    LOOKUP_TABLE_ENTRY_COUNT(lookupTableOpticalflowHardware, OPTICALFLOW_HARDWARE_COUNT),
 #endif
 #ifdef USE_PITOT
-    { lookupTablePitotHardware, PITOT_HARDWARE_COUNT },
+    LOOKUP_TABLE_ENTRY_COUNT(lookupTablePitotHardware, PITOT_HARDWARE_COUNT),
 #endif
 #ifdef USE_POSITION_HOLD
     LOOKUP_TABLE_ENTRY(lookupTablePosHoldSource),
@@ -774,6 +780,7 @@ const lookupTableEntry_t lookupTables[] = {
 };
 
 #undef LOOKUP_TABLE_ENTRY
+#undef LOOKUP_TABLE_ENTRY_COUNT
 
 const clivalue_t valueTable[] = {
 // PG_GYRO_CONFIG

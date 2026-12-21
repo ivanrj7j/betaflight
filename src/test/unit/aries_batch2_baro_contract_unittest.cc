@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <cmath>
 #include <fstream>
 #include <string>
 
@@ -50,6 +51,7 @@ extern "C" {
 #include "aries_host_mmio.h"
 
 uint8_t detectedSensors[SENSOR_INDEX_COUNT];
+float pressureToAltitude(float pressure);
 void ledSet(int, bool) {}
 void beeper(beeperMode_e) {}
 void beeperConfirmationBeeps(uint8_t) {}
@@ -65,6 +67,19 @@ void spiBusDeviceRegister(const extDevice_t *) {}
 }
 
 namespace {
+
+TEST(AriesCutdownBarometer, PressureConversionMatchesReferenceAndRemainsMonotonic)
+{
+    ASSERT_NEAR(pressureToAltitude(101325.0f), 0.0f, 0.01f);
+    float previous = pressureToAltitude(29999.0f);
+    for (int pressure = 30000; pressure <= 125000; ++pressure) {
+        const float altitude = pressureToAltitude(static_cast<float>(pressure));
+        const float reference = (1.0f - std::pow(pressure / 101325.0f, 0.190295f)) * 4433000.0f;
+        ASSERT_NEAR(altitude, reference, 2.0f) << pressure;
+        ASSERT_LE(altitude, previous) << pressure;
+        previous = altitude;
+    }
+}
 
 static const uint8_t kBmp388Trim21[21] = {
     // Same sample calibration coefficients as baro_bmp388_unittest.cc (little-endian packed @ 0x31)
