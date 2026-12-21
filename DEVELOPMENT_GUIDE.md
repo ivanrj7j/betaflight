@@ -131,7 +131,8 @@ When physical ARIES v3.0 testing uncovers an unexplained runtime failure (e.g., 
 
 ### Step 4: Execute Host Tests & Silicon Audits
 1. Run host GoogleTest / native unit test harness: `cd src/test && make test`.
-2. Compile firmware: `make TARGET=ARIESV3 -j$(nproc) hex`.
+2. Compile firmware (**default full combined profile** — MSP Configurator + MAVLink Mission Planner + INA219 + M10 GPS + IST8310 + ER8 CRSF + SPI3 logger + thin probe; do **not** run bare `make TARGET=ARIESV3` unless explicitly requested):
+   `make TARGET=ARIESV3 ARIES_FLIGHT_MODE=BENCH_DUAL_USB ARIES_INA219_VBAT=1 ARIES_M10_GPS_BENCH=1 ARIES_BENCH_CLI=0 ARIES_PROBE_DEBUG=1 ARIES_DEV_LOGGING=0 -j$(nproc)`
 3. Run the automated 10-point audit script (`src/test/unit/aries/build_verify.sh`):
    - Opcode Audit: `riscv32-esp-elf-objdump -d obj/main/betaflight_ARIESV3.elf | grep -E "\sc\.[a-z]"` strictly equals **0**.
    - Sizing Audit: `riscv32-esp-elf-size -B obj/main/betaflight_ARIESV3.elf` confirms total image $\le 253{,}952\text{ bytes}$ ($248\text{ KB}$).
@@ -304,11 +305,11 @@ All builds occur on the active `rebuild` branch:
 git branch --show-current
 # Must output: rebuild
 
-# 2. Clean previous build artifacts
-make TARGET=ARIESV3 clean
+# 2. Clean previous build artifacts (default full combined profile)
+make TARGET=ARIESV3 ARIES_FLIGHT_MODE=BENCH_DUAL_USB ARIES_INA219_VBAT=1 ARIES_M10_GPS_BENCH=1 ARIES_BENCH_CLI=0 ARIES_PROBE_DEBUG=1 ARIES_DEV_LOGGING=0 clean
 
-# 3. Compile across all CPU cores in parallel
-make TARGET=ARIESV3 -j"$(nproc)" hex
+# 3. Compile across all CPU cores in parallel (includes MSP, MAVLink, INA219, M10 GPS, IST8310, ER8 CRSF, SPI3 logger, thin probe)
+make TARGET=ARIESV3 ARIES_FLIGHT_MODE=BENCH_DUAL_USB ARIES_INA219_VBAT=1 ARIES_M10_GPS_BENCH=1 ARIES_BENCH_CLI=0 ARIES_PROBE_DEBUG=1 ARIES_DEV_LOGGING=0 -j"$(nproc)" hex
 
 # 4. Verify generated artifacts
 ls -lh obj/main/betaflight_ARIESV3.elf \

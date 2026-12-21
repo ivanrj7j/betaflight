@@ -80,6 +80,8 @@ STATIC_UNIT_TESTED crsfFrame_t crsfFrame;
 STATIC_UNIT_TESTED crsfFrame_t crsfChannelDataFrame;
 STATIC_UNIT_TESTED uint32_t crsfChannelData[CRSF_MAX_CHANNEL];
 static volatile timeUs_t crsfChannelDataFrameTimeUs = 0;
+static volatile bool crsfChannelDataFrameTimeValid = false;
+static uint8_t crsfSubsetFlightMask = 0U;
 
 static serialPort_t *serialPort;
 static timeUs_t crsfFrameStartAtUs = 0;
@@ -440,6 +442,7 @@ STATIC_UNIT_TESTED void crsfDataReceive(uint16_t c, void *data)
                         // Pair frame timestamp with the buffered frame; foreground publishes
                         // rxRuntimeState->lastRcFrameTimeUs only when consuming the snapshot (RX8-02).
                         crsfChannelDataFrameTimeUs = currentTimeUs;
+                        crsfChannelDataFrameTimeValid = true;
                         memcpy(&crsfChannelDataFrame, &crsfFrame, sizeof(crsfFrame));
                         crsfFrameDone = true;
                     }
@@ -535,6 +538,7 @@ STATIC_UNIT_TESTED uint8_t crsfFrameStatus(rxRuntimeState_t *rxRuntimeState)
 #endif
     crsfFrame_t localFrame;
     timeUs_t localFrameTimeUs = 0;
+    bool localFrameTimeValid = false;
     bool haveFrame = false;
 
     // Atomically snapshot frame bytes and paired arrival timestamp so UART1 ISR
@@ -546,6 +550,7 @@ STATIC_UNIT_TESTED uint8_t crsfFrameStatus(rxRuntimeState_t *rxRuntimeState)
             crsfFrameDone = false;
             memcpy(&localFrame, &crsfChannelDataFrame, sizeof(localFrame));
             localFrameTimeUs = crsfChannelDataFrameTimeUs;
+            localFrameTimeValid = crsfChannelDataFrameTimeValid;
             haveFrame = true;
         }
 #if !defined(UNIT_TEST) || defined(ARIES)
@@ -553,7 +558,7 @@ STATIC_UNIT_TESTED uint8_t crsfFrameStatus(rxRuntimeState_t *rxRuntimeState)
 #endif
 
     if (haveFrame) {
-        if (rxRuntimeState && localFrameTimeUs != 0U) {
+        if (rxRuntimeState && localFrameTimeValid) {
             rxRuntimeState->lastRcFrameTimeUs = localFrameTimeUs;
         }
 
@@ -561,6 +566,7 @@ STATIC_UNIT_TESTED uint8_t crsfFrameStatus(rxRuntimeState_t *rxRuntimeState)
         if (localFrame.frame.type == CRSF_FRAMETYPE_RC_CHANNELS_PACKED) {
             // use ordinary RC frame structure (0x16)
             const crsfPayloadRcChannelsPacked_t* const rcChannels = (const crsfPayloadRcChannelsPacked_t*)&localFrame.frame.payload;
+            crsfSubsetFlightMask = 0U;
             for (uint8_t i = 0; i < CRSF_MAX_CHANNEL; i++) {
                 crsfChannelScale[i] = CRSF_RC_CHANNEL_SCALE_LEGACY;
                 crsfChannelOffset[i] = 881.0f;
@@ -649,12 +655,21 @@ STATIC_UNIT_TESTED uint8_t crsfFrameStatus(rxRuntimeState_t *rxRuntimeState)
                 crsfChannelData[ch] = readValue & channelMask;
                 crsfChannelScale[ch] = subsetChannelScale;
                 crsfChannelOffset[ch] = 988.0f;
+                if (ch < NON_AUX_CHANNEL_COUNT) {
+                    crsfSubsetFlightMask |= (uint8_t)(1U << ch);
+                }
                 readValue >>= channelBits;
                 bitsMerged -= channelBits;
             }
-            // Do not report RX_FRAME_COMPLETE on AUX-only subsets so RXLOSS and held
-            // primary flight channels are not refreshed without new flight-channel data (RX8-07).
-            return (startChannel < NON_AUX_CHANNEL_COUNT) ? RX_FRAME_COMPLETE : RX_FRAME_PENDING;
+            // Report RX_FRAME_COMPLETE only after every primary flight channel (0..NON_AUX-1)
+            // has been refreshed, so AUX-only or partial flight subsets cannot keep stale
+            // flight channels alive (RX8-07).
+            const uint8_t fullFlightMask = (uint8_t)((1U << NON_AUX_CHANNEL_COUNT) - 1U);
+            if ((crsfSubsetFlightMask & fullFlightMask) == fullFlightMask) {
+                crsfSubsetFlightMask = 0U;
+                return RX_FRAME_COMPLETE;
+            }
+            return RX_FRAME_PENDING;
         }
     }
     return RX_FRAME_PENDING;
@@ -703,6 +718,8 @@ static void crsfResetSessionState(const rxConfig_t *rxConfig)
     memset(&crsfFrame, 0, sizeof(crsfFrame));
     memset(&crsfChannelDataFrame, 0, sizeof(crsfChannelDataFrame));
     crsfChannelDataFrameTimeUs = 0;
+    crsfChannelDataFrameTimeValid = false;
+    crsfSubsetFlightMask = 0U;
     frameTimeNeededUs = CRSF_TIME_NEEDED_PER_FRAME_US;
     telemetryBufLen = 0;
 #if defined(USE_CRSF_V3)

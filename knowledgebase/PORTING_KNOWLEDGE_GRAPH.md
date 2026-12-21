@@ -501,7 +501,7 @@ graph LR
         A18["18_TX_RX_I2C_Accuracy_Audit (3 Crit, 3 High, 1 Med, 2 Low)"]
         A19["19_Audit2_I2C2_Silicon_Debug (D4 Confirmed -> D5 Remediated)"]
         A20["20 ARIES runtime concurrency audit (interrupts, timing, progress, shared state, ordering, GPIO, buses, reset, stack, and receiver)"]
-        A21["21 ARIES hardware decoupling audit (GNSS and compass)"]
+        A21["21 ARIES hardware decoupling audit (five completed peripheral batches)"]
         N22["NIDAR_26_27_Rulebook_Ver2_2 (BOM, Holds/5-WP/RTL, MAVLink/Blackbox Gaps)"]
         OPT["optimization/ (RF-01..07, YF-01..08, GF-01..07, SRAM/BOM/Bus Dossiers)"]
         OP1["Opt_Phase01 (SPI3 0x10200200, build_verify, com_proxy.py, 17m24s Soak)"]
@@ -572,6 +572,10 @@ graph LR
     A20 --> E06 & M9
     A20 --> M1 & M5 & M8 & B_M10_MAG
     A21 --> M4 & M9 & B_M10_PROFILE & B_M10_MAG & B_M10_MAV_USB
+    A21 --> M6 & M8 & B_I2C0_TDD
+    A21 --> E06 & E21
+    A21 --> E11 & E23 & M7 & B_M10_VBAT
+    A21 --> A09 & OP1 & OP10
     R15 --> B_M10
     B_M10 --> M4
     B_M10 --> B_M10_PROFILE
@@ -679,6 +683,10 @@ The following matrix synthesizes the line-by-line technical audits conducted on 
 | **[A20 Batch 8](code_audit/20_ARIES_RUNTIME_CONCURRENCY_AUDIT/08_RECEIVER_LATENCY_AND_FAILSAFE.md)** | ER8/CRSF receiver, UART1, scheduler, PID input, and failsafe | Six receiver timing decisions scored | UART1 rearm follows serial polling. The frame mailbox can change during decode. Cooperative RX stages defer PID input. Processing time can extend loss timers. AUX and stick actions have additional timing offsets. Partial CRSF frames can refresh held channels. | Findings recorded for the implementation owner. | Nine existing host suites pass. End-to-end delay remains unmeasured. |
 | **[A20 Remediation](../logs/dev/runtime_concurrency_audit_remediation.md)** | Batches 1–8 (`36/36` findings) across logger, PWM, probe, scheduler, serial, I²C, SPI0, CRSF, RX, failsafe, stack | 9.5/10 TDD; host/ELF verified | All 36 findings reproduced via TDD Step 1 and fixed incrementally with zero regressions (`AuditTel3`, `TriggerWriteFailureRetries`, single-LSR noise tracking preserved). | Residual: `spi3_flash_aries.c` per-byte `4096`-iter guard deferred pending clock-advancing MMIO hook. | All batch host suites, `20/20` Python, `11/11` ELF invariants, and `10/10` `build_verify.sh` pass (`204,406 / 247,808 B`, `171,460 B` `.bin`, `0` RVC); host flash pending. |
 | **[A21 Batch 1](code_audit/21_ARIES_HARDWARE_DECOUPLING_AUDIT/01_GNSS_AND_COMPASS.md)** | Holybro M10 GNSS, IST8310 and LIS3MDL, UART2 and I²C0 | Seven replacement boundaries scored | The M10 switch ties together two devices, GNSS protocol policy, output features and saved UART settings. The compass paths have retained-settings and completion-result dependencies. | The report maps independent replacement scenarios and their acceptance checks. | Eleven existing host suites pass, totaling 113 tests. Archived artifacts corroborate the two existing driver selections. |
+| **[A21 Batch 2](code_audit/21_ARIES_HARDWARE_DECOUPLING_AUDIT/02_IMU_AND_BAROMETER.md)** | ICM-42688P, BMP388, SPI0/EXTI and I²C0 | Seven replacement boundaries scored | A gyro setup failure can follow successful detection. BMP388 detection ignores factory trim and setup failures. Replacement timing depends on actual gyro rate, SPI/EXTI constraints, and barometer conversion cadence. | Four replacement scenarios map what to reuse and what to implement after decoupling. | Twelve host suites pass, totaling 179 tests. An archived ELF contains both driver families. |
+| **[A21 Batch 3](code_audit/21_ARIES_HARDWARE_DECOUPLING_AUDIT/03_RC_RECEIVER_AND_TELEMETRY.md)** | RadioMaster ER8, SiK radio, CRSF and MAVLink serial paths | Nine replacement boundaries scored | The two physical UART1 bench configurations conflict. Shared failsafe timing loses the frame-time epoch on microsecond wrap, and partial CRSF updates can extend stale primary channels. MAVLink radio profiles depend on mux routing, saved stream rates, and port capacity. | Five replacement scenarios map existing logic and new implementation effort. | Nineteen host suites pass, totaling 359 tests including three test-command rechecks. Separate ER8 and SiK bench evidence is recorded in the report. |
+| **[A21 Batch 4](code_audit/21_ARIES_HARDWARE_DECOUPLING_AUDIT/04_BATTERY_SENSING_AND_ESC_OUTPUT.md)** | ADS1015 on I²C2, INA219 on I²C0, battery policy and Timer 1 standard PWM | Ten replacement boundaries scored | Source selection hides the physical voltage monitor, INA219 unavailability can clear battery state while armed, and elapsed current integration can span a missing interval. PWM cadence and motor count depend on command tick timing and GPIO resolution. | Five replacement scenarios estimate which acquisition and output logic carries over and how much code to add. | Eight host suites pass, totaling 138 tests. Historical captures verify communication and motor commands, with pin-level PWM timing still unmeasured. |
+| **[A21 Batch 5](code_audit/21_ARIES_HARDWARE_DECOUPLING_AUDIT/05_USB_BRIDGE_FLASH_AND_STATUS_LED.md)** | CP2102N via UART0, AT25SF161 via SPI3, and PA22 status LED | Ten replacement boundaries scored | NOR geometry and timing sit in the logger, erased-tail scanning delays readiness, append capacity omits an in-flight frame, and freeze indication is fixed to PA22. | Five replacement scenarios estimate reused firmware and host logic and implementation effort. | Thirteen suites pass, totaling 260 tests. Archived bench records show USB traffic and a log-list response; physical nonempty log persistence was outside that capture. |
 
 ---
 

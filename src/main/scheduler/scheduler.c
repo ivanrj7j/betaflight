@@ -858,7 +858,7 @@ FAST_CODE void scheduler(void)
                 // Fall back to the highest-priority task that actually fits this window (RT2-03).
                 if (bestFittingTask && (bestFittingTask != selectedTask)) {
                     const timeDelta_t fitTimeUs = bestFittingTask->anticipatedExecutionTime >> TASK_EXEC_TIME_SHIFT;
-                    const int32_t fitCycles = (int32_t)clockMicrosToCycles((uint32_t)fitTimeUs) + taskGuardCycles;
+                    const int32_t fitCycles = (int32_t)clockMicrosToCycles((uint32_t)fitTimeUs) + checkCycles + taskGuardCycles;
                     if (fitCycles < schedLoopRemainingCycles) {
                         selectedTask = bestFittingTask;
                         selectedTaskDynamicPriority = bestFittingDynamicPriority;

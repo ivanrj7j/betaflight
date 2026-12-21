@@ -68,3 +68,21 @@ All 36 findings across the 8 batches of the ARIES runtime concurrency audit were
 | Preserving existing safety guards during fixes | 9.5/10 | Kept `AuditTel3` partial-erase fail-closed rejection, `TriggerWriteFailureRetries` deferred-sample acknowledgment, and `Test_UART1_PollRx_SingleLsrReadNoiseTrackingWithoutDoubleClear` intact without weakening checks. |
 | Leaving `spi3_flash_aries.c` per-byte guard deferred | 7.5/10 | Avoids speculative changes without a clock-advancing host MMIO hook; tracked explicitly as residual work. |
 | Physical silicon verification status | Pending | Host, RV32IM ELF, and `build_verify.sh` checks are all green; user host flash and live bench confirmation remain pending. |
+
+---
+
+## 5. Post-Commit Regression Fixes & Default Full Combined Build (2026-12-21)
+
+After auditing commit `42bd093fc` and reviewing `tempfiles/com10_20261218_200444_proxy.log`, four code regressions/edge cases were fixed and the default build mandate was updated across agent documentation:
+
+1. **[`src/main/rx/rx.c`](../../src/main/rx/rx.c):** Added `hasLastValidRxFrameTimeUs` and computed wrap-safe `cmpTimeUs(micros(), lastValidRxFrameTimeUs)` age anchored to monotonic `millis()` before calling `failsafeOnValidDataReceivedAt(...)` (prevents 71.6-min `micros()` rollover false failsafe and handles `t == 0`).
+2. **[`src/main/flight/aries_logger.c`](../../src/main/flight/aries_logger.c):** Added `loggerIsDisarmedProbe()` (`500 us` dispatch budget, gyro-window bypass, `256 B` blank-tail scan chunks while disarmed) and `probeFromTornPage` (fail closed immediately on any non-`0xFF` byte after a torn page).
+3. **[`src/main/rx/crsf.c`](../../src/main/rx/crsf.c):** Paired `crsfChannelDataFrameTimeValid` atomically with `crsfChannelDataFrameTimeUs` and tracked `crsfSubsetFlightMask` so `0x17` subset frames report `RX_FRAME_COMPLETE` only after all four primary flight channels update.
+4. **[`src/main/scheduler/scheduler.c`](../../src/main/scheduler/scheduler.c):** Included `checkCycles` in the `bestFittingTask` fallback `fitCycles` calculation to match `fitsNow`.
+5. **Test updates:** Added `Regression_SkipTornPageFollowedByValidFrame_FailsClosed`, `Regression_DisarmedBlankProbe_Uses256ByteChunks`, `Regression_CrsfPartialFlightSubset_WaitsUntilAllPrimaryFlightChannelsUpdated`, and `Regression_FailsafeTimestamp_PreservesMonotonicityAcrossMicrosWrap` (calling `failsafeStartMonitoring()`), plus the missing `timeMs_t millis(void)` stub in [`src/test/unit/aries_phase8_mavlink_boot_unittest.cc`](../../src/test/unit/aries_phase8_mavlink_boot_unittest.cc) (needed by `io/serial.c:705` from Batch 2).
+6. **Default build mandate docs:** Updated `AGENTS.md`, [`DEVELOPMENT_GUIDE.md`](../../DEVELOPMENT_GUIDE.md), and [`.agents/skills/knowledge-update/SKILL.md`](../../.agents/skills/knowledge-update/SKILL.md) to ship the full combined profile (`ARIES_FLIGHT_MODE=BENCH_DUAL_USB ARIES_INA219_VBAT=1 ARIES_M10_GPS_BENCH=1 ARIES_BENCH_CLI=0 ARIES_PROBE_DEBUG=1 ARIES_DEV_LOGGING=0`) by default while keeping bare `ARIES.mk` defaults intact for legacy target-config tests.
+
+- **Host tests (sandboxed):** All 17 affected unit test suites PASS.
+- **Full combined RISC-V build:** `text = 174,178`, `data = 1,052`, `bss = 37,884`, `dec = 213,114 / 247,808 B` (`34,694 B` headroom), `_end = 0x00236080 <= 0x0023E800`, PG registry `1,176 B`, trap vector `0x00202140`, `0` RVC/M/FPU/double-float.
+- **Binary artifact:** `175,232 B` (`SHA-256: 7b173acdfcd84000feba4d313405174f7f1d8bc5f467979145928353b4f15163`) copied to [`obj/main/betaflight_ARIESV3.bin`](../../obj/main/betaflight_ARIESV3.bin) and [`tempfiles/runtime_audit_fixes/betaflight_ARIESV3.bin`](../../tempfiles/runtime_audit_fixes/betaflight_ARIESV3.bin).
+- **ELF invariants & `build_verify.sh`:** `12/12` passed (`ARIES_EXPECT_M10_MAG=1 ARIES_EXPECT_M10_PROBE=1`), `10/10` `build_verify.sh` passed.

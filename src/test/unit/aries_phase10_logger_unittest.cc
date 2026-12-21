@@ -987,4 +987,55 @@ TEST_F(Phase10LoggerTest, AuditRt6_01_BootRecovery_RecoversCommittedLogsAcrossWr
     // reboot into ARIES_LOG_IO_ERROR and hides all previously committed flights.
 }
 
+TEST_F(Phase10LoggerTest, Regression_SkipTornPageFollowedByValidFrame_FailsClosed)
+{
+    // Arrange: Write a valid log at Page 1 (0x080100) and corrupt Page 0 (0x080000)
+    // so PROBE_STEP_SCAN_HDR enters PROBE_STEP_SKIP_TORN_PAGE.
+    ASSERT_NO_FATAL_FAILURE(probe());
+    const std::vector<uint8_t> laterPayload{0xAA, 0xBB, 0xCC};
+    ASSERT_NO_FATAL_FAILURE(writeLog(laterPayload));
+
+    std::vector<uint8_t> image = nor.contents;
+    // Move the valid log from PartitionStart to PartitionStart + PageSize * 2,
+    // place torn bytes at PartitionStart, and leave PartitionStart + PageSize erased.
+    for (uint32_t i = 0; i < 64U; i++) {
+        image[PartitionStart + PageSize * 2U + i] = image[PartitionStart + i];
+        image[PartitionStart + i] = 0xFFU;
+    }
+    image[PartitionStart] = 0x13U;
+    image[PartitionStart + 1U] = 0x37U;
+    nor.contents = image;
+    nor.powerCycle();
+
+    // Act: Reboot recovery encounters torn page -> erased page -> valid older frame.
+    nowUs = 0;
+    ASSERT_EQ(api->reset(&config, FakeNor::transfer, &nor), PHASE10_OK);
+    ASSERT_EQ(queue(PHASE10_PROBE), PHASE10_OK);
+    const phase10Result_e probeRes = finish();
+
+    // Assert: Must fail closed instead of resyncing across a torn page.
+    EXPECT_EQ(probeRes, PHASE10_IO_ERROR);
+    EXPECT_FALSE(ariesLoggerIsStorageReady());
+    EXPECT_EQ(ariesLoggerLogCount(), 0U);
+}
+
+TEST_F(Phase10LoggerTest, Regression_DisarmedBlankProbe_Uses256ByteChunks)
+{
+    // Arrange & Act: Probe blank partition while disarmed.
+    nowUs = 0;
+    ASSERT_EQ(api->reset(&config, FakeNor::transfer, &nor), PHASE10_OK);
+    ASSERT_EQ(queue(PHASE10_PROBE), PHASE10_OK);
+    ASSERT_EQ(finish(), PHASE10_OK);
+
+    // Assert: Disarmed blank-tail verification uses 256-byte reads for fast boot.
+    bool saw256ByteRead = false;
+    for (const Command &cmd : nor.commands) {
+        if (cmd.opcode == ReadData && cmd.size == PageSize) {
+            saw256ByteRead = true;
+            break;
+        }
+    }
+    EXPECT_TRUE(saw256ByteRead);
+}
+
 } // namespace

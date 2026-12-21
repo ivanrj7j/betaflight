@@ -104,8 +104,9 @@ When evaluating a driver, subsystem, or test outcome, create a new file in `know
 2. **Mandatory Build Briefing:**
    - Inform the user of the exact binary location, byte size, SRAM origin (`0x00202000`), and confirmation that RVC opcodes are strictly 0.
    - Detail exactly what the user should expect to see in the serial console output and what physical hardware indicators (LED0 blink rate) should do.
-3. **Host-Proxy-First Telemetry:**
-   - Prefer [`scripts/com_proxy.py`](../../../scripts/com_proxy.py) host-side inspection and keep firmware probe telemetry thin (`ARIES_PROBE_DEBUG=1 ARIES_DEV_LOGGING=0`: `[HBHEX]`, `[T2FRZ]`, `MSP_DEBUG`) when enabled, leaving release builds clean at `ARIES_PROBE_DEBUG=0`.
+3. **Default Full Combined Build & Host-Proxy-First Telemetry:**
+   - Default firmware builds MUST ship the full combined profile (`ARIES_FLIGHT_MODE=BENCH_DUAL_USB ARIES_INA219_VBAT=1 ARIES_M10_GPS_BENCH=1 ARIES_BENCH_CLI=0 ARIES_PROBE_DEBUG=1 ARIES_DEV_LOGGING=0`) so Configurator (MSP), Mission Planner (MAVLink), INA219, M10 GPS/IST8310, ER8 CRSF, SPI3 logger, and the thin probe (`[HBHEX]`, `[T2FRZ]`, `MSP_DEBUG`) are all included unless the user explicitly asks for a stripped/release build (`ARIES_PROBE_DEBUG=0`).
+   - Prefer [`scripts/com_proxy.py`](../../../scripts/com_proxy.py) host-side inspection over verbose inline firmware logging (`ARIES_DEV_LOGGING=0`).
 4. **User Verification Wait-Gate:**
    - Since the agent runs in a VM without USB passthrough, the agent **MUST NOT** attempt automated flashing.
    - The agent **MUST** wait for the user to flash the hardware from their host and provide the resulting serial/console logs before concluding the phase or advancing.

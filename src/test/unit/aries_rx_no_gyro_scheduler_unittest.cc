@@ -880,4 +880,28 @@ TEST_F(AriesRxNoGyroSchedulerTest, AuditRx8_04_LateConsumedCrsfFrame_DoesNotExte
         << "RX8-04: Late-consumed CRSF frame refreshed Stage 2 validRxDataReceivedAt with consumer millis() instead of ISR arrival time";
 }
 
+TEST_F(AriesRxNoGyroSchedulerTest, Regression_FailsafeTimestamp_PreservesMonotonicityAcrossMicrosWrap)
+{
+    // Arrange: Position 64-bit cycle counter so 32-bit micros() is just past 2^32 wrap
+    // (4294.967 s -> ~50 ms after rollover) while millis() continues monotonically (> 4294967 ms).
+    sensorsClear(SENSOR_GYRO);
+    thejas32_host_mcycle_set(4295000000ULL * 100ULL);
+    failsafeConfigMutable()->failsafe_delay = 5;           // 500 ms
+    failsafeConfigMutable()->failsafe_recovery_delay = 1;  // 100 ms
+    bootNoGyroSystem();
+    failsafeStartMonitoring();
+
+    // Act: Deliver steady ER8 frames across the post-wrap uptime window.
+    for (int i = 0; i < 60; ++i) {
+        injectUart1AndSchedule(er8ThrottleFrame);
+        pumpSchedulerMs(6U, 500U);
+    }
+
+    // Assert: Must remain UP (no false Stage 2 failsafe from wrapped micros()/1000).
+    EXPECT_TRUE(failsafeIsMonitoring());
+    EXPECT_TRUE(isRxReceivingSignal());
+    EXPECT_TRUE(failsafeIsReceivingRxData());
+    EXPECT_FALSE(failsafeIsActive());
+}
+
 } // namespace

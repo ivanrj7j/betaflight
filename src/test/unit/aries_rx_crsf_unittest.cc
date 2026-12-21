@@ -2121,6 +2121,27 @@ TEST_F(AriesRxCrsfTest, AuditRx8_07_CrsfAuxOnlySubset_DoesNotRefreshStaleFlightC
         << "RX8-07: AUX-only subset 0x17 frame reported RX_FRAME_COMPLETE, keeping stale primary flight channels fresh";
 }
 
+TEST_F(AriesRxCrsfTest, Regression_CrsfPartialFlightSubset_WaitsUntilAllPrimaryFlightChannelsUpdated)
+{
+    rxInit();
+    uint16_t fullCh[CRSF_MAX_CHANNEL];
+    makeDefaultChannels(fullCh, 992, 992, 992, 172, 172);
+    feedFrameToCrsf(buildRcChannelsFrame(CRSF_ADDRESS_FLIGHT_CONTROLLER, fullCh));
+    ASSERT_EQ(RX_FRAME_COMPLETE, crsfFrameStatus(&rxRuntimeState));
+
+    // Partial subset updating only Ch2..Ch5 (missing ROLL=0 and PITCH=1).
+    const uint16_t partialHi[4] = { 512U, 200U, 1023U, 512U };
+    g_mock.simTimeUs += 3000U;
+    feedFrameToCrsf(buildCrsfSubsetChannelsFrame(2U, CRSF_SUBSET_RC_RES_CONF_10B, partialHi, 4U, 10U));
+    EXPECT_EQ(RX_FRAME_PENDING, crsfFrameStatus(&rxRuntimeState));
+
+    // Remaining primary channels Ch0..Ch1 arrive -> full set refreshed.
+    const uint16_t partialLo[2] = { 512U, 512U };
+    g_mock.simTimeUs += 3000U;
+    feedFrameToCrsf(buildCrsfSubsetChannelsFrame(0U, CRSF_SUBSET_RC_RES_CONF_10B, partialLo, 2U, 10U));
+    EXPECT_EQ(RX_FRAME_COMPLETE, crsfFrameStatus(&rxRuntimeState));
+}
+
 } // namespace
 
 extern "C" {

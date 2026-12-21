@@ -135,6 +135,7 @@ static bool rxFlightChannelsValid = false;
 static uint8_t rxChannelCount;
 
 static timeUs_t needRxSignalBefore = 0;
+static bool hasLastValidRxFrameTimeUs = false;
 static timeUs_t lastValidRxFrameTimeUs = 0;
 static timeUs_t suspendRxSignalUntil = 0;
 static uint8_t  skipRxSamples = 0;
@@ -665,6 +666,7 @@ bool rxApplySerialReceiverConfig(const rxConfig_t *candidate)
     rxSignalReceived = false;
     rxFlightChannelsValid = false;
     needRxSignalBefore = 0;
+    hasLastValidRxFrameTimeUs = false;
     lastValidRxFrameTimeUs = 0;
     suspendRxSignalUntil = 0;
     skipRxSamples = 0;
@@ -871,6 +873,7 @@ FAST_CODE_NOINLINE void rxFrameCheck(timeUs_t currentTimeUs, timeDelta_t current
             cmpTimeUs(currentTimeUs, rxRuntimeState.lastRcFrameTimeUs) <= 1000000) {
             frameTimeUs = rxRuntimeState.lastRcFrameTimeUs;
         }
+        hasLastValidRxFrameTimeUs = true;
         lastValidRxFrameTimeUs = frameTimeUs;
         needRxSignalBefore = frameTimeUs + needRxSignalMaxDelayUs;
         rxSignalReceived = true; // immediately process packet data
@@ -1079,8 +1082,12 @@ static void detectAndApplySignalLossBehaviour(void)
     }
 
     if (rxFlightChannelsValid) {
-        if (lastValidRxFrameTimeUs != 0U) {
-            failsafeOnValidDataReceivedAt(lastValidRxFrameTimeUs / 1000U);
+        if (hasLastValidRxFrameTimeUs) {
+            // Compute age via wrap-safe 32-bit micros() delta so validRxDataReceivedAt
+            // stays monotonic across the 71.6-minute micros() rollover.
+            const int32_t ageUs = cmpTimeUs(micros(), lastValidRxFrameTimeUs);
+            const uint32_t receivedAtMs = (ageUs >= 0) ? (millis() - (uint32_t)(ageUs / 1000)) : millis();
+            failsafeOnValidDataReceivedAt(receivedAtMs);
         } else {
             failsafeOnValidDataReceived();
         }

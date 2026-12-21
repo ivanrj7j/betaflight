@@ -113,6 +113,7 @@ void initRcProcessing(void) {}
 bool isSerialTransmitBufferEmpty(const serialPort_t *) { return true; }
 void loadBatteryProfile(void) {}
 timeUs_t micros(void) { return 0; }
+timeMs_t millis(void) { return 0; }
 void mixerInitProfile(void) {}
 bool mixerModeIsFixedWing(mixerMode_e) { return false; }
 void parseRcChannels(const char *, struct rxConfig_s *) {}
