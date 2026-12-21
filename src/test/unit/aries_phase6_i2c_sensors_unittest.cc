@@ -675,6 +675,9 @@ TEST_F(AriesPhase6I2cSensorsTest, Ina219AndCompassShareI2c0AcrossRepeatedReadsAn
     battery.regs[ARIES_INA219_BUS_VOLTAGE_REG + 1U] = 0x92;
 
     ariesIna219Init();
+    // HD4-06: complete initial 0x399F continuous-mode config write before first voltage read.
+    ariesIna219Update(micros());
+    ariesIna219Update(micros());
     ariesIna219Update(micros());
     ariesIna219Update(micros());
     ASSERT_EQ(ariesIna219GetSample(micros()).reads, 1U);
@@ -786,6 +789,11 @@ TEST_F(AriesPhase6I2cSensorsTest, Test06_Ads1015SplitTickAdc_ScalingNegativeClam
     u9.regs[0x00U] = 0x23U; // 0x23D0 >> 4 = 0x023D = 573 (573*2mV = 1.146V -> ~1422 scaled 12b)
     u9.regs[0x01U] = 0xD0U;
 
+    // HD4-03: complete cfg write (restamps conv start) before waiting ADS1015_CONV_WAIT_US.
+    t += 2000U;
+    thejas32_host_mcycle_advance(100ULL * 2000ULL);
+    ariesAdcUpdate(t); // Finishes AIN0 cfg write, starts conversion timer
+
     t += 2000U;
     thejas32_host_mcycle_advance(100ULL * 2000ULL);
     ariesAdcUpdate(t); // Starts I2C2 Read reg 0x00
@@ -800,6 +808,7 @@ TEST_F(AriesPhase6I2cSensorsTest, Test06_Ads1015SplitTickAdc_ScalingNegativeClam
     // Negative signed noise (0xFFF0 -> -1) must clamp to 0 cleanly; 3.3V+ (1650..2000) must clamp to 4095
     u9.regs[0x00U] = 0xFFU;
     u9.regs[0x01U] = 0xF0U;
+    t += 2000U; thejas32_host_mcycle_advance(100ULL * 2000ULL); ariesAdcUpdate(t); // Finish AIN1 cfg write (HD4-03)
     t += 2000U; thejas32_host_mcycle_advance(100ULL * 2000ULL); ariesAdcUpdate(t); // Read AIN1
     t += 2000U; thejas32_host_mcycle_advance(100ULL * 2000ULL); ariesAdcUpdate(t); // Latch AIN1
     EXPECT_EQ(adcGetValue(ADC_CURRENT), 0U);
@@ -807,6 +816,7 @@ TEST_F(AriesPhase6I2cSensorsTest, Test06_Ads1015SplitTickAdc_ScalingNegativeClam
     // Feed 3.300V full-scale (raw12 = 1650 -> 0x6720) to AIN0 next cycle
     u9.regs[0x00U] = 0x67U;
     u9.regs[0x01U] = 0x20U;
+    t += 2000U; thejas32_host_mcycle_advance(100ULL * 2000ULL); ariesAdcUpdate(t); // Finish AIN0 cfg write (HD4-03)
     t += 2000U; thejas32_host_mcycle_advance(100ULL * 2000ULL); ariesAdcUpdate(t); // Read AIN0
     t += 2000U; thejas32_host_mcycle_advance(100ULL * 2000ULL); ariesAdcUpdate(t); // Latch AIN0
     EXPECT_EQ(adcGetValue(ADC_BATTERY), 4095U);
@@ -845,13 +855,15 @@ TEST_F(AriesPhase6I2cSensorsTest, AuditDrv1_StaleAdcNeverAddsPhantomConsumption)
         };
 
         step();  // configure battery channel
+        step();  // finish battery cfg write (HD4-03 restamps conv start)
         u9.regs[0] = 0x23;
         u9.regs[1] = 0xd0;
-        step();
+        step();  // start battery read
         step();  // publish battery and configure current
+        step();  // finish current cfg write (HD4-03 restamps conv start)
         u9.regs[0] = 0x33;
         u9.regs[1] = 0xd0;
-        step();
+        step();  // start current read
         step();  // publish current
         ASSERT_GT(adcGetValue(ADC_BATTERY), 0U);
         ASSERT_GT(adcGetValue(ADC_CURRENT), 0U);
@@ -1124,6 +1136,9 @@ TEST_F(AriesPhase6I2cSensorsTest, AuditRt2_04_SharedI2c0_GrantsFairHandoffToWait
     battery.regs[ARIES_INA219_BUS_VOLTAGE_REG + 1U] = 0x92U;
 
     ariesIna219Init();
+    // HD4-06: complete initial 0x399F continuous-mode config write before first voltage read.
+    ariesIna219Update(micros());
+    ariesIna219Update(micros());
     ariesIna219Update(micros());
     ariesIna219Update(micros());
     ASSERT_EQ(ariesIna219GetSample(micros()).reads, 1U);
