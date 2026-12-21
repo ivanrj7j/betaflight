@@ -418,7 +418,8 @@ bool motorPwmDevInit(motorDevice_t *device, const motorDevConfig_t *motorDevConf
 
         IO_t io = IOGetByTag(tag);
         if (!io) {
-            continue;
+            // BEHAVIOR_FIX(HD4-09): reject invalid non-zero motor pin tag instead of silently compacting remaining motors; revert this commit to restore
+            return false;
         }
 
         for (uint8_t j = 0; j < preflightCount; j++) {
