@@ -109,3 +109,22 @@ Triple-reference consultation completed prior to implementation:
 
 - **What went well:** Running the full 72-suite host sweep immediately caught the 4 legacy `aries_phase6_i2c_sensors_unittest` pacing assumptions tied to pre-`HD4-03`/pre-`HD4-06` behavior, and inspecting `Defect_Hd4_07_CellCountZeroGapMustNotChargeMissingInterval` before editing revealed that updating `ibatLastServiced` only during `cellCount == 0` would still integrate the `1.8 s` reacquisition window.
 - **What could be better / honest limits:** Live ADS1015 (`I2C2`), INA219 (`I2C0`), armed transient-fault retention, and ESC/Timer 1 oscilloscope timing remain hardware-deferred until peripherals are attached. On the bare board, flashing `tempfiles/phase_decoupling_b4/betaflight_ARIESV3.bin` confirms boot stability, dual-USB MSP + MAVLink heartbeats, `[HBHEX]` health, `20 Hz` bounded `i2c0Err` retry behavior, and Save/Reboot persistence.
+
+---
+
+## 7. Bare-Board Physical Silicon Capture (`com9_20261221_172548_proxy.log`)
+
+- **Capture:** `tempfiles/com9_20261221_172548_proxy.log` (`4,030` lines, `17:25:48.407 → 17:27:16.521`, `88.1 s`, bare ARIES v3.0 board with no external sensors attached).
+- **Verified Build:** `MSP_BUILD_INFO` (`cmd=5`) confirmed `Dec 21 2026 17:21:12`, commit `f8dc73d` (`ARV3` / `ARIESV3`) on a single continuous boot (`ms=14,013 → 101,121`, zero reboots).
+- **Health (`44/44` live `[DECODED HBHEX]` samples, `ok=1`, strictly monotonic; `3` extra lines were ring-dump repeats from the idle gap below):**
+  - `maxLoopUs = 1,755..2,349 µs`
+  - `minSp = 0x00235F30` (constant across entire `87.11 s` span)
+  - `i2c0Err = 263 → 1,954` (**`19.41/s`**, confirming `HD4-06` retries `0x00` config writes at the bounded `50 ms` cadence instead of hammering `I2C0`)
+  - `u1Err = 0`, `u2Err = 0`, `i2c2Err = 0`, `spi3 = 0`
+  - `0` `[BAD CRC]` (`rxBadCrc=0`), `0` `[T2FRZ]`, `0` `[TRAP]`, `0` `[PANIC]`, `0` `[STRAY 0x02]`
+- **Dual-USB Client Activity:**
+  - Client 1 (`127.0.0.1:2439`, Betaflight Configurator Web): `306` TX MSP frames (`35` unique commands), `250` `MSP1` OK replies (`42` ASCII `cmd=116` `MSP_BOXNAMES` continuations split into `TEXT` chunks by proxy framing; `rxBadCrc=0`), `4` normal `[MSP REJECT]` queries (`MSP2_GET_TEXT`, `MSP_SET_RTC`, `cmd=184` ×2).
+  - Client 2 (`127.0.0.1:10469`, MAVLink client `2probe` + `0xFE` v1): `39` TX frames, `55` RX frames.
+  - MAVLink v2 stream: `1,069` decoded frames (`176` `#0` `HEARTBEAT`, `175` `#1`, `176` `#2`, `3` `#22`, `176` `#30`, `88` `#35`, `176` `#74`, `8` `#77`, `88` `#147`, `1` `#148`, `2` `#253`).
+- **`[PROXY STALL]` Note (`L2474`, `17:26:31.966`, `10.17 s`, `tx=277 rx=274 rxBadCrc=0`):** Caused by the Web Configurator stopping MSP TX between `17:26:21.744` (`cmd=150`) and `17:26:31.939` (`cmd=110`), **not** an FC freeze. The FC continued streaming `[INA219]`, `[M10]`, `[RX1]`, `[HBHEX]`, and MAVLink v2 throughout, and answered `cmd=110`/`150`/`110` immediately at `17:26:32.068`.
+- **Expected bare-board observations / not tested in this session:** `sensors=0x0` (`101:0x0` ×1, `150:0x0` ×43), `[M10]` all zero (`44` reports), `[RX1]` `crsf=0`, `[INA219]` `I2C_ERROR reads_ok=0` (`87` reports). `MSP_EEPROM_WRITE` (`250`) and `MSP_REBOOT` (`68`) were not triggered in this capture (already bare-board verified on Batches 1 and 3); live ADS1015, INA219, current mAh, and Timer 1 PWM/ESC timing remain pending HW.
