@@ -268,20 +268,27 @@ static void icm426xxEnableExternalClock(const extDevice_t *dev)
 }
 #endif
 
-static void icm426xxSoftReset(const extDevice_t *dev)
+static bool icm426xxSoftReset(const extDevice_t *dev)
 {
-    setUserBank(dev, ICM426XX_BANK_SELECT0);
+    // BEHAVIOR_FIX(HD2-02): was ignoring bank-select and soft-reset SPI write failures; revert this commit to restore
+    if (!setUserBank(dev, ICM426XX_BANK_SELECT0)) {
+        return false;
+    }
 
-    spiWriteReg(dev, ICM426XX_RA_DEVICE_CONFIG, DEVICE_CONFIG_SOFT_RESET_BIT);
+    if (!icm426xxWriteRegChecked(dev, ICM426XX_RA_DEVICE_CONFIG, DEVICE_CONFIG_SOFT_RESET_BIT)) {
+        return false;
+    }
 
     delay(1);
+    return true;
 }
 
 uint8_t icm426xxSpiDetect(const extDevice_t *dev)
 {
     delay(1);                          // power-on time
-    icm426xxSoftReset(dev);
-    spiWriteReg(dev, ICM426XX_RA_PWR_MGMT0, 0x00);
+    if (!icm426xxSoftReset(dev) || !icm426xxWriteRegChecked(dev, ICM426XX_RA_PWR_MGMT0, 0x00)) {
+        return MPU_NONE;
+    }
 
     uint8_t icmDetected = MPU_NONE;
     uint8_t attemptsRemaining = 20;

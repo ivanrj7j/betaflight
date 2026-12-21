@@ -737,8 +737,26 @@ bool gyroInit(void)
             gyro.gyroSensor[i].gyroDev.dev.rxBuf = gyroBuf[i][1];
 
             gyroInitSensor(&gyro.gyroSensor[i], gyroDeviceConfig(i));
+#if defined(ARIES)
+            // BEHAVIOR_FIX(HD2-02): was publishing SENSOR_GYRO even when initFn latched transferFailed; revert this commit to restore
+            if (gyro.gyroSensor[i].gyroDev.dev.bus && gyro.gyroSensor[i].gyroDev.dev.bus->transferFailed) {
+                gyroDetectedFlags &= ~GYRO_MASK(i);
+                detectedGyros[i] = GYRO_NONE;
+            }
+#endif
         }
     }
+#if defined(ARIES)
+    if (gyroDetectedFlags == 0) {
+        sensorsClear(SENSOR_GYRO);
+        gyro.sampleRateHz = 1000;
+        gyro.accSampleRateHz = 1000;
+        gyro.scale = 1.0f;
+        gyro.rawSensorDev = NULL;
+        detectedSensors[SENSOR_INDEX_GYRO] = GYRO_NONE;
+        return false;
+    }
+#endif
 
     // Initialization establishes the sample rate and scale, including variants
     // sharing a hardware type. Only combine gyros with matching values.
