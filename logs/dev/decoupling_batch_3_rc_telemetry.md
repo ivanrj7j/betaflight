@@ -95,3 +95,16 @@ Triple-reference consultation completed prior to implementation:
 
 - **What went well:** Cross-compiling `ARIES_RX=none` immediately caught `DEFAULT_RX_FEATURE`, `rxResetLinkMetrics`, and `common_pre.h` `-Werror` redefinition; zero regressions across `69/72` host suites and all 5 firmware builds.
 - **What could be better / honest limits:** Live ER8 CRSF (`UART1`), SiK `57600` (`UART1`), and `HD3-08` warm-boot `extra2_rate=0` hardware checks wait until peripherals are attached (bare-board dual-USB MSP + MAVLink v2 heartbeat discovery is testable right now).
+
+---
+
+## 7. Bare-Board Physical Silicon Capture (`com9_20261221_170858_proxy.log`)
+
+- **Capture:** `tempfiles/com9_20261221_170858_proxy.log` (`5,866` lines, `17:08:58.736 → 17:10:31.708`, `93.0 s`, bare ARIES v3.0 board with no external sensors attached).
+- **Verified Build:** `MSP_BUILD_INFO` confirmed `Dec 21 2026 17:05:39`, commit `b3cb334` (`ARV3` / `ARIESV3`) across both boots.
+- **Health (`43/43` `[DECODED HBHEX]` samples, `ok=1`):**
+  - Boot 1 (`ms 4013..49088`, `22` samples): `maxLoopUs = 2,318 µs`, `minSp = 0x00235DF0`, `i2c0Err = 73..1,010`.
+  - Boot 2 (`ms 2008..43272`, `21` samples): `maxLoopUs = 2,320 µs`, `minSp = 0x00235DF0`, `i2c0Err = 32..889`.
+  - `0` `[BAD CRC]`, `0` `[T2FRZ]`, `0` `[TRAP]`, `0` `[PANIC]`, `0` `[STALL]`, `0` `[STRAY 0x02]`, `u1Err=0`, `u2Err=0`, `i2c2Err=0`, `spi3=0`.
+- **Dual-USB & Save/Reboot:** `723` TX MSP commands + `1,100` MAVLink v2 frames (`180` `#0` `HEARTBEAT`, plus `#1`, `#2`, `#22`, `#30`, `#35`, `#74`, `#77`, `#147`, `#148`, `#253`). Aircraft Name `"GregorCantor"` and Pilot Name `"Cantor"` persisted across `MSP_EEPROM_WRITE` (`250`) + `MSP_REBOOT` (`68`).
+- **Expected bare-board observations:** `7` normal `[MSP REJECT]` queries, `sensors=0x0` (`114` replies), `[M10]` all zero, `[RX1]` `crsf=0`, `[INA219]` `I2C_ERROR reads_ok=0`. ER8/SiK wire checks remain pending HW.
