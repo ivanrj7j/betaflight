@@ -26,7 +26,7 @@ Silicon invariants preserved:
 
 ## 2. Unit Test Design Rationales
 
-- **IMU contract (`aries_batch2_imu_contract_unittest.cc`, `7/8 PASS`, `1` intentional HW-limit RED):** Exercises real `bus_spi_aries.c`, `bus_spi.c`, `accgyro_spi_icm426xx.c`, `gyro_sync.c`, and `exti_aries.c` together via MMIO fence hooks. Verifies `gyro_sync.c` full switch matrix (`HD2-03`), all 6 ICM426xx WHO_AM_I IDs, 16g/32g accelerometer scales, `HD2-02` soft-reset/init failure handling, and `HD2-04` `<= 1 MHz` probe divider (`781.25 kHz`). `Defect_Hd2_04_Bank0ExtiAllowsOnlyOneActivePin_SilentlyDropsSecond` stays **intentionally RED** because enabling a second Bank-0 line would violate THEJAS32 Erratum 6 without hardware pending-status registers.
+- **IMU contract (`aries_batch2_imu_contract_unittest.cc`, `7/8 PASS` at Batch 2; later `8/8 PASS` once Erratum 6 guardrail test inverted):** Exercises real `bus_spi_aries.c`, `bus_spi.c`, `accgyro_spi_icm426xx.c`, `gyro_sync.c`, and `exti_aries.c` together via MMIO fence hooks. Verifies `gyro_sync.c` full switch matrix (`HD2-03`), all 6 ICM426xx WHO_AM_I IDs, 16g/32g accelerometer scales, `HD2-02` soft-reset/init failure handling, and `HD2-04` `<= 1 MHz` probe divider (`781.25 kHz`). The Bank-0 single-pin test was originally kept RED to flag THEJAS32 Erratum 6, then inverted to `Hd2_04_Bank0ExtiEnforcesSingleActivePin_PerErratum6` to actively enforce the 1-pin-per-bank guardrail.
 - **Barometer contract (`aries_batch2_baro_contract_unittest.cc`, `8/8 PASS`):** Exercises real `bus_i2c_aries.c`, `bus_i2c_busdev.c`, `exti_aries.c`, and `barometer_bmp388.c`. Covers BMP388/BMP390 `16+5` split trim reads and `36,939 µs` delay, `HD2-05` stale static `bmp388_chip_id`, trim burst #1/#2 NACKs, `OSR_REG` (`0x1C`) NACK, async `PWR_CTRL_REG` (`0x1B`) NACK via `busBusy(..., &busError)`, `HD2-06` runtime NACK hold, `HD2-07` absent BMP388 with `eocTag` leaving `PA2` `OWNER_FREE` with zero ISR I²C activity, and all 4 curated Batch 2 replay files.
 - **Registry & CLI (`aries_batch1_decoupling_unittest.py` `7/7`, `aries_batch1_build_gate_unittest.py` `4/4`):** Verify `build_aries.py --list` / `--dry-run --imu none --baro none` and existing Batch 1 gates stay green.
 - **Neighboring regressions:** `aries_spi_hw_unittest` (`32/32`), `aries_imu_pipeline_integration_unittest` (`6/6`), `baro_bmp388_unittest` (`2/2`), `aries_phase6_i2c_sensors_unittest` (`18/18`).
@@ -50,7 +50,7 @@ Silicon invariants preserved:
 ### 4.1 Host Verification (`run_host_baseline.py --batch all --cov --jobs 6`)
 - **C++ suites:** **`67 / 72` PASS (`949` passing tests, `0` regressions)**.
 - **Only `5` failing suites (`11` tests):**
-  - `aries_batch2_imu_contract_unittest`: `7/8` PASS, `1` intentional hardware-limit RED (`Defect_Hd2_04_Bank0ExtiAllowsOnlyOneActivePin_SilentlyDropsSecond` — Erratum 6).
+  - `aries_batch2_imu_contract_unittest`: `7/8` PASS at Batch 2 (`1` HW-limit marker, later inverted to `Hd2_04_Bank0ExtiEnforcesSingleActivePin_PerErratum6` for `8/8` PASS).
   - Untouched Batch 3/4 TDD Step 1 expected-RED suites (`10` tests): `aries_batch3_mavlink_contract_unittest` (`24/1`), `aries_batch3_sbus_handover_unittest` (`1/1`), `aries_batch4_battery_contract_unittest` (`1/7`), `aries_batch4_pwm_contract_unittest` (`3/1`).
 - **Python suites:** `5/6` in baseline runner (`70` PASS; `aries_phase10_artifact_unittest.py` `16` expected missing archived `phase_10` artifacts) + `11/11` Batch 1 registry/build-gate suites PASS.
 

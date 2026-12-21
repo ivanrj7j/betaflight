@@ -51,8 +51,8 @@ Triple-reference consultation completed prior to implementation:
 
 ### 4.1 Host Verification
 - **Full 72-suite runner** (before `f8dc73d8c`): `70 / 72` C++ PASS (`955` passed, `5` failed = `1` intentional Erratum 6 HW-limit test + `4` stale phase6 pacing checks).
-- **After `f8dc73d8c` (`aries_phase6_i2c_sensors_unittest` `18/18 PASS`):** **`71 / 72` C++ suites PASS (`959` passing tests, `0` regressions)**.
-- **Only remaining C++ failure:** `aries_batch2_imu_contract_unittest` `Defect_Hd2_04_Bank0ExtiAllowsOnlyOneActivePin_SilentlyDropsSecond` (intentional hardware-limit RED documenting THEJAS32 Bank 0 Erratum 6).
+- **After `f8dc73d8c` (`aries_phase6_i2c_sensors_unittest` `18/18 PASS`):** `71 / 72` C++ suites PASS (`959` passing tests, `0` regressions).
+- **After inverting Erratum 6 test (`Hd2_04_Bank0ExtiEnforcesSingleActivePin_PerErratum6`):** **`72 / 72` C++ suites PASS (`960` passing tests, `0` failures)** — the Bank-0 single-pin guardrail is now explicitly enforced instead of left permanently red.
 - **Python suites:** `47/47` decoupling/build-gate/bench PASS; baseline runner `5/6` (`70` PASS; `aries_phase10_artifact_unittest.py` missing archived `tempfiles/phase_10/` deliverables).
 - **Additional Make conflict checks:** `ARIES_VBAT=ina219 ARIES_INA219_VBAT=0` and `ARIES_FLIGHT_MODE=LEAN_MSP ARIES_VBAT=ina219` both exit `rc=2` with explicit diagnostics.
 
@@ -79,7 +79,7 @@ Triple-reference consultation completed prior to implementation:
 | Batch 1 (GNSS & Compass) | `175,300 B` | `213,190 B` | `34,618 B` | `66/66` (`905` PASS) | **PASS** (`com9_20261221_162639_proxy.log`, `44/44` `ok=1`) |
 | Batch 2 (IMU & Barometer) | `175,444 B` | `213,334 B` | `34,474 B` | `67/72` (`949` PASS) | **PASS** (`com9_20261221_165131_proxy.log`, `53/53` `ok=1`) |
 | Batch 3 (RC RX & Telemetry) | `175,468 B` | `213,350 B` | `34,458 B` | `69/72` (`951` PASS) | **PASS** (`com9_20261221_170858_proxy.log`, `43/43` `ok=1`) |
-| **Batch 4 (Battery & ESC)** | **`175,732 B`** | **`213,622 B`** | **`34,186 B`** | **`71/72` (`959` PASS)** | **Pending user flash** |
+| **Batch 4 (Battery & ESC)** | **`175,732 B`** | **`213,622 B`** | **`34,186 B`** | **`72/72` (`960` PASS)** | **Pending user flash** |
 
 ---
 

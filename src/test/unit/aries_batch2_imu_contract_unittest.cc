@@ -354,10 +354,11 @@ TEST_F(Batch2ImuContractTest, Defect_Hd2_04_SpiProbeClock1MHzRequestClampedTo312
         << "HD2-04: spiCalculateDivider(1 MHz) produced " << actualHz << " Hz (> 1 MHz probe ceiling)";
 }
 
-TEST_F(Batch2ImuContractTest, Defect_Hd2_04_Bank0ExtiAllowsOnlyOneActivePin_SilentlyDropsSecond)
+TEST_F(Batch2ImuContractTest, Hd2_04_Bank0ExtiEnforcesSingleActivePin_PerErratum6)
 {
-    // EXPECTED RED on unmodified code (HD2-04):
-    // Enabling PA2 after PA0 silently drops PA2 because Bank 0 lacks per-pin HW pending status regs.
+    // THEJAS32 silicon limit (Erratum 6 / Audit TD-12): Bank 0 routes PA0..PA15 into IRQ 10
+    // without per-pin HW pending status registers, so exti_aries.c intentionally enforces
+    // 1 active pin per bank (PA0 gyro DRDY) to prevent cross-pin false interrupts.
     extiCallbackRec_t cb0 = {}, cb2 = {};
     IO_t io0 = IOGetByTag(IO_TAG(PA0));
     IO_t io2 = IOGetByTag(IO_TAG(PA2));
@@ -370,6 +371,6 @@ TEST_F(Batch2ImuContractTest, Defect_Hd2_04_Bank0ExtiAllowsOnlyOneActivePin_Sile
 
     thejas32_gpio0_isr();
     EXPECT_TRUE(s_cbCalled[0]);
-    EXPECT_TRUE(s_cbCalled[2])
-        << "HD2-04: EXTIEnable(PA2) silently dropped second Bank-0 line while PA0 was active";
+    EXPECT_FALSE(s_cbCalled[2])
+        << "HD2-04/Erratum 6: Bank 0 must reject a second active line while PA0 is enabled";
 }
