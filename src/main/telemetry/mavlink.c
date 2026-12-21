@@ -1641,6 +1641,13 @@ static void configureMAVLinkOutputMessagesIntervals(void)
 
     for (uint16_t i = 0; i < TELEMETRIES_OUTPUT_MESSAGES_COUNT; i++) {
         mavTelemetryOutputMessages[i].updateInterval = getConfigStreamUpdateInterval(mavTelemetryOutputMessages[i].stream);
+#if defined(ARIES)
+        if (mavTelemetryOutputMessages[i].id == MAVLINK_MSG_ID_HEARTBEAT &&
+            mavTelemetryOutputMessages[i].updateInterval == UINT32_MAX) {
+            // BEHAVIOR_FIX(HD3-08): was silencing HEARTBEAT permanently when mavlink_extra2_rate==0; revert this commit to restore
+            mavTelemetryOutputMessages[i].updateInterval = 1000U;
+        }
+#endif
         // Phase offset (3*i) staggers transmissions across ~15ms to reduce TX buffer spikes
         if (mavTelemetryOutputMessages[i].updateInterval != UINT32_MAX) {
             mavTelemetryOutputMessages[i].updateTime =  nowMs + mavTelemetryOutputMessages[i].updateInterval + 3 * i;
