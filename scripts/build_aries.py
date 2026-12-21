@@ -45,6 +45,10 @@ def main():
         parser.add_argument("--imu", choices=choices["ARIES_IMU"], default=None)
     if "ARIES_BARO" in choices:
         parser.add_argument("--baro", choices=choices["ARIES_BARO"], default=None)
+    if "ARIES_RX" in choices:
+        parser.add_argument("--rx", choices=choices["ARIES_RX"], default=None)
+    if "ARIES_TELEM" in choices:
+        parser.add_argument("--telem", choices=choices["ARIES_TELEM"], default=None)
     args = parser.parse_args()
 
     if args.list:
@@ -60,7 +64,14 @@ def main():
         f"ARIES_PROBE_DEBUG={args.probe}",
         f"ARIES_DEV_LOGGING={args.dev_log}",
     ]
-    for slot_arg, make_var in (("gps", "ARIES_GPS"), ("mag", "ARIES_MAG"), ("imu", "ARIES_IMU"), ("baro", "ARIES_BARO")):
+    for slot_arg, make_var in (
+        ("gps", "ARIES_GPS"),
+        ("mag", "ARIES_MAG"),
+        ("imu", "ARIES_IMU"),
+        ("baro", "ARIES_BARO"),
+        ("rx", "ARIES_RX"),
+        ("telem", "ARIES_TELEM"),
+    ):
         val = getattr(args, slot_arg, None)
         if val is not None:
             make_vars.append(f"{make_var}={val}")

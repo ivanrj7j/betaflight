@@ -383,7 +383,26 @@
 #undef MSP_UART
 #endif
 
-#if defined(ARIES_FLIGHT_MODE_MAVLINK_ONLY) || defined(ARIES_FLIGHT_MODE_BENCH_DUAL_USB)
+#if defined(ARIES_TELEM_NONE)
+#undef USE_TELEMETRY
+#undef USE_TELEMETRY_MAVLINK
+#elif defined(ARIES_TELEM_MAVLINK_UART1)
+#ifndef USE_TELEMETRY
+#define USE_TELEMETRY
+#endif
+#ifndef USE_TELEMETRY_MAVLINK
+#define USE_TELEMETRY_MAVLINK
+#endif
+#ifndef DEFAULT_FEATURES
+#define DEFAULT_FEATURES        FEATURE_TELEMETRY
+#endif
+#ifndef MAVLINK_TELEMETRY_UART
+#define MAVLINK_TELEMETRY_UART  SERIAL_PORT_USART1
+#endif
+#ifndef MAVLINK_TELEMETRY_BAUD
+#define MAVLINK_TELEMETRY_BAUD  BAUD_57600
+#endif
+#elif defined(ARIES_FLIGHT_MODE_MAVLINK_ONLY) || defined(ARIES_FLIGHT_MODE_BENCH_DUAL_USB)
 #define USE_TELEMETRY
 #define USE_TELEMETRY_MAVLINK
 #define DEFAULT_FEATURES        FEATURE_TELEMETRY
@@ -448,9 +467,18 @@
 #define ACC_1_ALIGN             CW0_DEG
 
 // Receiver protocol selection for the device connected to the target UART
+#if defined(ARIES_RX_NONE)
+#undef USE_SERIALRX
+#undef USE_SERIALRX_CRSF
+#else
+#ifndef USE_SERIALRX
 #define USE_SERIALRX
+#endif
+#ifndef USE_SERIALRX_CRSF
 #define USE_SERIALRX_CRSF
+#endif
 #define SERIALRX_PROVIDER       SERIALRX_CRSF
+#endif
 
 // Enforce target configuration static assertion guards
 #include "config.h"
