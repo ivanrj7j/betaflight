@@ -38,12 +38,18 @@
 #define THEJAS32_SPI_CTRL_MODE_0      0
 #define THEJAS32_SPI_CTRL_MODE_3      3
 
-// Baudrate Prescalers (Ground Truth 7: Strictly Clamped to Divisor 1 = 12.5 MHz)
+// Baudrate Prescalers (lib/vega-sdk/vega-sdk/bsp/include/spi.h: SPI_BAUD_CFD_4..2048)
+// Ground Truth 7: Strictly Clamped to Divisor 1 = 12.5 MHz
 #define THEJAS32_SPI_BAUD_DIV_4       0 // 25.0 MHz (FORBIDDEN: Overclocks ICM-42688P by 4.1%)
 #define THEJAS32_SPI_BAUD_DIV_8       1 // 12.5 MHz (Safe Maximum Ceiling)
 #define THEJAS32_SPI_BAUD_DIV_16      2 // 6.25 MHz
-#define THEJAS32_SPI_BAUD_DIV_32      3 // 3.125 MHz (Slow Safe Boot / JEDEC ID)
+#define THEJAS32_SPI_BAUD_DIV_32      3 // 3.125 MHz
 #define THEJAS32_SPI_BAUD_DIV_64      4 // 1.5625 MHz
+#define THEJAS32_SPI_BAUD_DIV_128     5 // 781.25 kHz (<= 1 MHz probe clock)
+#define THEJAS32_SPI_BAUD_DIV_256     6 // 390.625 kHz
+#define THEJAS32_SPI_BAUD_DIV_512     7 // 195.3125 kHz
+#define THEJAS32_SPI_BAUD_DIV_1024    8 // 97.65625 kHz
+#define THEJAS32_SPI_BAUD_DIV_2048    9 // 48.828 kHz
 
 // shortcut: 1000-cycle (~10 us) SPI poll timeout (< 140 us/14B burst), upgrade to DMA if controller supports it
 #define THEJAS32_SPI_TIMEOUT_CYCLES   1000
@@ -180,24 +186,42 @@ uint16_t spiCalculateDivider(uint32_t freq)
      * Inviolable Silicon Ground Truth 7:
      * Divisor 0 (25.0 MHz) overclocks ICM-42688P (24.0 MHz max rating) -> STRICTLY PROHIBITED.
      * Divisor 1 (12.5 MHz) is the safe maximum hardware ceiling.
+     * BEHAVIOR_FIX(HD2-04): was clamping < 6.25 MHz to DIV_32 (3.125 MHz); revert this commit to restore
      */
-    if (freq >= 12500000) {
-        return THEJAS32_SPI_BAUD_DIV_8; // Clamped to 12.5 MHz
-    } else if (freq >= 6250000) {
-        return THEJAS32_SPI_BAUD_DIV_16; // 6.25 MHz
+    if (freq >= 12500000U) {
+        return THEJAS32_SPI_BAUD_DIV_8;    // 12.5 MHz (clamped)
+    } else if (freq >= 6250000U) {
+        return THEJAS32_SPI_BAUD_DIV_16;   // 6.25 MHz
+    } else if (freq >= 3125000U) {
+        return THEJAS32_SPI_BAUD_DIV_32;   // 3.125 MHz
+    } else if (freq >= 1562500U) {
+        return THEJAS32_SPI_BAUD_DIV_64;   // 1.5625 MHz
+    } else if (freq >= 781250U) {
+        return THEJAS32_SPI_BAUD_DIV_128;  // 781.25 kHz (<= 1 MHz probe ceiling)
+    } else if (freq >= 390625U) {
+        return THEJAS32_SPI_BAUD_DIV_256;  // 390.625 kHz
+    } else if (freq >= 195312U) {
+        return THEJAS32_SPI_BAUD_DIV_512;  // 195.3125 kHz
+    } else if (freq >= 97656U) {
+        return THEJAS32_SPI_BAUD_DIV_1024; // 97.65625 kHz
     } else {
-        return THEJAS32_SPI_BAUD_DIV_32; // 3.125 MHz (Safe boot / JEDEC ID)
+        return THEJAS32_SPI_BAUD_DIV_2048; // 48.828 kHz
     }
 }
 
 uint32_t spiCalculateClock(uint16_t spiClkDivisor)
 {
     switch (spiClkDivisor) {
-        case THEJAS32_SPI_BAUD_DIV_8:   return 12500000;
-        case THEJAS32_SPI_BAUD_DIV_16:  return 6250000;
-        case THEJAS32_SPI_BAUD_DIV_32:  return 3125000;
-        case THEJAS32_SPI_BAUD_DIV_64:  return 1562500;
-        default:                        return 12500000;
+        case THEJAS32_SPI_BAUD_DIV_8:    return 12500000U;
+        case THEJAS32_SPI_BAUD_DIV_16:   return 6250000U;
+        case THEJAS32_SPI_BAUD_DIV_32:   return 3125000U;
+        case THEJAS32_SPI_BAUD_DIV_64:   return 1562500U;
+        case THEJAS32_SPI_BAUD_DIV_128:  return 781250U;
+        case THEJAS32_SPI_BAUD_DIV_256:  return 390625U;
+        case THEJAS32_SPI_BAUD_DIV_512:  return 195312U;
+        case THEJAS32_SPI_BAUD_DIV_1024: return 97656U;
+        case THEJAS32_SPI_BAUD_DIV_2048: return 48828U;
+        default:                         return 12500000U;
     }
 }
 
