@@ -125,9 +125,24 @@
 #endif
 #endif
 #undef USE_GPS_PLUS_CODES
+#if defined(ARIES_NAV) && (ARIES_NAV > 0)
+#ifndef USE_GPS_RESCUE
+#define USE_GPS_RESCUE
+#endif
+#ifndef USE_ALTITUDE_HOLD
+#define USE_ALTITUDE_HOLD
+#endif
+#ifndef USE_POSITION_HOLD
+#define USE_POSITION_HOLD
+#endif
+#ifndef USE_FLIGHT_PLAN
+#define USE_FLIGHT_PLAN
+#endif
+#else
 #undef USE_GPS_RESCUE
 #undef USE_ALTITUDE_HOLD
 #undef USE_POSITION_HOLD
+#endif
 #undef USE_TELEMETRY
 #undef USE_TELEMETRY_CRSF
 #undef USE_TELEMETRY_FRSKY_HUB
@@ -485,3 +500,14 @@
 
 // Enforce target configuration static assertion guards
 #include "config.h"
+
+#if defined(ARIES_SIZE_TRIM) && (ARIES_SIZE_TRIM > 0)
+#undef USE_ADVANCED_TPA
+#undef USE_RANGEFINDER
+#undef USE_RANGEFINDER_HCSR04
+#undef USE_RANGEFINDER_NOOPLOOP
+#undef USE_RANGEFINDER_TF
+#undef USE_RANGEFINDER_UPT1
+#undef USE_OPTICALFLOW_MT
+#undef USE_LAUNCH_WING
+#endif

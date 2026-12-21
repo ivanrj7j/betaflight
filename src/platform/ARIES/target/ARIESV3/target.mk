@@ -139,6 +139,22 @@ MCU_EXCLUDES += \
 # GPS and compass driver selection is resolved declaratively in
 # src/platform/ARIES/mk/device_registry.mk (included by ARIES.mk).
 
+# Opt-in Phase 9 navigation stack (AltHold, PosHold, GPS Rescue, Autonomous Flight Plan & MAVLink Mission).
+ifeq ($(ARIES_NAV),1)
+MCU_EXCLUDES := $(filter-out \
+    flight/alt_hold_multirotor.c \
+    flight/autopilot_multirotor.c \
+    flight/flight_plan_capture.c \
+    flight/flight_plan_nav.c \
+    flight/gps_rescue_multirotor.c \
+    flight/pos_hold_multirotor.c \
+    flight/position.c \
+    flight/position_estimator.c \
+    flight/position_filter.c \
+    flight/position_nav.c \
+    telemetry/mavlink_mission.c,$(MCU_EXCLUDES))
+endif
+
 # BENCH can opt out of CLI while keeping the full MSP handler set.
 ifneq ($(filter LEAN_MSP MAVLINK_ONLY 0,$(ARIES_FLIGHT_MODE) $(ARIES_BENCH_CLI)),)
 MCU_EXCLUDES += \

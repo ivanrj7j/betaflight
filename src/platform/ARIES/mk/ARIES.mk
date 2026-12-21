@@ -59,6 +59,9 @@ HSE_VALUE    := 100000000
 ARIES_DEV_LOGGING ?= 0
 ARIES_PROBE_DEBUG ?= 0
 ARIES_M10_GPS_BENCH ?= 0
+ARIES_NAV ?= 0
+ARIES_SIZE_TRIM ?= 0
+ARIES_LTO_TIGHT ?= 0
 ARIES_FLIGHT_MODE ?= BENCH
 ifeq ($(ARIES_FLIGHT_MODE),BENCH_DUAL_USB)
 ARIES_BENCH_CLI ?= 0
@@ -84,6 +87,32 @@ ARCH_FLAGS   = -march=rv32i_zicsr -mabi=ilp32 -mcmodel=medany -mstrict-align
 ARIES_MK_DIR := $(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST))))
 include $(ARIES_MK_DIR)/device_registry.mk
 
+ifneq ($(ARIES_NAV),0)
+ifneq ($(ARIES_NAV),1)
+  $(error Invalid ARIES_NAV='$(ARIES_NAV)'; expected 0 or 1)
+endif
+endif
+ifneq ($(ARIES_SIZE_TRIM),0)
+ifneq ($(ARIES_SIZE_TRIM),1)
+  $(error Invalid ARIES_SIZE_TRIM='$(ARIES_SIZE_TRIM)'; expected 0 or 1)
+endif
+endif
+ifneq ($(ARIES_LTO_TIGHT),0)
+ifneq ($(ARIES_LTO_TIGHT),1)
+  $(error Invalid ARIES_LTO_TIGHT='$(ARIES_LTO_TIGHT)'; expected 0 or 1)
+endif
+endif
+ifeq ($(ARIES_NAV),1)
+ifeq ($(ARIES_GPS),none)
+  $(error ARIES_NAV=1 requires GPS (e.g. ARIES_M10_GPS_BENCH=1 or ARIES_GPS=m10_ubx/ublox_auto))
+endif
+endif
+
+TRIM_FLAGS :=
+ifeq ($(ARIES_SIZE_TRIM),1)
+TRIM_FLAGS := -DARIES_SIZE_TRIM=1 -DMAX_WAYPOINTS=10 -DMAVLINK_NO_SIGN_PACKET -DMAX_MSP_PORT_COUNT=1 -DUSE_MSP_LEAN
+endif
+
 # Memory builtins disabled to prevent compiler from emitting calls to compressed libc helpers
 DEVICE_FLAGS = -DARIES -DTHEJAS32 -DUSE_CONFIG \
                -Wno-type-limits -Wno-sign-compare -Wno-unused-parameter \
@@ -92,9 +121,11 @@ DEVICE_FLAGS = -DARIES -DTHEJAS32 -DUSE_CONFIG \
                -DARIES_DEV_LOGGING=$(ARIES_DEV_LOGGING) \
                -DARIES_PROBE_DEBUG=$(ARIES_PROBE_DEBUG) \
                -DARIES_M10_GPS_BENCH=$(ARIES_M10_GPS_BENCH) \
+               -DARIES_NAV=$(ARIES_NAV) \
                -DARIES_INA219_VBAT=$(ARIES_INA219_VBAT) \
                -DARIES_BENCH_CLI=$(ARIES_BENCH_CLI) \
                -DARIES_FLIGHT_MODE_$(ARIES_FLIGHT_MODE)=1 \
+               $(TRIM_FLAGS) \
                $(ARIES_REGISTRY_FLAGS)
 
 LD_SCRIPT    = $(LINKER_DIR)/aries_v3.ld
@@ -121,7 +152,11 @@ endif
 OPTIMISE_DEFAULT := -Os -msave-restore -fno-jump-tables
 OPTIMISE_SPEED   := -Os -msave-restore -fno-jump-tables
 OPTIMISE_SIZE    := -Os -msave-restore -fno-jump-tables
-LTO_FLAGS        := $(OPTIMISATION_BASE) -Os -msave-restore -fno-jump-tables -flto-partition=one
+LTO_EXTRA_FLAGS  :=
+ifeq ($(ARIES_LTO_TIGHT),1)
+LTO_EXTRA_FLAGS  := -fno-inline-small-functions -fno-ipa-cp-clone --param=max-inline-insns-auto=1 --param=max-inline-insns-single=1
+endif
+LTO_FLAGS        := $(OPTIMISATION_BASE) -Os -msave-restore -fno-jump-tables -flto-partition=one $(LTO_EXTRA_FLAGS)
 SRC_CFLAGS_system.c := -mno-save-restore
 SRC_CFLAGS_pwm_motor_aries.c := -mno-save-restore
 
