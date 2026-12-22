@@ -95,6 +95,13 @@ uint16_t gyroSetSampleRate(gyroDev_t *gyro)
             gyroSampleRateHz = 6400;
             accSampleRateHz = 1600;
             break;
+#if defined(ARIES) && defined(USE_I2C_GYRO)
+        case MPU_60x0:
+            gyro->gyroRateKHz = GYRO_RATE_1_kHz;
+            gyroSampleRateHz = 1000;
+            accSampleRateHz = 1000;
+            break;
+#endif
         default:
             gyro->gyroRateKHz = GYRO_RATE_8_kHz;
             gyroSampleRateHz = 8000;

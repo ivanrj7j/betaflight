@@ -81,7 +81,7 @@
 #define GYRO_EXTI_DETECT_THRESHOLD 1000
 
 #ifdef USE_I2C_GYRO
-static void mpu6050FindRevision(gyroDev_t *gyro)
+static bool mpu6050FindRevision(gyroDev_t *gyro)
 {
     // There is a map of revision contained in the android source tree which is quite comprehensive and may help to understand this code
     // See https://android.googlesource.com/kernel/msm.git/+/eaf36994a3992b8f918c18e4f7411e8b2320a35f/drivers/misc/mpu6050/mldl_cfg.c
@@ -99,20 +99,29 @@ static void mpu6050FindRevision(gyroDev_t *gyro)
         } else if ((revision == 3) || (revision == 7)) {
             gyro->mpuDetectionResult.resolution = MPU_FULL_RESOLUTION;
         } else {
+#if defined(ARIES) || defined(THEJAS32)
+            return false;
+#else
             failureMode(FAILURE_ACC_INCOMPATIBLE);
+#endif
         }
     } else {
         uint8_t productId;
         ack = busReadRegisterBuffer(&gyro->dev, MPU_RA_PRODUCT_ID, &productId, 1);
         revision = productId & 0x0F;
         if (!ack || revision == 0) {
+#if defined(ARIES) || defined(THEJAS32)
+            return false;
+#else
             failureMode(FAILURE_ACC_INCOMPATIBLE);
+#endif
         } else if (revision == 4) {
             gyro->mpuDetectionResult.resolution = MPU_HALF_RESOLUTION;
         } else {
             gyro->mpuDetectionResult.resolution = MPU_FULL_RESOLUTION;
         }
     }
+    return true;
 }
 #endif
 
@@ -487,23 +496,31 @@ bool mpuDetect(gyroDev_t *gyro, const gyroDeviceConfig_t *config)
         bool ack = busReadRegisterBuffer(&gyro->dev, MPU_RA_WHO_AM_I, &sig, 1);
 
         if (ack) {
-            busDeviceRegister(&gyro->dev);
+            sig &= MPU_INQUIRY_MASK;
+            if (sig == MPUx0x0_WHO_AM_I_CONST) {
+                gyro->mpuDetectionResult.sensor = MPU_60x0;
+                if (!mpu6050FindRevision(gyro)) {
+                    gyro->mpuDetectionResult.sensor = MPU_NONE;
+                    return false;
+                }
+                busDeviceRegister(&gyro->dev);
+                return true;
+            }
+            if (sig == MPU6500_WHO_AM_I_CONST) {
+                gyro->mpuDetectionResult.sensor = MPU_65xx_I2C;
+                busDeviceRegister(&gyro->dev);
+                return true;
+            }
+
             uint8_t inquiryResult;
             ack = busReadRegisterBuffer(&gyro->dev, MPU_RA_WHO_AM_I_LEGACY, &inquiryResult, 1);
             inquiryResult &= MPU_INQUIRY_MASK;
             if (ack && inquiryResult == MPUx0x0_WHO_AM_I_CONST) {
                 gyro->mpuDetectionResult.sensor = MPU_3050;
+                busDeviceRegister(&gyro->dev);
                 return true;
             }
-
-            sig &= MPU_INQUIRY_MASK;
-            if (sig == MPUx0x0_WHO_AM_I_CONST) {
-                gyro->mpuDetectionResult.sensor = MPU_60x0;
-                mpu6050FindRevision(gyro);
-            } else if (sig == MPU6500_WHO_AM_I_CONST) {
-                gyro->mpuDetectionResult.sensor = MPU_65xx_I2C;
-            }
-            return true;
+            return false;
         }
     }
 #endif
@@ -551,7 +568,12 @@ uint8_t mpuGyroDLPF(gyroDev_t *gyro)
 
             case GYRO_HARDWARE_LPF_NORMAL:
             default:
+#if defined(ARIES) && defined(USE_I2C_GYRO)
+                // DLPF_CFG=1 selects 1 kHz internal ODR (188 Hz gyro / 184 Hz accel BW) so I2C0 @ 400 kHz is not saturated.
+                ret = 1;
+#else
                 ret = 0;
+#endif
                 break;
         }
     }

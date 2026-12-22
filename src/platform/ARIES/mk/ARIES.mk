@@ -60,6 +60,7 @@ ARIES_DEV_LOGGING ?= 0
 ARIES_PROBE_DEBUG ?= 0
 ARIES_M10_GPS_BENCH ?= 0
 ARIES_INA219_VBAT ?= 0
+ARIES_MPU6050_BENCH ?= 0
 ARIES_FLIGHT_MODE ?= BENCH
 ifeq ($(ARIES_FLIGHT_MODE),BENCH_DUAL_USB)
 ARIES_BENCH_CLI ?= 0
@@ -81,6 +82,11 @@ ifeq ($(filter $(ARIES_FLIGHT_MODE),BENCH BENCH_DUAL_USB),)
   $(error ARIES_INA219_VBAT=1 requires BENCH or BENCH_DUAL_USB)
 endif
 endif
+ifneq ($(ARIES_MPU6050_BENCH),0)
+ifneq ($(ARIES_MPU6050_BENCH),1)
+  $(error Invalid ARIES_MPU6050_BENCH='$(ARIES_MPU6050_BENCH)'; expected 0 or 1)
+endif
+endif
 # Use pure RV32I (no hardware mul/div): ET1031 (imp=0x80000004) drops mstatus.MIE and corrupts rd when an IRQ hits M-extension ops
 ARCH_FLAGS   = -march=rv32i_zicsr -mabi=ilp32 -mcmodel=medany -mstrict-align
 
@@ -93,6 +99,7 @@ DEVICE_FLAGS = -DARIES -DTHEJAS32 -DUSE_CONFIG \
                -DARIES_PROBE_DEBUG=$(ARIES_PROBE_DEBUG) \
                -DARIES_M10_GPS_BENCH=$(ARIES_M10_GPS_BENCH) \
                -DARIES_INA219_VBAT=$(ARIES_INA219_VBAT) \
+               -DARIES_MPU6050_BENCH=$(ARIES_MPU6050_BENCH) \
                -DARIES_BENCH_CLI=$(ARIES_BENCH_CLI) \
                -DARIES_FLIGHT_MODE_$(ARIES_FLIGHT_MODE)=1
 
@@ -279,6 +286,12 @@ MCU_EXCLUDES += \
 # bench image. The normal target continues to compile the LIS3MDL driver.
 ifneq ($(ARIES_M10_GPS_BENCH),1)
 MCU_EXCLUDES += drivers/compass/compass_ist8310.c
+endif
+
+# Opt-in MPU-6050 I2C0 bench profile swaps out ICM-42688P SPI driver to save SRAM.
+ifeq ($(ARIES_MPU6050_BENCH),1)
+MCU_EXCLUDES := $(filter-out drivers/accgyro/accgyro_mpu6050.c,$(MCU_EXCLUDES))
+MCU_EXCLUDES += drivers/accgyro/accgyro_spi_icm426xx.c
 endif
 
 TARGET_MAP   = $(OBJECT_DIR)/$(FORKNAME)_$(TARGET).map

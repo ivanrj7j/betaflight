@@ -22,7 +22,12 @@
  *    > 250% CPU capacity, causing complete flight loop stall and watchdog resets.
  *    Clamping to 1.0 kHz (DEFAULT_PID_PROCESS_DENOM >= 8) guarantees > 65% idle headroom.
  */
-#if (DEFAULT_PID_PROCESS_DENOM < 8)
+#if defined(ARIES_MPU6050_BENCH) && (ARIES_MPU6050_BENCH > 0)
+// MPU-6050 I2C0 runs at 1.0 kHz ODR (DLPF=1), so denom=1 yields exactly 1.0 kHz PID loop.
+#if (DEFAULT_PID_PROCESS_DENOM < 1)
+#error "DEFAULT_PID_PROCESS_DENOM must be >= 1 for 1.0 kHz MPU-6050 loop!"
+#endif
+#elif (DEFAULT_PID_PROCESS_DENOM < 8)
 #error "DEFAULT_PID_PROCESS_DENOM must be >= 8 to clamp loop rate to <= 1.0 kHz on RV32IM soft-float core!"
 #endif
 

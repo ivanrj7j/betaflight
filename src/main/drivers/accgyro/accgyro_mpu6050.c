@@ -81,6 +81,34 @@ static void mpu6050GyroInit(gyroDev_t *gyro)
 
     mpuGyroInit(gyro);
 
+#if defined(ARIES)
+    if (!busWriteRegister(dev, MPU_RA_PWR_MGMT_1, 0x80)) {
+        return;
+    }
+    delay(100);
+    if (!busWriteRegister(dev, MPU_RA_PWR_MGMT_1, 0x03)) {
+        return;
+    }
+    if (!busWriteRegister(dev, MPU_RA_SMPLRT_DIV, gyro->mpuDividerDrops)) {
+        return;
+    }
+    delay(15); //PLL Settling time when changing CLKSEL is max 10ms.  Use 15ms to be sure
+    if (!busWriteRegister(dev, MPU_RA_CONFIG, mpuGyroDLPF(gyro))) {
+        return;
+    }
+    if (!busWriteRegister(dev, MPU_RA_GYRO_CONFIG, INV_FSR_2000DPS << 3)) {
+        return;
+    }
+    // Accel scale 16g (2048 LSB/g)
+    if (!busWriteRegister(dev, MPU_RA_ACCEL_CONFIG, INV_FSR_16G << 3)) {
+        return;
+    }
+    if (!busWriteRegister(dev, MPU_RA_INT_PIN_CFG,
+            0 << 7 | 0 << 6 | 0 << 5 | 0 << 4 | 0 << 3 | 0 << 2 | 1 << 1 | 0 << 0)) {
+        return;
+    }
+    (void)busWriteRegister(&gyro->dev, MPU_RA_INT_ENABLE, MPU_RF_DATA_RDY_EN);
+#else
     busWriteRegister(dev, MPU_RA_PWR_MGMT_1, 0x80);      //PWR_MGMT_1    -- DEVICE_RESET 1
     delay(100);
     busWriteRegister(dev, MPU_RA_PWR_MGMT_1, 0x03); //PWR_MGMT_1    -- SLEEP 0; CYCLE 0; TEMP_DIS 0; CLKSEL 3 (PLL with Z Gyro reference)
@@ -90,13 +118,14 @@ static void mpu6050GyroInit(gyroDev_t *gyro)
     busWriteRegister(dev, MPU_RA_GYRO_CONFIG, INV_FSR_2000DPS << 3);   //GYRO_CONFIG   -- FS_SEL = 3: Full scale set to 2000 deg/sec
 
     // ACC Init stuff.
-    // Accel scale 8g (4096 LSB/g)
+    // Accel scale 16g (2048 LSB/g)
     busWriteRegister(dev, MPU_RA_ACCEL_CONFIG, INV_FSR_16G << 3);
 
     busWriteRegister(dev, MPU_RA_INT_PIN_CFG,
             0 << 7 | 0 << 6 | 0 << 5 | 0 << 4 | 0 << 3 | 0 << 2 | 1 << 1 | 0 << 0); // INT_PIN_CFG   -- INT_LEVEL_HIGH, INT_OPEN_DIS, LATCH_INT_DIS, INT_RD_CLEAR_DIS, FSYNC_INT_LEVEL_HIGH, FSYNC_INT_DIS, I2C_BYPASS_EN, CLOCK_DIS
 
     busWriteRegister(&gyro->dev, MPU_RA_INT_ENABLE, MPU_RF_DATA_RDY_EN);
+#endif
 
     gyro->tempScale = 1.0f / 340.0f;
     gyro->tempZero = 36.53f;

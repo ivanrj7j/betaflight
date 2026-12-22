@@ -222,19 +222,27 @@
 #define USE_SPI
 #define USE_SPI_DEVICE_1
 #define USE_GYRO
-#define USE_GYRO_SPI_ICM42688P
 #define USE_ACC
+#if defined(ARIES_MPU6050_BENCH) && (ARIES_MPU6050_BENCH > 0)
+// Opt-in MPU-6050 over shared I2C0 (J10_12 SCL, J10_10 SDA, 400 kHz, 1 kHz ODR / 1 kHz PID)
+#define USE_I2C_GYRO
+#define USE_GYRO_MPU6050
+#define USE_ACC_MPU6050
+#define MPU_ADDRESS             0x68
+#define DEFAULT_PID_PROCESS_DENOM 1
+#else
+#define USE_GYRO_SPI_ICM42688P
 #define USE_ACC_SPI_ICM42688P
-#define USE_CLI
-#define USE_SERIAL_UART
-#define USE_STACK_CHECK
-#define FAST_MATH
-
 /*
  * Flight loop rate clamping for 100 MHz RV32IM soft-float core (Ground Truth 4):
  * Clamps the PID loop to exactly 1.0 kHz (1000 us), maintaining > 65% idle CPU headroom.
  */
 #define DEFAULT_PID_PROCESS_DENOM 8
+#endif
+#define USE_CLI
+#define USE_SERIAL_UART
+#define USE_STACK_CHECK
+#define FAST_MATH
 
 // Phase 9: Bounded 50 Hz navigation/hold task cadence for 100 MHz RV32IM soft-float headroom
 // while preserving 2x Nyquist margin over 40 ms baro and 5x over 10 Hz GNSS updates.
@@ -371,9 +379,14 @@
 #define SPI1_SCK_PIN            PA5
 #define SPI1_SDI_PIN            PA6     // MISO
 #define SPI1_SDO_PIN            PA7     // MOSI
+#if defined(ARIES_MPU6050_BENCH) && (ARIES_MPU6050_BENCH > 0)
+// MPU-6050 polled on shared I2C0 (no PA0 EXTI claimed until physically wired; Erratum 6)
+#define GYRO_1_EXTI_PIN         NONE
+#else
 #define GYRO_1_CS_PIN           PA8
 #define GYRO_1_EXTI_PIN         PA0
 #define GYRO_1_SPI_INSTANCE     SPI1
+#endif
 #define GYRO_1_ALIGN            CW0_DEG
 #define ACC_1_ALIGN             CW0_DEG
 

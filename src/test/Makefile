@@ -974,6 +974,39 @@ aries_phase6_i2c_sensors_unittest_LDFLAGS := -Wl,--gc-sections
 aries_phase6_i2c_sensors_unittest_INCLUDE_DIRS := \
 		$(ARIES_UNIT_INCLUDE_DIRS)
 
+aries_mpu6050_unittest_SRC := \
+		$(ARIES_UNIT_COMMON_SRC) \
+		$(ARIES_DIR)/bus_i2c_aries.c \
+		$(ARIES_DIR)/io_aries.c \
+		$(ARIES_DIR)/system.c \
+		$(ARIES_DIR)/stub_drivers.c \
+		$(USER_DIR)/drivers/bus.c \
+		$(USER_DIR)/drivers/bus_i2c_busdev.c \
+		$(USER_DIR)/drivers/accgyro/accgyro_mpu.c \
+		$(USER_DIR)/drivers/accgyro/accgyro_mpu6050.c \
+		$(USER_DIR)/drivers/accgyro/gyro_sync.c \
+		$(USER_DIR)/drivers/io.c \
+		$(USER_DIR)/pg/bus_i2c.c \
+		$(USER_DIR)/pg/pg.c \
+		$(USER_DIR)/build/debug.c
+
+aries_mpu6050_unittest_DEFINES := \
+		$(ARIES_UNIT_DEFINES) \
+		USE_I2C= \
+		USE_I2C_DEVICE_0= \
+		USE_I2C_DEVICE_2= \
+		USE_I2C_GYRO= \
+		USE_GYRO_MPU6050= \
+		USE_ACC_MPU6050= \
+		I2C_DEVICE=I2CDEV_0 \
+		MPU_ADDRESS=0x68
+
+aries_mpu6050_unittest_C_FLAGS := -ffunction-sections -fdata-sections
+aries_mpu6050_unittest_LDFLAGS := -Wl,--gc-sections
+
+aries_mpu6050_unittest_INCLUDE_DIRS := \
+		$(ARIES_UNIT_INCLUDE_DIRS)
+
 alignsensor_unittest_SRC := \
 		$(USER_DIR)/sensors/boardalignment.c \
 		$(USER_DIR)/common/sensor_alignment.c \
